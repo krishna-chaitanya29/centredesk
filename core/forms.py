@@ -81,3 +81,7 @@ class AttendanceFilter(forms.Form):
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['batch'].queryset = Batch.objects.filter(institute=tenant)
+
+class PublicFeeLookupForm(forms.Form):
+    student_code = forms.CharField(max_length=32, label='Roll number or student code')
+    phone = forms.CharField(max_length=24, label='Registered phone number', help_text='Enter the phone number saved by the centre. A name alone cannot safely identify a fee account.')

@@ -16,3 +16,6 @@
 - Switched current deployment plan to local app plus private OCI Object Storage backups. Added encrypted backup and separate-file restore scripts; verified upload, download, decryption and SQLite integrity.
 - Connected the user's Desktop/centredesk folder to the private GitHub main branch, updated it to current source, preserved local instrument files, and migrated ignored Oracle backup settings.
 - Preserved prior successful local Docker Compose verification in the testing record.
+- Added centre-specific QR payment links and a public, read-only fee lookup; checkout awaits a verified payment gateway.
+- Made attendance student-first with quick search, bulk marking that preserves existing statuses, progress count and mobile rows.
+- Bundled Impeccable and Hallmark design skills for future coding agents and recorded the public-portal decisions.

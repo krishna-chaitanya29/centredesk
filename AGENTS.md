@@ -5,6 +5,7 @@
 2. Inspect the working tree before edits. Do not overwrite user changes or reset a database.
 3. Keep `PLAN.md` and `docs/HANDOFF.md` current as work proceeds. Record architectural changes in `DECISIONS.md` and meaningful changes in `CHANGELOG.md`.
 4. Distinguish implemented, tested, and planned. Never imply production readiness from local tests.
+5. For interface work, the repository includes `.agents/skills/impeccable/` and `.agents/skills/hallmark/`. Read their `SKILL.md` files when relevant, use their review guidance, and keep CentreDesk's product facts and security invariants in this file authoritative.
 
 ## Scope and architecture
 CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django templates provide responsive UI; Django ORM supports SQLite locally and PostgreSQL for deployment. The source of truth for permissions is `core/access.py`; transactional business writes are in `core/services.py`.
@@ -15,6 +16,7 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 - Apply permissions on the server, even when a button is hidden. No money or team actions for teachers/viewers.
 - Keep money as Decimal; invoices/payments are immutable through UI. Lock writes, enforce positive amounts and outstanding balance, and preserve payment idempotency.
 - Preserve CSRF protection. State changes must be POST. Do not add public payment settlement endpoints without signed provider verification and replay protection.
+- The public `/pay/<centre-slug>/` route requires no account login but matches a student code and registered phone before showing dues. Never show fee details on a code-only or name-only lookup. The QR/share route is finance-role-only. Public pages must not write payments before a verified gateway integration exists.
 - Sandbox payments/subscriptions must be visibly labeled and disabled when DEBUG=0. Never request real credentials for basic local use or commit secrets.
 - Log business mutations without storing passwords, payment secrets, or unnecessary personal information in audit logs.
 - Subscription expiry allows reads but prevents operational writes. Owner sandbox renewal is deliberately local-only.

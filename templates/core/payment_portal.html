@@ -1,0 +1,5 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading"><div><h1>Fees at {{ institute.name }}</h1><p class="muted">Enter the roll code and phone number registered with the centre. No CentreDesk sign-in is needed.</p></div></div>
+<section class="panel form-panel"><form method="post" autocomplete="off">{% csrf_token %}{% include 'core/form_fields.html' %}<button class="button full">Find outstanding fees</button></form></section>
+{% if lookup_complete %}<section class="panel form-panel spaced"><h2>Outstanding fees</h2>{% for item in invoices %}<div class="compact-row"><span><strong>{{ item.description }}</strong><small>Due {{ item.due_date|date:'d M Y' }}</small></span><strong>₹{{ item.balance|floatformat:2 }}</strong></div>{% empty %}<p class="muted">No outstanding fees were found for this account.</p>{% endfor %}<div class="notice warning spaced">Online payment is not connected yet. Contact {{ institute.name }} for payment instructions. This page has not charged you.</div></section>{% endif %}
+{% endblock %}

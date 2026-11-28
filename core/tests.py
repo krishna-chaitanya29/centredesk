@@ -72,6 +72,39 @@ class AppTests(TestCase):
     def test_anonymous_redirect(self):
         self.client.logout()
         self.assertEqual(self.client.get(self.url('dashboard')).status_code,302)
+    def test_public_payment_portal_requires_matching_code_and_phone(self):
+        self.student.phone = '9876543210'
+        self.student.save(update_fields=['phone'])
+        self.client.logout()
+        url = reverse('payment_portal', kwargs={'slug': 'alpha'})
+        self.assertEqual(url, '/pay/alpha/')
+        self.assertContains(self.client.get(url), 'Fees at Alpha')
+        self.assertNotContains(self.client.get(url), 'Tuition')
+        self.assertNotContains(self.client.post(url, {'student_code': 'S1', 'phone': '0000000000'}), 'Tuition')
+        response = self.client.post(url, {'student_code': 'S1', 'phone': '9876543210'})
+        self.assertContains(response, 'Tuition')
+        self.assertContains(response, '₹1000.00')
+        self.assertContains(response, 'Online payment is not connected yet')
+        self.assertContains(self.client.post(url, {'student_code': 's1', 'phone': '+91 98765 43210'}), 'Tuition')
+        self.assertNotContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'beta'}), {'student_code': 'S1', 'phone': '9876543210'}), 'Secret invoice')
+        self.assertEqual(Payment.objects.count(), 0)
+        self.assertEqual(response['Cache-Control'].find('no-store') >= 0, True)
+    def test_public_payment_lookup_is_throttled(self):
+        self.client.logout()
+        url = reverse('payment_portal', kwargs={'slug': 'alpha'})
+        for _ in range(10):
+            self.assertEqual(self.client.post(url, {'student_code': 'missing', 'phone': '0000000000'}).status_code, 200)
+        self.assertEqual(self.client.post(url, {'student_code': 'S1', 'phone': '9876543210'}).status_code, 429)
+    def test_payment_qr_is_private_and_points_to_public_portal(self):
+        self.assertContains(self.client.get(self.url('payment_share')), '/pay/alpha/')
+        response = self.client.get(self.url('payment_qr'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'image/svg+xml')
+        self.client.force_login(self.users['viewer'])
+        self.assertEqual(self.client.get(self.url('payment_share')).status_code, 403)
+        self.assertEqual(self.client.get(self.url('payment_qr')).status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url('payment_share')).status_code, 302)
     def test_csrf_required(self):
         c=Client(enforce_csrf_checks=True); c.force_login(self.users['owner'])
         self.assertEqual(c.post(self.url('add',kind='person'),{}).status_code,403)

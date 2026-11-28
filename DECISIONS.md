@@ -30,3 +30,9 @@ No domain is available yet. Deploy the first Oracle copy with DEBUG=0 and PRIVAT
 
 ## ADR-010 — Local app with private Oracle backups (accepted 2026-11-28)
 Oracle A1 capacity has been unavailable for weeks, according to the user, and launch attempts returned out-of-host-capacity. Keep CentreDesk local with SQLite while using a private home-region Object Storage bucket for encrypted snapshots. Avoid an Oracle database migration, VCN changes, and public app exposure without a demonstrated need. Use the CLI security-token session for manual backups; scheduled backups require a separate credential design. Backup encryption uses a locally generated passphrase ignored by Git, which must be copied independently for disaster recovery.
+
+## ADR-011 — Public centre QR entry with read-only fee lookup (accepted 2026-11-28)
+Each existing institute slug gives one stable `/pay/<slug>/` URL and QR code; the finance role controls sharing. Visitors need no CentreDesk account. Require both a roll code and registered phone number to disclose outstanding dues; name-only lookup is too easy to guess. Return a generic mismatch error, avoid caching or indexing lookup results, and apply a basic local throttle. This is identification for lookup, not strong authentication. Never create a payment or receipt from the public browser before a provider confirms settlement through a verified, replay-safe webhook. A local loopback QR is useful for testing only; families need a public HTTPS address.
+
+## ADR-012 — Student-first daily attendance (accepted 2026-11-28)
+Show active students by default because teachers take that roster most often. Keep date, type and batch filters; provide quick name/code search and a bulk action that fills only unmarked statuses so existing absences are not overwritten. Show remaining unmarked count, retain server-side roster checks, and skip unchanged database writes. Mobile rows stack into cards while keeping the same accessible form controls.

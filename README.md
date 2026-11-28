@@ -41,12 +41,13 @@ Omit the seed command for a blank database. Windows setup is documented but not 
 2. **People → Add person**: register a student, teacher or other staff member. Uncheck Active to archive; historic ledger records remain.
 3. **Batches → Add batch**, choose a teacher, then **Enroll student**. Capacity and duplicate enrollment are enforced.
 4. **Schedule → Schedule class**: add explicit date/time sessions. Overlapping teacher, batch or room bookings are rejected. Times are IST; multi-day sessions show the ending date.
-5. **Attendance**: load a date/type/batch, mark statuses and save. Daily attendance covers students and staff; a batch is a roster filter, not a per-session attendance record. Future dates are rejected. Blank statuses leave records unchanged.
+5. **Attendance**: students load first. Choose a date/type/batch, search by name or code, mark unmarked people present in one tap, review absences and save. Daily attendance covers students and staff; a batch is a roster filter, not a per-session attendance record. Future dates are rejected.
 6. **Fees & payments → Create invoice**: choose a student, enter INR amount and due date. Record received cash, bank transfer, verified UPI or cleared cheque. Partial payments update the balance. Non-cash methods require a reference. Print a receipt or save it as PDF using the browser print dialog.
 7. **Simulate gateway success** settles the remaining demo balance and creates a receipt explicitly marked SANDBOX. It makes no external call or charge. Sandbox entries affect local dashboard totals.
 8. **Subscription**: simulate a Starter/Growth/Scale plan. Active-student limits and expired-plan read-only behavior are implemented; pricing and recurring charges are not. Sandbox controls are disabled with DEBUG=0.
 9. **Team & access**: create a role account or revoke its institute membership. Users can change their passwords. Password-reset emails print in the local server terminal until SMTP is configured.
 10. Export the fee ledger as CSV and inspect **Activity log** for recorded changes.
+11. **Fees & payments → Share payment link**: download or print the centre QR code. The `/pay/<centre-slug>/` page opens without sign-in; visitors enter the student's roll code and registered phone to view outstanding dues. Add a phone number to student records before trying this flow. The page cannot collect money yet; a verified gateway checkout and webhook are required. A QR containing `127.0.0.1` works only on the computer running CentreDesk.
 
 ## Permissions
 
@@ -100,10 +101,11 @@ Nothing external is required after installing dependencies for basic local opera
 - `docs/HANDOFF.md`: latest resumable state and next steps.
 - `docs/TESTING.md`: executed checks and limitations.
 - `docs/ARCHITECTURE.md`: data flow and extension points.
+- `.agents/skills/impeccable/` and `.agents/skills/hallmark/`: third-party interface review skills for future coding agents; each has its own instructions and licence.
 - `config/`: settings, routes and WSGI entry point.
 - `core/`: models, forms, permissions, services, views, tests and migrations.
 - `templates/`, `static/`: responsive UI and print styles.
 
 ## Explicit limits
 
-No real gateway API/webhooks, recurring billing, refunds/credit notes, tax invoice logic, email verification/invitations, file uploads, parent/student portals, exams, payroll, recurring timetable rules or bulk import. Daily attendance has no per-class history. Lists are not paginated. Application-level tenant isolation is tested but does not replace a production security review. Login throttling uses process-local cache; deploy a shared limiter before multi-worker public operation. There is no broad load, accessibility, cross-browser or backup-recovery certification. Audit records identify actor/action/record, without field-by-field history or tamper-evident storage.
+No real gateway API/webhooks, public online checkout, recurring billing, refunds/credit notes, tax invoice logic, email verification/invitations, file uploads, full parent/student portals, exams, payroll, recurring timetable rules or bulk import. The public fee page is read-only; code plus phone is a weak lookup check, not strong identity verification. Daily attendance has no per-class history. Lists are not paginated. Application-level tenant isolation is tested but does not replace a production security review. Login and public lookup throttling use process-local cache; deploy a shared limiter before multi-worker public operation. There is no broad load, accessibility, cross-browser or backup-recovery certification. Audit records identify actor/action/record, without field-by-field history or tamper-evident storage.

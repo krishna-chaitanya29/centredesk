@@ -68,3 +68,7 @@ The Desktop checkout previously ran `docker compose up --build -d`. Both service
 After synchronization, the Desktop checkout passed `manage.py check`, `makemigrations --check --dry-run`, and `manage.py test core`: 48 tests ran, with 2 PostgreSQL-only skips. The local `/health/` endpoint returned `ok`.
 
 [GitHub Actions run 46143680336](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46143680336) passed both PostgreSQL and SQLite jobs for Desktop sync commit `0b2be8e`.
+
+## Centre QR and attendance update — 2026-11-28
+
+Local Django `check` and migration drift checks passed. Static assets were collected. The expanded SQLite suite ran 51 tests: 49 passed and 2 PostgreSQL-only concurrency tests skipped. `pip check` and `git diff --check` passed. New tests cover anonymous public fee lookup, code/phone mismatch, centre isolation, no payment creation, lookup throttling, QR route permissions and SVG output. Browser checks at a 1280-pixel desktop width showed the public fee form, QR share page, and student-first attendance controls. At 390 pixels, the attendance page had no whole-page horizontal overflow; its rows stack for small screens. The QR share page also had a 390-pixel document width. No live charge or gateway callback was tested. A local QR using 127.0.0.1 was displayed but cannot be used on another device. GitHub CI for this update is pending until pushed.

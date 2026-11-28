@@ -1,5 +1,6 @@
 import csv
 import uuid
+from io import BytesIO
 from datetime import timedelta
 from decimal import Decimal
 from django.conf import settings
@@ -17,8 +18,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from qrcode import QRCode
+from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, PublicFeeLookupForm
 from .access import tenant_view
 from .services import save_record, record_payment, lock_writable, audit
 from .gateways import SandboxGateway
@@ -139,7 +143,7 @@ def remove_record(request, kind, pk):
 
 @tenant_view('attendance')
 def attendance(request):
-    data = request.POST if request.method == 'POST' else request.GET or {'date': timezone.localdate()}
+    data = request.POST if request.method == 'POST' else request.GET or {'date': timezone.localdate(), 'kind': 'student'}
     form = AttendanceFilter(data, tenant=request.tenant)
     rows = []
     day = timezone.localdate()
@@ -162,6 +166,7 @@ def attendance(request):
                         status = request.POST.get(f'status_{p.pk}', '')
                         if not status: continue
                         if status not in dict(Attendance.STATUSES): raise ValidationError('Invalid attendance status.')
+                        if status == saved.get(p.pk): continue
                         obj, _ = Attendance.objects.update_or_create(institute=request.tenant, person=p, date=day, defaults={'status': status, 'recorded_by': request.user})
                         audit(request.tenant, request.user, 'attendance marked', obj)
                         saved[p.pk] = status
@@ -181,6 +186,54 @@ def fees(request):
     if q: invoices = [i for i in invoices if q in i.student.name.lower() or q in i.number.lower()]
     if state: invoices = [i for i in invoices if i.state == state]
     return render(request, 'core/fees.html', {'title': 'Fees & payments', 'rows': invoices, 'q': q, 'state': state, 'states': ['Open', 'Part paid', 'Overdue', 'Paid']})
+
+@tenant_view('finance')
+def payment_share(request):
+    url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
+    return render(request, 'core/payment_share.html', {'title': 'Share payment link', 'portal_url': url})
+
+@tenant_view('finance')
+def payment_qr(request):
+    url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
+    qr = QRCode(box_size=8, border=4)
+    qr.add_data(url)
+    qr.make(fit=True)
+    output = BytesIO()
+    qr.make_image(image_factory=SvgPathImage).save(output)
+    response = HttpResponse(output.getvalue(), content_type='image/svg+xml')
+    response['Content-Disposition'] = 'inline; filename="centre-payment-qr.svg"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+@never_cache
+def payment_portal(request, slug):
+    institute = get_object_or_404(Institute, slug=slug)
+    form = PublicFeeLookupForm(request.POST or None)
+    invoices = None
+    if request.method == 'POST':
+        key = f'public-fees:{institute.pk}:{request.META.get("REMOTE_ADDR", "unknown")}'
+        attempts = cache.get(key, 0)
+        if attempts >= 10:
+            return HttpResponse('Too many lookups. Try again in 15 minutes.', status=429)
+        cache.set(key, attempts + 1, 900)
+        if form.is_valid():
+            code = form.cleaned_data['student_code'].strip()
+            def indian_phone(value):
+                digits = ''.join(c for c in value if c.isdigit())
+                if len(digits) == 12 and digits.startswith('91'): return digits[2:]
+                if len(digits) == 11 and digits.startswith('0'): return digits[1:]
+                return digits if len(digits) == 10 else ''
+            matches = list(Person.objects.filter(institute=institute, kind='student', active=True, code__iexact=code)[:2])
+            student = matches[0] if len(matches) == 1 else None
+            phone = indian_phone(form.cleaned_data['phone'])
+            if student and phone and phone == indian_phone(student.phone):
+                invoices = [item for item in Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments') if item.balance > 0]
+            else:
+                form.add_error(None, 'No matching fee account was found. Check the details with your centre.')
+    response = render(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'invoices': invoices, 'lookup_complete': invoices is not None})
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 @tenant_view('finance')
 def invoice(request, pk):
