@@ -4,8 +4,8 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 from .models import Institute, Membership
 PERMISSIONS = {
-    'owner': {'records', 'attendance', 'finance', 'team', 'subscription', 'audit'},
-    'manager': {'records', 'attendance', 'finance', 'audit'},
+    'owner': {'records', 'attendance', 'finance', 'team', 'subscription', 'audit', 'messaging', 'messaging_settings'},
+    'manager': {'records', 'attendance', 'finance', 'audit', 'messaging'},
     'teacher': {'attendance'},
     'accountant': {'finance'},
     'viewer': set(),

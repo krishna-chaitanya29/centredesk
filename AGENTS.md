@@ -17,6 +17,7 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 - Keep money as Decimal; invoices/payments are immutable through UI. Lock writes, enforce positive amounts and outstanding balance, and preserve payment idempotency.
 - Preserve CSRF protection. State changes must be POST. Do not add public payment settlement endpoints without signed provider verification and replay protection.
 - The public `/pay/<centre-slug>/` route requires no account login but matches a student code and registered phone before showing dues. Never show fee details on a code-only or name-only lookup. The QR/share route is finance-role-only. Public pages must not write payments before a verified gateway integration exists.
+- Optional WhatsApp is manual click-to-chat only. Require a centre-enabled number and recipient opt-in before preparing receipt/announcement drafts. Never claim a draft was sent or delivered. Do not use unofficial WhatsApp Web automation for production, put an API token in Git, or treat manual drafts as OTP verification.
 - Sandbox payments/subscriptions must be visibly labeled and disabled when DEBUG=0. Never request real credentials for basic local use or commit secrets.
 - Log business mutations without storing passwords, payment secrets, or unnecessary personal information in audit logs.
 - Subscription expiry allows reads but prevents operational writes. Owner sandbox renewal is deliberately local-only.

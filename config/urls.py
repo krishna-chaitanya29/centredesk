@@ -15,6 +15,7 @@ urlpatterns = [
     path('i/<slug:slug>/batches/', views.batches, name='batches'),
     path('i/<slug:slug>/schedule/', views.schedule, name='schedule'),
     path('i/<slug:slug>/attendance/', views.attendance, name='attendance'),
+    path('i/<slug:slug>/whatsapp/', views.whatsapp_center, name='whatsapp_center'),
     path('i/<slug:slug>/fees/', views.fees, name='fees'),
     path('i/<slug:slug>/fees/share/', views.payment_share, name='payment_share'),
     path('i/<slug:slug>/fees/share/qr.svg', views.payment_qr, name='payment_qr'),

@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection
 
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120)
@@ -23,7 +23,7 @@ class TenantForm(forms.ModelForm):
 class PersonForm(TenantForm):
     class Meta:
         model = Person
-        fields = ['name', 'code', 'kind', 'email', 'phone', 'guardian', 'joined_on', 'active']
+        fields = ['name', 'code', 'kind', 'email', 'phone', 'whatsapp_opt_in', 'guardian', 'joined_on', 'active']
         widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
 
 class BatchForm(TenantForm):
@@ -85,3 +85,23 @@ class AttendanceFilter(forms.Form):
 class PublicFeeLookupForm(forms.Form):
     student_code = forms.CharField(max_length=32, label='Roll number or student code')
     phone = forms.CharField(max_length=24, label='Registered phone number', help_text='Enter the phone number saved by the centre. A name alone cannot safely identify a fee account.')
+
+class WhatsAppConnectionForm(forms.ModelForm):
+    class Meta:
+        model = WhatsAppConnection
+        fields = ['phone', 'enabled']
+        labels = {'phone': 'Centre WhatsApp number', 'enabled': 'Show WhatsApp contact and enable manual drafts'}
+        help_texts = {'phone': 'Use international format, such as +919876543210. Open drafts on a device signed in to this number.'}
+
+class AnnouncementDraftForm(forms.Form):
+    person = forms.ModelChoiceField(queryset=Person.objects.none(), label='Recipient')
+    message = forms.CharField(max_length=500, widget=forms.Textarea(attrs={'rows': 4}), help_text='A draft opens in WhatsApp. Review and press Send there yourself.')
+    def __init__(self, *args, tenant, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['person'].queryset = Person.objects.filter(institute=tenant, active=True, whatsapp_opt_in=True).exclude(phone='')
+    def clean_person(self):
+        from .whatsapp import whatsapp_digits
+        person = self.cleaned_data['person']
+        try: whatsapp_digits(person.phone)
+        except forms.ValidationError: raise forms.ValidationError('This person needs a valid phone number before opening WhatsApp.')
+        return person

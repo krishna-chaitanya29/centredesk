@@ -10,7 +10,8 @@ No credentials are needed for local MVP workflows. Supply credentials through th
 | Payment gateway | Actual online student fees | Centre QR and read-only public dues lookup exist; no checkout or live API calls | Select provider, obtain sandbox credentials, implement orders and signed callbacks, test reconciliation, then arrange live activation |
 | SaaS billing provider | Recurring institute subscriptions | Local trial/entitlements and simulated renewal only | Define pricing and lifecycle, implement verified subscription webhooks and grace/cancellation policy |
 | Email / SMTP | Password reset and future notifications | Console backend locally; SMTP settings available | Verify sender/domain, configure SMTP env and delivery monitoring |
-| Messaging / SMS / WhatsApp | Attendance/fee reminders | Not implemented | Select provider, verify sender/templates and consent rules, then add queued notifications |
+| WhatsApp | Manual receipt and one-recipient announcement drafts | Optional centre number and opt-in flag; official click-to-chat links, no API send or delivery status | Use the centre's signed-in WhatsApp Business app for manual sends; see docs/WHATSAPP.md |
+| Automated messaging / OTP | Scheduled receipts, bulk announcements and verification | Not implemented | Select the official Cloud API account model, per-centre credentials and approved templates; implement consent, queue, billing controls and verified delivery webhooks |
 | Object storage | Photos, attachments and exported files | No uploads; not needed for current records | Choose S3-compatible storage, add scoped keys, private URLs and upload validation when feature is built |
 | Monitoring and backups | Production operations | Health URL and stdout logs only | Configure alerts, log retention, encrypted backups and restore rehearsals |
 

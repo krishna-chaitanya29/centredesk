@@ -40,7 +40,7 @@ class AppTests(TestCase):
     def pay(self, amount='100', method='cash', reference='', key=None, invoice=None):
         return record_payment(self.t, self.users['owner'], (invoice or self.invoice).pk, Decimal(amount), method, reference, key or uuid.uuid4())
     def test_all_pages_render(self):
-        for page in ['dashboard','people','batches','schedule','attendance','fees','team','subscription','audit']:
+        for page in ['dashboard','people','batches','schedule','attendance','fees','whatsapp_center','team','subscription','audit']:
             with self.subTest(page=page): self.assertEqual(self.client.get(self.url(page)).status_code,200)
         for kind in ['person','batch','enrollment','session','invoice']:
             self.assertEqual(self.client.get(self.url('add',kind=kind)).status_code,200)
@@ -58,7 +58,7 @@ class AppTests(TestCase):
         bad=Invoice(institute=self.t,student=self.foreign,description='Bad',amount=10,due_date=self.today)
         with self.assertRaises(ValidationError): bad.full_clean()
     def test_role_matrix(self):
-        restricted={'teacher':['fees','team','subscription','audit'], 'accountant':['attendance','team','subscription','audit'], 'viewer':['attendance','fees','team','subscription','audit'], 'manager':['team','subscription']}
+        restricted={'teacher':['fees','team','subscription','audit','whatsapp_center'], 'accountant':['attendance','team','subscription','audit','whatsapp_center'], 'viewer':['attendance','fees','team','subscription','audit','whatsapp_center'], 'manager':['team','subscription']}
         for role,pages in restricted.items():
             self.client.force_login(self.users[role])
             for page in pages:
@@ -105,6 +105,56 @@ class AppTests(TestCase):
         self.assertEqual(self.client.get(self.url('payment_qr')).status_code, 403)
         self.client.logout()
         self.assertEqual(self.client.get(self.url('payment_share')).status_code, 302)
+    def test_optional_manual_whatsapp_drafts_and_tenant_scope(self):
+        from .models import WhatsAppConnection
+        self.student.phone = '9876543210'
+        self.student.whatsapp_opt_in = True
+        self.student.save(update_fields=['phone', 'whatsapp_opt_in'])
+        payment = self.pay('100')
+        self.assertNotContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
+        self.assertEqual(self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'+919876543210','enabled':'on'}).status_code, 302)
+        connection = WhatsAppConnection.objects.get(institute=self.t)
+        self.assertTrue(connection.enabled)
+        receipt = self.client.get(self.url('receipt', pk=payment.pk))
+        self.assertContains(receipt, 'Open WhatsApp receipt draft')
+        self.assertContains(receipt, 'wa.me/919876543210')
+        self.assertContains(self.client.get(reverse('payment_portal', kwargs={'slug':'alpha'})), 'Ask the centre on WhatsApp')
+        response = self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.student.pk,'message':'Class starts tomorrow'})
+        self.assertContains(response, 'Class starts tomorrow')
+        self.assertContains(response, 'wa.me/919876543210')
+        self.assertNotContains(self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.foreign.pk,'message':'Secret'}), 'Open draft in WhatsApp')
+        self.assertEqual(Payment.objects.count(), 1)
+        self.assertFalse(AuditEvent.objects.filter(action__icontains='sent').exists())
+        self.client.force_login(self.users['manager'])
+        self.assertEqual(self.client.get(self.url('whatsapp_center')).status_code, 200)
+        self.assertEqual(self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'+911234567890','enabled':'on'}).status_code, 403)
+        connection.refresh_from_db()
+        self.assertEqual(connection.phone, '+919876543210')
+    def test_whatsapp_requires_opt_in_and_valid_number(self):
+        self.assertEqual(self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'123','enabled':'on'}).status_code, 200)
+        self.assertNotContains(self.client.get(reverse('payment_portal', kwargs={'slug':'alpha'})), 'Ask the centre on WhatsApp')
+        self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'+919876543210','enabled':'on'})
+        self.student.phone = '9876543210'
+        self.student.save(update_fields=['phone'])
+        payment = self.pay('100')
+        self.assertNotContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
+        response = self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.student.pk,'message':'Hello'})
+        self.assertNotContains(response, 'Open draft in WhatsApp')
+        self.student.whatsapp_opt_in = True
+        self.student.phone = 'bad-number'
+        self.student.save(update_fields=['whatsapp_opt_in', 'phone'])
+        response = self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.student.pk,'message':'Hello'})
+        self.assertContains(response, 'needs a valid phone number')
+        self.assertNotContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
+        self.student.phone = '9876543210'
+        self.student.save(update_fields=['phone'])
+        sub = self.t.subscription
+        sub.valid_until = self.today - timedelta(days=1)
+        sub.save(update_fields=['valid_until'])
+        response = self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.student.pk,'message':'Hello'})
+        self.assertContains(response, 'read-only')
+        self.assertNotContains(response, 'Open draft in WhatsApp')
+        self.assertNotContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
     def test_csrf_required(self):
         c=Client(enforce_csrf_checks=True); c.force_login(self.users['owner'])
         self.assertEqual(c.post(self.url('add',kind='person'),{}).status_code,403)

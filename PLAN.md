@@ -14,6 +14,13 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 - [ ] Connect a real payment provider sandbox checkout, signed callbacks, and receipts before any public payment collection.
 - [ ] Add a shared production rate limiter and a stronger verification strategy before public hosting.
 
+## Optional centre WhatsApp
+- [x] Owner can save an optional centre number and enable manual WhatsApp links.
+- [x] Record recipient opt-in; prepare one-to-one receipt and announcement drafts via official click-to-chat URLs.
+- [x] Hide drafts for invalid phones or missing opt-in, and keep settings tenant/role scoped.
+- [ ] Connect official Cloud API for automated receipts, approved announcements and authentication templates only after per-centre onboarding, credentials, consent and pricing decisions.
+- [ ] Add delivery status, opt-out and consent evidence before automated campaigns.
+
 ## Phase 1 — Foundation
 - [x] Django project, local SQLite and optional PostgreSQL configuration.
 - [x] Institute membership, server-side role gates and tenant-filtered forms/lookups.

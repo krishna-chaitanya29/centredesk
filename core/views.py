@@ -21,11 +21,12 @@ from django.views.decorators.http import require_POST
 from django.views.decorators.cache import never_cache
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, PublicFeeLookupForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, WhatsAppConnection
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, PublicFeeLookupForm, WhatsAppConnectionForm, AnnouncementDraftForm
 from .access import tenant_view
 from .services import save_record, record_payment, lock_writable, audit
 from .gateways import SandboxGateway
+from .whatsapp import click_to_chat
 
 class ThrottledLoginView(LoginView):
     template_name = 'registration/login.html'
@@ -208,6 +209,7 @@ def payment_qr(request):
 @never_cache
 def payment_portal(request, slug):
     institute = get_object_or_404(Institute, slug=slug)
+    connection = WhatsAppConnection.objects.filter(institute=institute, enabled=True).first()
     form = PublicFeeLookupForm(request.POST or None)
     invoices = None
     if request.method == 'POST':
@@ -230,7 +232,7 @@ def payment_portal(request, slug):
                 invoices = [item for item in Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments') if item.balance > 0]
             else:
                 form.add_error(None, 'No matching fee account was found. Check the details with your centre.')
-    response = render(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'invoices': invoices, 'lookup_complete': invoices is not None})
+    response = render(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'invoices': invoices, 'lookup_complete': invoices is not None, 'whatsapp_contact_url': click_to_chat(connection.phone) if connection else None})
     response['X-Robots-Tag'] = 'noindex, nofollow'
     response['Referrer-Policy'] = 'no-referrer'
     return response
@@ -267,7 +269,54 @@ def sandbox_payment(request, pk):
 @tenant_view('finance')
 def receipt(request, pk):
     p = get_object_or_404(Payment.objects.select_related('invoice__student', 'recorded_by'), institute=request.tenant, pk=pk)
-    return render(request, 'core/receipt.html', {'title': p.number, 'payment': p})
+    connection = WhatsAppConnection.objects.filter(institute=request.tenant, enabled=True).first()
+    student = p.invoice.student
+    whatsapp_link = None
+    if connection and request.tenant.subscription.writable and student.whatsapp_opt_in and student.phone:
+        body = f'{request.tenant.name} payment receipt {p.number}. INR {p.amount:.2f} received for {p.invoice.number}. Contact the centre for a copy of the receipt.'
+        try: whatsapp_link = click_to_chat(student.phone, body)
+        except ValidationError: pass
+    return render(request, 'core/receipt.html', {'title': p.number, 'payment': p, 'whatsapp_link': whatsapp_link})
+
+@tenant_view('messaging')
+def whatsapp_center(request):
+    connection = WhatsAppConnection.objects.filter(institute=request.tenant).first()
+    connection_form = WhatsAppConnectionForm(instance=connection)
+    draft_form = AnnouncementDraftForm(tenant=request.tenant)
+    draft_url = None
+    draft_text = None
+    if request.method == 'POST' and request.POST.get('action') == 'settings':
+        if 'messaging_settings' not in request.permissions: raise PermissionDenied
+        connection_form = WhatsAppConnectionForm(request.POST, instance=connection)
+        if connection_form.is_valid():
+            try:
+                with transaction.atomic():
+                    lock_writable(request.tenant)
+                    obj = connection_form.save(commit=False)
+                    obj.institute = request.tenant
+                    obj.full_clean()
+                    obj.save()
+                    audit(request.tenant, request.user, 'WhatsApp settings updated', obj)
+            except ValidationError as e: connection_form.add_error(None, '; '.join(e.messages))
+            else:
+                messages.success(request, 'Manual WhatsApp links are configured. No message was sent.')
+                return redirect('whatsapp_center', slug=request.tenant.slug)
+    elif request.method == 'POST' and request.POST.get('action') == 'draft':
+        draft_form = AnnouncementDraftForm(request.POST, tenant=request.tenant)
+        if not request.tenant.subscription.writable:
+            draft_form.add_error(None, 'This centre is read-only. Ask the owner to renew before preparing messages.')
+        elif not connection or not connection.enabled:
+            draft_form.add_error(None, 'Ask the owner to enable this centre’s WhatsApp number first.')
+        elif draft_form.is_valid():
+            person = draft_form.cleaned_data['person']
+            draft_text = draft_form.cleaned_data['message'].strip()
+            if draft_text:
+                draft_url = click_to_chat(person.phone, draft_text)
+            else: draft_form.add_error('message', 'Write a message before opening WhatsApp.')
+    elif request.method == 'POST':
+        raise Http404
+    eligible_count = draft_form.fields['person'].queryset.count()
+    return render(request, 'core/whatsapp.html', {'title': 'WhatsApp', 'connection': connection, 'connection_form': connection_form, 'draft_form': draft_form, 'draft_url': draft_url, 'draft_text': draft_text, 'eligible_count': eligible_count, 'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable)})
 
 @tenant_view('finance')
 def export_ledger(request):

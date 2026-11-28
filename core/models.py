@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 
@@ -50,6 +51,7 @@ class Person(TenantModel):
     kind = models.CharField(max_length=12, choices=KINDS)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=24, blank=True)
+    whatsapp_opt_in = models.BooleanField(default=False, help_text='This person or their guardian agreed to receive WhatsApp messages from this centre.')
     guardian = models.CharField(max_length=120, blank=True)
     joined_on = models.DateField(default=timezone.localdate)
     active = models.BooleanField(default=True)
@@ -57,6 +59,12 @@ class Person(TenantModel):
         ordering = ['name']
         constraints = [models.UniqueConstraint(fields=['institute', 'code'], name='unique_person_code')]
     def __str__(self): return f'{self.name} · {self.code}'
+
+class WhatsAppConnection(models.Model):
+    institute = models.OneToOneField(Institute, on_delete=models.CASCADE, related_name='whatsapp_connection')
+    phone = models.CharField(max_length=16, validators=[RegexValidator(r'^\+?[1-9]\d{7,14}$', 'Enter an international phone number, for example +919876543210.')])
+    enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
 
 class Batch(TenantModel):
     name = models.CharField(max_length=100)

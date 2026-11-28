@@ -19,3 +19,4 @@
 - Added centre-specific QR payment links and a public, read-only fee lookup; checkout awaits a verified payment gateway.
 - Made attendance student-first with quick search, bulk marking that preserves existing statuses, progress count and mobile rows.
 - Bundled Impeccable and Hallmark design skills for future coding agents and recorded the public-portal decisions.
+- Added optional per-centre manual WhatsApp number, recipient opt-in, receipt and one-person announcement drafts, plus a public contact link. No messages are sent by the app; automatic API and OTP delivery remain future work.

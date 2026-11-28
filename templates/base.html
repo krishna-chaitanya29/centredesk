@@ -8,6 +8,7 @@
 <a href="{% url 'schedule' tenant.slug %}" {% if request.resolver_match.url_name == 'schedule' %}aria-current="page"{% endif %}>▤ <span>Schedule</span></a>
 {% if 'attendance' in permissions %}<a href="{% url 'attendance' tenant.slug %}" {% if request.resolver_match.url_name == 'attendance' %}aria-current="page"{% endif %}>✓ <span>Attendance</span></a>{% endif %}
 {% if 'finance' in permissions %}<a href="{% url 'fees' tenant.slug %}" {% if request.resolver_match.url_name == 'fees' %}aria-current="page"{% endif %}>₹ <span>Fees & payments</span></a>{% endif %}
+{% if 'messaging' in permissions %}<a href="{% url 'whatsapp_center' tenant.slug %}" {% if request.resolver_match.url_name == 'whatsapp_center' %}aria-current="page"{% endif %}>✉ <span>WhatsApp</span></a>{% endif %}
 {% if 'team' in permissions %}<a href="{% url 'team' tenant.slug %}">♧ <span>Team & access</span></a>{% endif %}
 {% if 'subscription' in permissions %}<a href="{% url 'subscription' tenant.slug %}">◇ <span>Subscription</span></a>{% endif %}
 {% if 'audit' in permissions %}<a href="{% url 'audit' tenant.slug %}">≡ <span>Activity log</span></a>{% endif %}

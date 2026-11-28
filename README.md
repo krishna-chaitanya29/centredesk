@@ -2,7 +2,7 @@
 
 Source repository: https://github.com/krishna-chaitanya29/centredesk (private).
 
-An executable multi-tenant education/coaching/tuition management MVP. Includes responsive desktop/mobile pages, records, attendance, dated class scheduling, fee ledger, manual receipts, sandbox payment flow, institute plans, roles and audit history. Built with Django 5.2 LTS and Python; SQLite is the credential-free local default, PostgreSQL is supported and tested.
+An executable multi-tenant education/coaching/tuition management MVP. Includes responsive desktop/mobile pages, records, attendance, dated class scheduling, fee ledger, manual receipts, sandbox payment flow, optional manual WhatsApp drafts, institute plans, roles and audit history. Built with Django 5.2 LTS and Python; SQLite is the credential-free local default, PostgreSQL is supported and tested.
 
 This is a working local MVP, not a complete commercial ERP or a production launch. Live payment collection and subscription billing are intentionally unconnected.
 
@@ -48,6 +48,7 @@ Omit the seed command for a blank database. Windows setup is documented but not 
 9. **Team & access**: create a role account or revoke its institute membership. Users can change their passwords. Password-reset emails print in the local server terminal until SMTP is configured.
 10. Export the fee ledger as CSV and inspect **Activity log** for recorded changes.
 11. **Fees & payments → Share payment link**: download or print the centre QR code. The `/pay/<centre-slug>/` page opens without sign-in; visitors enter the student's roll code and registered phone to view outstanding dues. Add a phone number to student records before trying this flow. The page cannot collect money yet; a verified gateway checkout and webhook are required. A QR containing `127.0.0.1` works only on the computer running CentreDesk.
+12. **WhatsApp (optional)**: the owner enters the centre's international WhatsApp number and enables manual links. Record a person's phone and opt-in in **People**. Finance users can open a receipt draft; owners/managers can prepare a one-person announcement draft. A staff member sends it from the centre's signed-in WhatsApp app. This is not automatic sending, PDF delivery or OTP verification. See [WhatsApp setup and cost choices](docs/WHATSAPP.md).
 
 ## Permissions
 
@@ -61,6 +62,9 @@ All authenticated institute members can view overview, people, batches and sched
 | View audit log | Yes | Yes | No | No | No |
 | Create/revoke team logins | Yes | No | No | No | No |
 | Change subscription sandbox plan | Yes | No | No | No | No |
+| Configure centre WhatsApp number | Yes | No | No | No | No |
+| Prepare announcement drafts | Yes | Yes | No | No | No |
+| Open receipt WhatsApp draft | Yes | Yes | No | Yes | No |
 
 ## Tests
 
@@ -101,6 +105,7 @@ Nothing external is required after installing dependencies for basic local opera
 - `docs/HANDOFF.md`: latest resumable state and next steps.
 - `docs/TESTING.md`: executed checks and limitations.
 - `docs/ARCHITECTURE.md`: data flow and extension points.
+- `docs/WHATSAPP.md`: optional manual setup, cost tradeoffs and automation backlog.
 - `.agents/skills/impeccable/` and `.agents/skills/hallmark/`: third-party interface review skills for future coding agents; each has its own instructions and licence.
 - `config/`: settings, routes and WSGI entry point.
 - `core/`: models, forms, permissions, services, views, tests and migrations.
@@ -108,4 +113,4 @@ Nothing external is required after installing dependencies for basic local opera
 
 ## Explicit limits
 
-No real gateway API/webhooks, public online checkout, recurring billing, refunds/credit notes, tax invoice logic, email verification/invitations, file uploads, full parent/student portals, exams, payroll, recurring timetable rules or bulk import. The public fee page is read-only; code plus phone is a weak lookup check, not strong identity verification. Daily attendance has no per-class history. Lists are not paginated. Application-level tenant isolation is tested but does not replace a production security review. Login and public lookup throttling use process-local cache; deploy a shared limiter before multi-worker public operation. There is no broad load, accessibility, cross-browser or backup-recovery certification. Audit records identify actor/action/record, without field-by-field history or tamper-evident storage.
+No real gateway API/webhooks, public online checkout, automatic WhatsApp delivery or WhatsApp OTP, recurring billing, refunds/credit notes, tax invoice logic, email verification/invitations, file uploads, full parent/student portals, exams, payroll, recurring timetable rules or bulk import. The public fee page is read-only; code plus phone is a weak lookup check, not strong identity verification. Daily attendance has no per-class history. Lists are not paginated. Application-level tenant isolation is tested but does not replace a production security review. Login and public lookup throttling use process-local cache; deploy a shared limiter before multi-worker public operation. There is no broad load, accessibility, cross-browser or backup-recovery certification. Audit records identify actor/action/record, without field-by-field history or tamper-evident storage.
