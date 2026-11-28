@@ -58,3 +58,5 @@ Docker image build/Compose startup, Windows setup, external hosting/TLS, SMTP de
 
 ## Local + Oracle backup verification — 2026-11-28
 The locally running app returned HTTP 200 for `/health/` and `/accounts/login/`. `scripts/oci_backup.py` created an encrypted 13,736-byte snapshot object in the private Hyderabad bucket with SHA-256 `990a0f7c688ad2565b3bd23c9bd4531903462d82a5a66fd51b34da2573483495`. `scripts/oci_restore_check.py` retrieved and decrypted it to a separate file, passed SQLite integrity check, and found 21 tables, two institutes and 17 people. The live DB was not overwritten. OCI bucket get confirmed `NoPublicAccess`, Standard tier and versioning disabled. This is a verified manual backup; no recurring backup or restore of the live service was performed.
+
+[GitHub Actions run 46118626324](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46118626324) passed both SQLite and PostgreSQL jobs for source revision `86431f5` containing the Oracle local-backup scripts. This run tests the Django app; the Object Storage roundtrip was verified locally against the authenticated Oracle account.

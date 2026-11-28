@@ -46,3 +46,5 @@ Oracle staging configuration commit `3e9887a` passed GitHub Actions run 46117963
 
 ## Current deployment choice — 2026-11-28
 User reports A1 has been unavailable for about two weeks and chose local application deployment with other needed Oracle services. CentreDesk is running locally on 127.0.0.1:8000 from `sh scripts/dev.sh --demo`; the process should be checked if resuming later. Private OCI Object Storage bucket `centredesk-local-backups-1a361814` in home region `ap-hyderabad-1` is configured. Local `.local/oci-backup.json` and `.local/backup-passphrase` are ignored by Git and must never be committed. An encrypted demo SQLite backup was uploaded and successfully restored/checked separately; see docs/ORACLE_LOCAL.md and docs/TESTING.md. The user still needs an independent secure copy of the passphrase for disaster recovery. No scheduled backup, public app, domain, email service or OCI VM exists. Keep the existing A1 staging plan as future work only.
+
+GitHub Actions run 46118626324 passed both jobs for backup workflow source revision `86431f5`. Current local server responded 200 for health and login checks.
