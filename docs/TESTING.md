@@ -45,4 +45,8 @@ Wide data tables are intentionally horizontally scrollable inside their panels. 
 6. Final suites passed on SQLite and PostgreSQL, including the two parallel-payment checks.
 
 ## Not executed / not proven
-Docker image build/Compose startup, GitHub-hosted CI, Windows setup, external hosting/TLS, SMTP delivery, live payments/webhooks, real billing, broad device/browser matrix, load/soak testing, penetration testing and backup restore. These remain explicit release work. Local request/service tests do not prove every possible future feature or attack is covered.
+Docker image build/Compose startup, Windows setup, external hosting/TLS, SMTP delivery, live payments/webhooks, real billing, broad device/browser matrix, load/soak testing, penetration testing and backup restore. These remain explicit release work. Local request/service tests do not prove every possible future feature or attack is covered.
+
+## GitHub-hosted CI — 2026-11-28
+
+[Application checks run 46101832149](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46101832149) passed on initial source revision `df6ec5b753a483868dd6a872f94313fd6d53f9b4`. Both Ubuntu/Python 3.14 jobs passed system checks, migration drift and static collection. PostgreSQL: all 48 tests passed. SQLite: 46 passed, 2 PostgreSQL-only tests skipped. The subsequent publication-record commit changes documentation only and uses `[skip ci]`; application code is identical to the verified source revision.

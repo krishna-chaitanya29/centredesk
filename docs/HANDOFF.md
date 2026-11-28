@@ -19,7 +19,7 @@ Delivery used Python 3.14.3 and a verification environment at workspace `work/ve
 
 The local project directory contains a seeded SQLite demo database; the source ZIP excludes databases, virtual environments, generated static output, caches and secrets. Browser QA added attendance for Kiran Das and one sandbox settlement for demo invoice INV-00001. These are fictional local records. Seeding again preserves them. For a fresh demo, extract the source ZIP into a new directory and run the startup script.
 
-The user authorized pushing this project to GitHub under krishna-chaitanya29. Source, migrations, tests, setup scripts and agent documentation are versioned at the repository root. Local databases, secrets, virtual environments, caches and generated static files are excluded. GitHub Actions runs the SQLite/PostgreSQL matrix on pushes. Check the latest Actions run before relying on hosted CI; the local verification above remains the recorded baseline. No application deployment has been performed.
+The user authorized pushing this project to GitHub under krishna-chaitanya29. Source, migrations, tests, setup scripts and agent documentation are versioned at the repository root. Local databases, secrets, virtual environments, caches and generated static files are excluded. GitHub Actions runs the SQLite/PostgreSQL matrix on pushes. Hosted CI run 46101832149 passed both SQLite and PostgreSQL jobs on source revision df6ec5b753a483868dd6a872f94313fd6d53f9b4. The publication-record follow-up is documentation-only and skips repeated CI. No application deployment has been performed.
 
 ## Important corrections already made
 Subscription writes re-fetch entitlement after the institute lock; stale relation caches must not authorize expired access. Default attendance hidden date uses ISO format, with rendered-form regression coverage. Payment retries return the original receipt; conflicting key reuse is rejected. Direct service calls cannot transplant an existing foreign-tenant record. The generic 500 page does not depend on static assets or context.
@@ -33,3 +33,8 @@ Subscription writes re-fetch entitlement after the institute lock; stale relatio
 
 ## Known limitations
 Canonical list: README.md and PLAN.md. Tenant isolation is application-level; direct ORM/SQL can bypass service validations. Teachers can see institute-wide people records and mark institute-wide attendance; there is no assignment-limited teacher scope. Local login rate limiting is process-local. Sandbox records affect local ledger totals. No live gateway, recurring subscription collection, tax invoices or refunds. Container build and public deployment are not validated.
+
+## GitHub publication
+User selected krishna-chaitanya29. Private repository: https://github.com/krishna-chaitanya29/centredesk. Initial source revision: df6ec5b753a483868dd6a872f94313fd6d53f9b4. Local main tracks origin/main. This checkout uses the GitHub CLI credential helper (no token stored in the repository); the active CLI account is krishna-chaitanya29.
+
+GitHub verification: https://github.com/krishna-chaitanya29/centredesk/actions/runs/46101832149 — success for both jobs. PostgreSQL 48/48; SQLite 46 passed plus 2 expected skips.

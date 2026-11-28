@@ -4,7 +4,7 @@ No credentials are needed for local MVP workflows. Supply credentials through th
 
 | Connection | Needed for | Current state | User/operator action |
 |---|---|---|---|
-| GitHub or another Git host | Source history, reviews and CI | CI workflow supplied; no remote created/pushed | Create/select a private repository, push this project as its root, enable CI |
+| GitHub or another Git host | Source history, reviews and CI | Private krishna-chaitanya29/centredesk repository connected; source pushed and CI triggered | Use the repository for changes and review Actions results |
 | Hosting + PostgreSQL | Shared hosted app and durable data | Gunicorn/Docker configuration supplied; native PostgreSQL tests executed | Select account/region, provision database, set env, deploy, run migrations |
 | Domain + TLS | Trusted public address | Not connected | Supply domain, configure DNS and HTTPS, allowed hosts and CSRF origins |
 | Payment gateway | Actual online student fees | Only local simulation and provider interface; no live API calls | Select provider, obtain sandbox credentials, implement orders and signed callbacks, test reconciliation, then arrange live activation |
