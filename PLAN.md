@@ -12,6 +12,7 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 - [x] Public lookup is read-only, has generic mismatch errors, a basic local throttle, and no-store headers.
 - [x] Attendance opens on the student roster, supports finding a person, marks unmarked people present in one action, and shows the count still to review.
 - [x] Include Impeccable and Hallmark agent skill packs in the repository for later interface work.
+- [x] Wire Impeccable's project design hook for Codex UI edits; verify the doctor report is clear.
 - [ ] Connect a real payment provider sandbox checkout, signed callbacks, and receipts before any public payment collection.
 - [ ] Add a shared production rate limiter and a stronger verification strategy before public hosting.
 - [ ] Review whether public name/code matching is appropriate for minors at each centre; add a centre-controlled privacy setting or stronger guardian verification before public hosting.

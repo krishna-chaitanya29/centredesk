@@ -21,3 +21,4 @@
 - Bundled Impeccable and Hallmark design skills for future coding agents and recorded the public-portal decisions.
 - Added optional per-centre manual WhatsApp number, recipient opt-in, receipt and one-person announcement drafts, plus a public contact link. No messages are sent by the app; automatic API and OTP delivery remain future work.
 - Replaced public code/phone lookup with name, roll or full-phone search and a phone-confirmed student profile showing pending invoices and payment history. Added optional father name and processed private photo upload.
+- Installed the Impeccable Codex design hook and committed its project configuration; the setup doctor now reports no findings.
