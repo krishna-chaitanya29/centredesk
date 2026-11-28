@@ -50,3 +50,6 @@ Docker image build/Compose startup, Windows setup, external hosting/TLS, SMTP de
 ## GitHub-hosted CI — 2026-11-28
 
 [Application checks run 46101832149](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46101832149) passed on initial source revision `df6ec5b753a483868dd6a872f94313fd6d53f9b4`. Both Ubuntu/Python 3.14 jobs passed system checks, migration drift and static collection. PostgreSQL: all 48 tests passed. SQLite: 46 passed, 2 PostgreSQL-only tests skipped. The subsequent publication-record commit changes documentation only and uses `[skip ci]`; application code is identical to the verified source revision.
+
+## Oracle staging change — 2026-11-28
+`PRIVATE_TUNNEL_MODE` configuration was added and the SQLite suite passed: 48 discovered, 46 passed, 2 PostgreSQL-only skips. No Oracle VM was available, so staging service startup and SSH tunnel were not executed.

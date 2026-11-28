@@ -24,3 +24,6 @@ AGENTS.md contains durable rules, PLAN.md progress, DECISIONS.md rationale, CHAN
 
 ## ADR-008 — Validate production database semantics locally (accepted 2026-11-28)
 An isolated native PostgreSQL 16 server was available, so the full suite was run against PostgreSQL rather than relying only on SQLite. Two parallel-payment tests verify row-lock serialization and idempotency. All 48 tests pass there; SQLite skips those two checks. Docker/hosted infrastructure validation remains a separate gate.
+
+## ADR-009 — Private Oracle staging over SSH tunnel (accepted 2026-11-28)
+No domain is available yet. Deploy the first Oracle copy with DEBUG=0 and PRIVATE_TUNNEL_MODE=1, bind Gunicorn to loopback, keep application port closed publicly, and use an SSH tunnel for browser checks. This is encrypted in transit by SSH but lacks public-domain TLS and secure-cookie flags; never expose the tunnel endpoint to a public network. Switch off this mode when a domain, HTTPS proxy and production controls are in place.

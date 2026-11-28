@@ -37,3 +37,10 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 
 ## Later production work (not MVP-complete)
 Real payment webhooks and reconciliation, subscription billing, email delivery/verification, invitations, shared rate limiting, backups/restore rehearsal, security review, monitoring, tenant-specific timezones/currencies, refunds/credit notes, reporting pagination, attachments and messaging. Student/parent self-service portals, examinations, payroll and learning content are future scope.
+
+## Oracle staging — 2026-11-28
+- [x] Authenticate OCI CLI and identify Hyderabad as home region.
+- [x] Inspect existing VM/network resources and choose private SSH-tunnel staging without a domain.
+- [ ] Launch Always Free eligible A1 VM; 2/12 returned out-of-host-capacity and 1/6 was rate-limited. No VM exists yet.
+- [ ] Install services, deploy fresh app/database, validate through SSH tunnel.
+- [ ] Add verified backup and operational monitoring before real data.

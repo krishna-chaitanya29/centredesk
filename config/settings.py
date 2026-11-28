@@ -3,6 +3,9 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEBUG = os.getenv('DEBUG', '1') == '1'
+PRIVATE_TUNNEL_MODE = os.getenv('PRIVATE_TUNNEL_MODE', '0') == '1'
+if PRIVATE_TUNNEL_MODE and (os.getenv('ALLOWED_HOSTS', '') not in ('localhost,127.0.0.1', '127.0.0.1,localhost')):
+    raise ImproperlyConfigured('PRIVATE_TUNNEL_MODE requires loopback-only ALLOWED_HOSTS.')
 SECRET_KEY = os.getenv('SECRET_KEY', 'local-development-only-change-before-deployment')
 if not DEBUG and SECRET_KEY == 'local-development-only-change-before-deployment':
     raise ImproperlyConfigured('Set a unique SECRET_KEY when DEBUG=0.')
@@ -38,12 +41,12 @@ EMAIL_USE_TLS = True
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'hello@localhost')
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
-CSRF_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_SECURE = not DEBUG
-SECURE_SSL_REDIRECT = not DEBUG
-SECURE_HSTS_SECONDS = 31536000 if not DEBUG else 0
-SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
-SECURE_HSTS_PRELOAD = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG and not PRIVATE_TUNNEL_MODE
+SESSION_COOKIE_SECURE = not DEBUG and not PRIVATE_TUNNEL_MODE
+SECURE_SSL_REDIRECT = not DEBUG and not PRIVATE_TUNNEL_MODE
+SECURE_HSTS_SECONDS = 31536000 if not DEBUG and not PRIVATE_TUNNEL_MODE else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG and not PRIVATE_TUNNEL_MODE
+SECURE_HSTS_PRELOAD = not DEBUG and not PRIVATE_TUNNEL_MODE
 X_FRAME_OPTIONS = 'DENY'
 CSRF_TRUSTED_ORIGINS = [x for x in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',') if x]
 # Enable only behind a proxy which strips untrusted X-Forwarded-Proto headers.
