@@ -34,6 +34,7 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 - [x] Create private GitHub repository under the user-selected krishna-chaitanya29 account.
 - [x] Push source and verify the remote main revision.
 - [x] Confirm GitHub-hosted SQLite/PostgreSQL CI: both jobs passed (run 46101832149).
+- [x] Connect the user's Desktop checkout to `origin/main`, update it, preserve unrelated local files, and verify the local app and tests.
 
 ## Later production work (not MVP-complete)
 Real payment webhooks and reconciliation, subscription billing, email delivery/verification, invitations, shared rate limiting, backups/restore rehearsal, security review, monitoring, tenant-specific timezones/currencies, refunds/credit notes, reporting pagination, attachments and messaging. Student/parent self-service portals, examinations, payroll and learning content are future scope.

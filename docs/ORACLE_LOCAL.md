@@ -17,10 +17,10 @@ The initial encrypted SQLite snapshot was uploaded as `sqlite/centredesk-2026112
 From the project directory, run `sh scripts/dev.sh --demo` to start at `http://127.0.0.1:8000`. It preserves the existing demo records. Stop with Ctrl+C in the terminal. Do not bind the development server to a public interface. The app is intended for local exploration only at this stage.
 
 ## Create a manual encrypted backup
-From the workspace root, with an unexpired Oracle CLI session:
+From this project directory, with an unexpired Oracle CLI session:
 
 ```sh
-python3 outputs/centredesk/scripts/oci_backup.py
+python3 scripts/oci_backup.py
 ```
 
 The script uses SQLite's online backup API to make a consistent snapshot, checks its integrity, compresses it, encrypts it with GPG AES-256 using the ignored local passphrase file, uploads a unique object name with checksum verification, and prints its object name and SHA-256 digest. It does not pause the app. The bucket remains private.
@@ -33,7 +33,7 @@ If Oracle reports an expired token, refresh the CLI session interactively using 
 Use the exact object name printed by the backup command:
 
 ```sh
-python3 outputs/centredesk/scripts/oci_restore_check.py \
+python3 scripts/oci_restore_check.py \
   sqlite/centredesk-20261128T065040Z-ec3d7c4f.sqlite3.gz.gpg \
   work/centredesk-restore-check.sqlite3
 ```

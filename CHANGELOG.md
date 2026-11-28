@@ -14,3 +14,5 @@
 - Pushed all 67 source/documentation files to private GitHub main; verified remote revision and successful PostgreSQL/SQLite GitHub Actions checks.
 - Added a guarded private SSH-tunnel staging mode for an Oracle deployment without a domain, and recorded OCI setup state.
 - Switched current deployment plan to local app plus private OCI Object Storage backups. Added encrypted backup and separate-file restore scripts; verified upload, download, decryption and SQLite integrity.
+- Connected the user's Desktop/centredesk folder to the private GitHub main branch, updated it to current source, preserved local instrument files, and migrated ignored Oracle backup settings.
+- Preserved prior successful local Docker Compose verification in the testing record.

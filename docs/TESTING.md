@@ -45,7 +45,7 @@ Wide data tables are intentionally horizontally scrollable inside their panels. 
 6. Final suites passed on SQLite and PostgreSQL, including the two parallel-payment checks.
 
 ## Not executed / not proven
-Docker image build/Compose startup, Windows setup, external hosting/TLS, SMTP delivery, live payments/webhooks, real billing, broad device/browser matrix, load/soak testing, penetration testing and backup restore. These remain explicit release work. Local request/service tests do not prove every possible future feature or attack is covered.
+Windows setup, external hosting/TLS, SMTP delivery, live payments/webhooks, real billing, broad device/browser matrix, load/soak testing, penetration testing and recovery of the live service from backup. These remain explicit release work. Local request/service tests do not prove every possible future feature or attack is covered.
 
 ## GitHub-hosted CI — 2026-11-28
 
@@ -60,3 +60,9 @@ Docker image build/Compose startup, Windows setup, external hosting/TLS, SMTP de
 The locally running app returned HTTP 200 for `/health/` and `/accounts/login/`. `scripts/oci_backup.py` created an encrypted 13,736-byte snapshot object in the private Hyderabad bucket with SHA-256 `990a0f7c688ad2565b3bd23c9bd4531903462d82a5a66fd51b34da2573483495`. `scripts/oci_restore_check.py` retrieved and decrypted it to a separate file, passed SQLite integrity check, and found 21 tables, two institutes and 17 people. The live DB was not overwritten. OCI bucket get confirmed `NoPublicAccess`, Standard tier and versioning disabled. This is a verified manual backup; no recurring backup or restore of the live service was performed.
 
 [GitHub Actions run 46118626324](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46118626324) passed both SQLite and PostgreSQL jobs for source revision `86431f5` containing the Oracle local-backup scripts. This run tests the Django app; the Object Storage roundtrip was verified locally against the authenticated Oracle account.
+
+## Docker Compose verification — 2026-11-28
+
+The Desktop checkout previously ran `docker compose up --build -d`. Both services started, PostgreSQL 16 accepted connections, Django system and migration checks passed, the unauthenticated home request returned the expected HTTP 302, and `docker compose exec web python manage.py test core` passed all 48 tests. Compose was stopped with `docker compose down`; the named `centredesk_pgdata` volume remains. This is local container verification, not public deployment. The original evidence was preserved from the Desktop copy before GitHub synchronization.
+
+After synchronization, the Desktop checkout passed `manage.py check`, `makemigrations --check --dry-run`, and `manage.py test core`: 48 tests ran, with 2 PostgreSQL-only skips. The local `/health/` endpoint returned `ok`.

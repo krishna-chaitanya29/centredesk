@@ -81,7 +81,7 @@ docker compose exec web python manage.py test core
 docker compose down
 ```
 
-Docker execution was not validated in this delivery; native PostgreSQL 16 was used for integration and concurrency tests. Do not use the demo Compose password or DEBUG setting on a public server. See [deployment instructions](docs/DEPLOYMENT.md).
+Docker Compose was tested locally on 2026-11-28: PostgreSQL became healthy, the web service started, and all 48 core tests passed. See the verification record. Do not use the demo Compose password or DEBUG setting on a public server. See [deployment instructions](docs/DEPLOYMENT.md).
 
 ## Oracle backup for local use
 
