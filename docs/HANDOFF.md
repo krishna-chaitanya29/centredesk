@@ -3,7 +3,7 @@
 Updated: 2026-11-28. Local MVP delivered; production integration work remains.
 
 ## Current state
-CentreDesk is a runnable Django application with responsive templates, initial migration, local demo seed, transactional workflows, 48 automated tests, pinned requirements, startup/check scripts, Docker examples and a GitHub CI workflow. GitHub repository: https://github.com/krishna-chaitanya29/centredesk (private, main branch). No hosting account or external service provider has been connected. No live charges or messages were sent.
+CentreDesk is a runnable Django application with responsive templates, initial migration, local demo seed, transactional workflows, 48 automated tests, pinned requirements, startup/check scripts, Docker examples and a GitHub CI workflow. GitHub repository: https://github.com/krishna-chaitanya29/centredesk (private, main branch). An Oracle Cloud account is connected, but no application hosting resource has been created. No live charges or messages were sent.
 
 Read `AGENTS.md` first, then `README.md`, `PLAN.md`, `DECISIONS.md`, and `docs/TESTING.md`. Keep these Markdown files maintained as requested by the user. Do not interpret completed MVP checkboxes as production readiness.
 
@@ -41,3 +41,5 @@ GitHub verification: https://github.com/krishna-chaitanya29/centredesk/actions/r
 
 ## Oracle staging attempt — 2026-11-28
 User explicitly requested the full OCI setup. CLI session works in home region `ap-hyderabad-1`. One old E2 Micro instance and boot volume are terminated. Three VCNs and public subnets already exist; the selected existing subnet is `subnet-20261116-2222` with internet route and SSH ingress. No running instance was found. An A1 2 OCPU/12 GB, 50 GB boot, Ubuntu 24.04 launch was attempted: first tenant rate limiting, then `Out of host capacity`. A smaller 1 OCPU/6 GB attempt returned tenant rate limiting. No VM, database, app deployment or public access was created. No domain is available; staging design is private over SSH tunnel. See docs/ORACLE_STAGING.md and ADR-009. OCI CLI lives in workspace work/oci-cli-venv, with authenticated DEFAULT security-token profile. Temporary SSH private key is work/oracle-keys/centredesk-oci (0600), not in Git. Never print CLI `--debug` output because it can contain authorization data. Wait for Oracle capacity/rate limit before another single launch attempt; check for an existing instance before retrying.
+
+Oracle staging configuration commit `3e9887a` passed GitHub Actions run 46117963403 (SQLite and PostgreSQL jobs). No VM exists because Oracle returned out-of-host-capacity and tenant rate limiting.

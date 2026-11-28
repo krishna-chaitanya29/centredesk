@@ -53,3 +53,5 @@ Docker image build/Compose startup, Windows setup, external hosting/TLS, SMTP de
 
 ## Oracle staging change — 2026-11-28
 `PRIVATE_TUNNEL_MODE` configuration was added and the SQLite suite passed: 48 discovered, 46 passed, 2 PostgreSQL-only skips. No Oracle VM was available, so staging service startup and SSH tunnel were not executed.
+
+[GitHub Actions run 46117963403](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46117963403) passed both PostgreSQL and SQLite jobs for the private-tunnel staging configuration commit `3e9887a`.
