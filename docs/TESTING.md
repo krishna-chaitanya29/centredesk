@@ -66,3 +66,5 @@ The locally running app returned HTTP 200 for `/health/` and `/accounts/login/`.
 The Desktop checkout previously ran `docker compose up --build -d`. Both services started, PostgreSQL 16 accepted connections, Django system and migration checks passed, the unauthenticated home request returned the expected HTTP 302, and `docker compose exec web python manage.py test core` passed all 48 tests. Compose was stopped with `docker compose down`; the named `centredesk_pgdata` volume remains. This is local container verification, not public deployment. The original evidence was preserved from the Desktop copy before GitHub synchronization.
 
 After synchronization, the Desktop checkout passed `manage.py check`, `makemigrations --check --dry-run`, and `manage.py test core`: 48 tests ran, with 2 PostgreSQL-only skips. The local `/health/` endpoint returned `ok`.
+
+[GitHub Actions run 46143680336](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46143680336) passed both PostgreSQL and SQLite jobs for Desktop sync commit `0b2be8e`.
