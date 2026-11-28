@@ -16,6 +16,8 @@ sh scripts/dev.sh --demo
 
 Open http://127.0.0.1:8000. The script creates `.venv`, installs pinned dependencies, migrates the database, collects assets, seeds demo data once and starts the app. First installation requires internet access. Stop with Ctrl+C. Subsequent runs preserve records.
 
+Use a normal browser for local form submissions. Codex's in-app browser may send `Origin: null`, which Django correctly rejects with CSRF 403; CentreDesk does not disable that protection.
+
 Demo login: **owner / DemoPass!2026**. Other roles: `manager`, `teacher`, `accountant`, `viewer`, all with the same local demo password. `otherowner` opens the isolated Northstar institute. All seeded names, emails, fees and transactions are fictitious. Never expose a demo database publicly.
 
 Run without `--demo` for a clean workspace and use **Create a workspace**. A signed-in user can create another institute under the same account. `seed_demo` never resets existing data/passwords and refuses to run when DEBUG=0.

@@ -103,6 +103,10 @@ class AppTests(TestCase):
         self.assertContains(response, 'Online payment is not connected yet')
         self.assertContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'beta'}), {'action': 'search', 'query': 'Alice'}), 'No students matched')
         self.assertEqual(self.client.get(reverse('public_fee_profile', kwargs={'slug': 'beta', 'pk': self.foreign.pk})).status_code, 404)
+        session = self.client.session
+        session['public_fee_access']['until'] = 0
+        session.save()
+        self.assertEqual(self.client.get(profile).status_code, 404)
         self.assertEqual(Payment.objects.count(), 1)
         self.assertEqual(response['Cache-Control'].find('no-store') >= 0, True)
     def test_public_payment_lookup_is_throttled(self):
@@ -129,6 +133,8 @@ class AppTests(TestCase):
         self.assertEqual(response['Content-Type'], 'image/jpeg')
         self.assertTrue(b''.join(response.streaming_content).startswith(b'\xff\xd8'))
         self.assertEqual(self.client.get(reverse('public_student_photo', kwargs={'slug': 'beta', 'pk': student.pk})).status_code, 404)
+        invalid = PersonForm({'name': 'Bad Photo', 'code': 'P2', 'kind': 'student', 'joined_on': self.today, 'active': 'on'}, {'photo_upload': SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')}, tenant=self.t)
+        self.assertFalse(invalid.is_valid())
     def test_payment_qr_is_private_and_points_to_public_portal(self):
         self.assertContains(self.client.get(self.url('payment_share')), '/pay/alpha/')
         response = self.client.get(self.url('payment_qr'))
