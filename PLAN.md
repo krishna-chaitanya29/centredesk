@@ -44,3 +44,12 @@ Real payment webhooks and reconciliation, subscription billing, email delivery/v
 - [ ] Launch Always Free eligible A1 VM; 2/12 returned out-of-host-capacity and 1/6 was rate-limited. No VM exists yet.
 - [ ] Install services, deploy fresh app/database, validate through SSH tunnel.
 - [ ] Add verified backup and operational monitoring before real data.
+
+## Local application + Oracle storage — 2026-11-28
+- [x] Keep the app on this computer with the existing SQLite demo database.
+- [x] Create a private Standard Object Storage bucket in the Oracle home region.
+- [x] Implement encrypted, consistent SQLite backup and separate-file restore check.
+- [x] Upload a backup, download and verify SQLite integrity and demo record counts.
+- [ ] Securely copy the local backup passphrase to a separate password manager or safe location.
+- [ ] Choose a durable, least-privilege CLI credential before scheduling unattended backups.
+- [ ] Configure a real domain/sender before using Oracle Email Delivery.

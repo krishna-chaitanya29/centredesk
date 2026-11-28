@@ -18,6 +18,7 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 - Sandbox payments/subscriptions must be visibly labeled and disabled when DEBUG=0. Never request real credentials for basic local use or commit secrets.
 - Log business mutations without storing passwords, payment secrets, or unnecessary personal information in audit logs.
 - Subscription expiry allows reads but prevents operational writes. Owner sandbox renewal is deliberately local-only.
+- The current local database backup uses a private Oracle Object Storage bucket. Never commit `.local/`, the GPG passphrase, OCI CLI sessions, or database copies. Always restore to a separate file and verify integrity before any recovery of the live database. Keep backup object retention within the account's free allowance.
 
 ## Validation
 Run `python manage.py check`, `python manage.py makemigrations --check --dry-run`, and `python manage.py test`. Run `collectstatic --noinput` for static changes. Add regression tests for tenant boundaries, role bypasses, money errors, and data integrity changes. Record exact results and untested environments in `docs/TESTING.md`. Use browser QA for significant UI changes when available.

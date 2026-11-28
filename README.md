@@ -83,6 +83,10 @@ docker compose down
 
 Docker execution was not validated in this delivery; native PostgreSQL 16 was used for integration and concurrency tests. Do not use the demo Compose password or DEBUG setting on a public server. See [deployment instructions](docs/DEPLOYMENT.md).
 
+## Oracle backup for local use
+
+The current local copy has an encrypted backup in a private Oracle Object Storage bucket. Run `python3 scripts/oci_backup.py` from the project directory while your Oracle CLI session is valid. See [Oracle local backup guide](docs/ORACLE_LOCAL.md) for setup, restore verification and the separate passphrase you must retain. No Oracle VM is running.
+
 ## Connections required later
 
 Nothing external is required after installing dependencies for basic local operation. For a real hosted service, connect a repository/CI account, hosting and managed PostgreSQL, your domain/TLS, a payment gateway, email, and optional messaging/object storage. See [integration checklist](docs/INTEGRATIONS.md) for exact status and responsibilities. No keys are bundled or requested for local testing.

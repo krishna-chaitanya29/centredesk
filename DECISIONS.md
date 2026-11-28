@@ -27,3 +27,6 @@ An isolated native PostgreSQL 16 server was available, so the full suite was run
 
 ## ADR-009 — Private Oracle staging over SSH tunnel (accepted 2026-11-28)
 No domain is available yet. Deploy the first Oracle copy with DEBUG=0 and PRIVATE_TUNNEL_MODE=1, bind Gunicorn to loopback, keep application port closed publicly, and use an SSH tunnel for browser checks. This is encrypted in transit by SSH but lacks public-domain TLS and secure-cookie flags; never expose the tunnel endpoint to a public network. Switch off this mode when a domain, HTTPS proxy and production controls are in place.
+
+## ADR-010 — Local app with private Oracle backups (accepted 2026-11-28)
+Oracle A1 capacity has been unavailable for weeks, according to the user, and launch attempts returned out-of-host-capacity. Keep CentreDesk local with SQLite while using a private home-region Object Storage bucket for encrypted snapshots. Avoid an Oracle database migration, VCN changes, and public app exposure without a demonstrated need. Use the CLI security-token session for manual backups; scheduled backups require a separate credential design. Backup encryption uses a locally generated passphrase ignored by Git, which must be copied independently for disaster recovery.

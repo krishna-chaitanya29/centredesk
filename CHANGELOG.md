@@ -13,3 +13,4 @@
 - Created the private krishna-chaitanya29/centredesk GitHub repository at the user’s request; prepared source and maintained Markdown documentation for version control.
 - Pushed all 67 source/documentation files to private GitHub main; verified remote revision and successful PostgreSQL/SQLite GitHub Actions checks.
 - Added a guarded private SSH-tunnel staging mode for an Oracle deployment without a domain, and recorded OCI setup state.
+- Switched current deployment plan to local app plus private OCI Object Storage backups. Added encrypted backup and separate-file restore scripts; verified upload, download, decryption and SQLite integrity.
