@@ -1,0 +1,13 @@
+# Changelog
+
+## Unreleased — 2026-11-28
+- Started CentreDesk Django multi-tenant education-management MVP.
+- Added domain models, permission gates, transactional services and workflow handlers.
+- Added maintained agent instructions, implementation plan, architecture decisions, verification record and resumable handoff.
+- Completed responsive dashboard, records, batches, schedule, attendance, invoice/receipt, team, subscription and activity pages.
+- Added migrations, repeat-safe local demo seed, startup/check scripts, Docker examples and SQLite/PostgreSQL CI configuration.
+- Added 48 tests; final PostgreSQL suite passes all 48, SQLite passes 46 with 2 deliberate concurrency skips.
+- Fixed stale subscription entitlement caching, default attendance date submission, and direct-service tenant reassignment.
+- Verified selected desktop/mobile browser workflows and documented exact verification limits.
+- Added setup, architecture, deployment and integration guides; refreshed plan and agent handoff.
+- Created the private krishna-chaitanya29/centredesk GitHub repository at the user’s request; prepared source and maintained Markdown documentation for version control.

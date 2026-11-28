@@ -1,0 +1,29 @@
+# Agent instructions
+
+## Start here
+1. Read `README.md`, `PLAN.md`, `DECISIONS.md`, `docs/HANDOFF.md`, and `docs/TESTING.md`.
+2. Inspect the working tree before edits. Do not overwrite user changes or reset a database.
+3. Keep `PLAN.md` and `docs/HANDOFF.md` current as work proceeds. Record architectural changes in `DECISIONS.md` and meaningful changes in `CHANGELOG.md`.
+4. Distinguish implemented, tested, and planned. Never imply production readiness from local tests.
+
+## Scope and architecture
+CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django templates provide responsive UI; Django ORM supports SQLite locally and PostgreSQL for deployment. The source of truth for permissions is `core/access.py`; transactional business writes are in `core/services.py`.
+
+## Invariants
+- Every tenant route resolves membership from the authenticated user. Never trust a submitted institute ID.
+- Filter every record lookup and form relation by the current institute. Inaccessible tenant IDs return 404; forbidden actions return 403.
+- Apply permissions on the server, even when a button is hidden. No money or team actions for teachers/viewers.
+- Keep money as Decimal; invoices/payments are immutable through UI. Lock writes, enforce positive amounts and outstanding balance, and preserve payment idempotency.
+- Preserve CSRF protection. State changes must be POST. Do not add public payment settlement endpoints without signed provider verification and replay protection.
+- Sandbox payments/subscriptions must be visibly labeled and disabled when DEBUG=0. Never request real credentials for basic local use or commit secrets.
+- Log business mutations without storing passwords, payment secrets, or unnecessary personal information in audit logs.
+- Subscription expiry allows reads but prevents operational writes. Owner sandbox renewal is deliberately local-only.
+
+## Validation
+Run `python manage.py check`, `python manage.py makemigrations --check --dry-run`, and `python manage.py test`. Run `collectstatic --noinput` for static changes. Add regression tests for tenant boundaries, role bypasses, money errors, and data integrity changes. Record exact results and untested environments in `docs/TESTING.md`. Use browser QA for significant UI changes when available.
+
+## Working conventions
+Use focused functions and explicit validations. Avoid adding a second frontend or services without a documented need. Do not publish, enable live charges, provision paid services or send external messages as part of routine development. A future hosted rollout needs its own concrete configuration and authorization.
+
+## Handoff contract
+At every stopping point, update `docs/HANDOFF.md` with current state, latest commands/results, known bugs/limits, next steps, and any running preview server. Never write credentials into tracking files except clearly public local-demo credentials.

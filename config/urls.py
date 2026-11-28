@@ -1,0 +1,26 @@
+from django.urls import path, include
+from core import views
+urlpatterns = [
+    path('health/', views.health, name='health'),
+    path('accounts/login/', views.ThrottledLoginView.as_view(), name='login'),
+    path('accounts/', include('django.contrib.auth.urls')),
+    path('signup/', views.signup, name='signup'),
+    path('', views.home, name='home'),
+    path('i/<slug:slug>/', views.dashboard, name='dashboard'),
+    path('i/<slug:slug>/people/', views.people, name='people'),
+    path('i/<slug:slug>/add/<str:kind>/', views.record_form, name='add'),
+    path('i/<slug:slug>/edit/<str:kind>/<int:pk>/', views.record_form, name='edit'),
+    path('i/<slug:slug>/remove/<str:kind>/<int:pk>/', views.remove_record, name='remove'),
+    path('i/<slug:slug>/batches/', views.batches, name='batches'),
+    path('i/<slug:slug>/schedule/', views.schedule, name='schedule'),
+    path('i/<slug:slug>/attendance/', views.attendance, name='attendance'),
+    path('i/<slug:slug>/fees/', views.fees, name='fees'),
+    path('i/<slug:slug>/fees/export/', views.export_ledger, name='export_ledger'),
+    path('i/<slug:slug>/invoice/<int:pk>/', views.invoice, name='invoice'),
+    path('i/<slug:slug>/invoice/<int:pk>/sandbox/', views.sandbox_payment, name='sandbox_payment'),
+    path('i/<slug:slug>/receipt/<int:pk>/', views.receipt, name='receipt'),
+    path('i/<slug:slug>/team/', views.team, name='team'),
+    path('i/<slug:slug>/team/<int:pk>/revoke/', views.revoke_member, name='revoke_member'),
+    path('i/<slug:slug>/subscription/', views.subscription, name='subscription'),
+    path('i/<slug:slug>/activity/', views.audit_log, name='audit'),
+]

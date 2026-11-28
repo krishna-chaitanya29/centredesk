@@ -1,0 +1,105 @@
+# CentreDesk
+
+Source repository: https://github.com/krishna-chaitanya29/centredesk (private).
+
+An executable multi-tenant education/coaching/tuition management MVP. Includes responsive desktop/mobile pages, records, attendance, dated class scheduling, fee ledger, manual receipts, sandbox payment flow, institute plans, roles and audit history. Built with Django 5.2 LTS and Python; SQLite is the credential-free local default, PostgreSQL is supported and tested.
+
+This is a working local MVP, not a complete commercial ERP or a production launch. Live payment collection and subscription billing are intentionally unconnected.
+
+## Quick start — macOS / Linux
+
+Requires Python 3.12–3.14 (validated on 3.14.3). From this project directory:
+
+```sh
+sh scripts/dev.sh --demo
+```
+
+Open http://127.0.0.1:8000. The script creates `.venv`, installs pinned dependencies, migrates the database, collects assets, seeds demo data once and starts the app. First installation requires internet access. Stop with Ctrl+C. Subsequent runs preserve records.
+
+Demo login: **owner / DemoPass!2026**. Other roles: `manager`, `teacher`, `accountant`, `viewer`, all with the same local demo password. `otherowner` opens the isolated Northstar institute. All seeded names, emails, fees and transactions are fictitious. Never expose a demo database publicly.
+
+Run without `--demo` for a clean workspace and use **Create a workspace**. A signed-in user can create another institute under the same account. `seed_demo` never resets existing data/passwords and refuses to run when DEBUG=0.
+
+### Manual setup / Windows
+
+```sh
+python -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python manage.py migrate
+python manage.py collectstatic --noinput
+python manage.py seed_demo
+python manage.py runserver
+```
+
+Omit the seed command for a blank database. Windows setup is documented but not executed in this delivery. Existing workspace verification used an environment under `work/venv`; the delivered project has no dependency on that path.
+
+## Try the workflows
+
+1. Sign in as `owner`, open BrightPath and inspect the overview.
+2. **People → Add person**: register a student, teacher or other staff member. Uncheck Active to archive; historic ledger records remain.
+3. **Batches → Add batch**, choose a teacher, then **Enroll student**. Capacity and duplicate enrollment are enforced.
+4. **Schedule → Schedule class**: add explicit date/time sessions. Overlapping teacher, batch or room bookings are rejected. Times are IST; multi-day sessions show the ending date.
+5. **Attendance**: load a date/type/batch, mark statuses and save. Daily attendance covers students and staff; a batch is a roster filter, not a per-session attendance record. Future dates are rejected. Blank statuses leave records unchanged.
+6. **Fees & payments → Create invoice**: choose a student, enter INR amount and due date. Record received cash, bank transfer, verified UPI or cleared cheque. Partial payments update the balance. Non-cash methods require a reference. Print a receipt or save it as PDF using the browser print dialog.
+7. **Simulate gateway success** settles the remaining demo balance and creates a receipt explicitly marked SANDBOX. It makes no external call or charge. Sandbox entries affect local dashboard totals.
+8. **Subscription**: simulate a Starter/Growth/Scale plan. Active-student limits and expired-plan read-only behavior are implemented; pricing and recurring charges are not. Sandbox controls are disabled with DEBUG=0.
+9. **Team & access**: create a role account or revoke its institute membership. Users can change their passwords. Password-reset emails print in the local server terminal until SMTP is configured.
+10. Export the fee ledger as CSV and inspect **Activity log** for recorded changes.
+
+## Permissions
+
+All authenticated institute members can view overview, people, batches and schedules. Viewer and teacher visibility includes institute contact records; this is not a student portal or teacher-assigned-only privacy model.
+
+| Capability | Owner | Manager | Teacher | Accountant | Viewer |
+|---|---|---|---|---|---|
+| Manage records, enrollments, sessions | Yes | Yes | No | No | No |
+| Record institute-wide attendance | Yes | Yes | Yes | No | No |
+| Invoices, payments, receipts, exports | Yes | Yes | No | Yes | No |
+| View audit log | Yes | Yes | No | No | No |
+| Create/revoke team logins | Yes | No | No | No | No |
+| Change subscription sandbox plan | Yes | No | No | No | No |
+
+## Tests
+
+```sh
+sh scripts/check.sh
+```
+
+Or, in an activated environment: `python manage.py collectstatic --noinput` then `python manage.py test core`. Run commands from the project directory. The `core` label is explicit to avoid accidental zero-test discovery from a parent folder. See [verification evidence](docs/TESTING.md).
+
+## PostgreSQL and Docker
+
+A local Docker Compose example is included:
+
+```sh
+docker compose up --build
+# Run tests against the Compose PostgreSQL database:
+docker compose exec web python manage.py test core
+# Stop without deleting the named data volume:
+docker compose down
+```
+
+Docker execution was not validated in this delivery; native PostgreSQL 16 was used for integration and concurrency tests. Do not use the demo Compose password or DEBUG setting on a public server. See [deployment instructions](docs/DEPLOYMENT.md).
+
+## Connections required later
+
+Nothing external is required after installing dependencies for basic local operation. For a real hosted service, connect a repository/CI account, hosting and managed PostgreSQL, your domain/TLS, a payment gateway, email, and optional messaging/object storage. See [integration checklist](docs/INTEGRATIONS.md) for exact status and responsibilities. No keys are bundled or requested for local testing.
+
+## Repository map and AI handoff
+
+- `AGENTS.md`: durable coding-agent rules and invariants.
+- `PLAN.md`: current implementation and production backlog.
+- `DECISIONS.md`: architecture rationale and tradeoffs.
+- `CHANGELOG.md`: meaningful implementation changes.
+- `docs/HANDOFF.md`: latest resumable state and next steps.
+- `docs/TESTING.md`: executed checks and limitations.
+- `docs/ARCHITECTURE.md`: data flow and extension points.
+- `config/`: settings, routes and WSGI entry point.
+- `core/`: models, forms, permissions, services, views, tests and migrations.
+- `templates/`, `static/`: responsive UI and print styles.
+
+## Explicit limits
+
+No real gateway API/webhooks, recurring billing, refunds/credit notes, tax invoice logic, email verification/invitations, file uploads, parent/student portals, exams, payroll, recurring timetable rules or bulk import. Daily attendance has no per-class history. Lists are not paginated. Application-level tenant isolation is tested but does not replace a production security review. Login throttling uses process-local cache; deploy a shared limiter before multi-worker public operation. There is no broad load, accessibility, cross-browser or backup-recovery certification. Audit records identify actor/action/record, without field-by-field history or tamper-evident storage.

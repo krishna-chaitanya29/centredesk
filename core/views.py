@@ -1,0 +1,285 @@
+import csv
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import login
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import LoginView
+from django.core.cache import cache
+from django.core.exceptions import ValidationError, PermissionDenied
+from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponse, Http404
+from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.text import slugify
+from django.views.decorators.http import require_POST
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter
+from .access import tenant_view
+from .services import save_record, record_payment, lock_writable, audit
+from .gateways import SandboxGateway
+
+class ThrottledLoginView(LoginView):
+    template_name = 'registration/login.html'
+    def post(self, request, *args, **kwargs):
+        self.throttle_key = f'login:{request.META.get("REMOTE_ADDR", "unknown")}'
+        if cache.get(self.throttle_key, 0) >= 10:
+            return HttpResponse('Too many sign-in attempts. Try again in 15 minutes.', status=429)
+        return super().post(request, *args, **kwargs)
+    def form_invalid(self, form):
+        cache.set(self.throttle_key, cache.get(self.throttle_key, 0) + 1, 900)
+        return super().form_invalid(form)
+    def form_valid(self, form):
+        cache.delete(self.throttle_key)
+        return super().form_valid(form)
+
+def health(request): return HttpResponse('ok', content_type='text/plain')
+
+@login_required
+def home(request):
+    memberships = Membership.objects.filter(user=request.user).select_related('institute')
+    return render(request, 'core/home.html', {'memberships': memberships, 'title': 'Your workspace'})
+
+def signup(request):
+    form = (InstituteForm if request.user.is_authenticated else SignupForm)(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        with transaction.atomic():
+            user = request.user if request.user.is_authenticated else form.save()
+            tenant = Institute.objects.create(name=form.cleaned_data['institute_name'], slug=f'{slugify(form.cleaned_data["institute_name"])[:40] or "institute"}-{uuid.uuid4().hex[:8]}')
+            Membership.objects.create(user=user, institute=tenant, role='owner')
+            Subscription.objects.create(institute=tenant, valid_until=timezone.localdate() + timedelta(days=14))
+            audit(tenant, user, 'institute registered', tenant)
+        login(request, user)
+        return redirect('dashboard', slug=tenant.slug)
+    return render(request, 'core/form.html', {'form': form, 'title': 'Create your institute', 'subtitle': 'Start a 14-day trial. No payment details required.', 'submit_label': 'Create workspace'})
+
+@tenant_view()
+def dashboard(request):
+    t = request.tenant
+    people = Person.objects.filter(institute=t, active=True)
+    today = timezone.localdate()
+    attendance = Attendance.objects.filter(institute=t, date=today, person__active=True)
+    marked = attendance.count()
+    present = attendance.filter(status__in=['present', 'late']).count()
+    invoices = list(Invoice.objects.filter(institute=t).select_related('student').prefetch_related('payments')) if 'finance' in request.permissions else []
+    return render(request, 'core/dashboard.html', {
+        'title': 'Overview', 'today': today, 'students': people.filter(kind='student').count(),
+        'staff': people.exclude(kind='student').count(), 'batches_count': Batch.objects.filter(institute=t, active=True).count(),
+        'marked': marked, 'present': present, 'unmarked': people.count() - marked,
+        'attendance_percent': round(present * 100 / marked) if marked else 0,
+        'outstanding': sum((i.balance for i in invoices), Decimal('0')),
+        'collected': sum((i.paid for i in invoices), Decimal('0')),
+        'overdue': [i for i in invoices if i.state == 'Overdue'][:5],
+        'sessions': ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).select_related('batch', 'batch__teacher')[:5],
+        'recent_people': people.order_by('-id')[:5],
+    })
+
+@tenant_view()
+def people(request):
+    rows = Person.objects.filter(institute=request.tenant)
+    q = request.GET.get('q', '').strip()
+    kind = request.GET.get('kind', '')
+    if q: rows = rows.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(email__icontains=q))
+    if kind in dict(Person.KINDS): rows = rows.filter(kind=kind)
+    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'q': q, 'kind': kind, 'kinds': Person.KINDS})
+
+FORM_CONFIG = {
+    'person': (Person, PersonForm, 'Person', 'people'),
+    'batch': (Batch, BatchForm, 'Batch', 'batches'),
+    'enrollment': (Enrollment, EnrollmentForm, 'Enrollment', 'batches'),
+    'session': (ClassSession, SessionForm, 'Class session', 'schedule'),
+    'invoice': (Invoice, InvoiceForm, 'Fee invoice', 'fees'),
+}
+@tenant_view()
+def record_form(request, kind, pk=None):
+    if kind not in FORM_CONFIG: raise Http404
+    required = 'finance' if kind == 'invoice' else 'records'
+    if required not in request.permissions: raise PermissionDenied
+    if pk and kind not in ('person', 'batch', 'session'): raise Http404
+    model, form_class, label, target = FORM_CONFIG[kind]
+    instance = get_object_or_404(model, pk=pk, institute=request.tenant) if pk else None
+    form = form_class(request.POST or None, instance=instance, tenant=request.tenant)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            obj = save_record(form.save(commit=False), request.tenant, request.user)
+        except ValidationError as e: form.add_error(None, '; '.join(e.messages))
+        else:
+            messages.success(request, f'{label} saved.')
+            if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
+            return redirect(target, slug=request.tenant.slug)
+    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug})})
+
+@tenant_view()
+def batches(request):
+    rows = Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('enrollments__student')
+    return render(request, 'core/batches.html', {'title': 'Batches', 'rows': rows})
+
+@tenant_view()
+def schedule(request):
+    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': ClassSession.objects.filter(institute=request.tenant).select_related('batch', 'batch__teacher')})
+
+@require_POST
+@tenant_view('records')
+def remove_record(request, kind, pk):
+    model = {'session': ClassSession, 'enrollment': Enrollment}.get(kind)
+    if model is None: raise Http404
+    obj = get_object_or_404(model, institute=request.tenant, pk=pk)
+    try:
+        with transaction.atomic():
+            lock_writable(request.tenant)
+            audit(request.tenant, request.user, 'removed', obj)
+            obj.delete()
+    except ValidationError as e: messages.error(request, '; '.join(e.messages))
+    else: messages.success(request, 'Record removed.')
+    return redirect('schedule' if kind == 'session' else 'batches', slug=request.tenant.slug)
+
+@tenant_view('attendance')
+def attendance(request):
+    data = request.POST if request.method == 'POST' else request.GET or {'date': timezone.localdate()}
+    form = AttendanceFilter(data, tenant=request.tenant)
+    rows = []
+    day = timezone.localdate()
+    if form.is_valid():
+        day = form.cleaned_data['date']
+        roster = Person.objects.filter(institute=request.tenant, active=True)
+        if form.cleaned_data['kind']: roster = roster.filter(kind=form.cleaned_data['kind'])
+        if form.cleaned_data['batch']: roster = roster.filter(enrollments__batch=form.cleaned_data['batch'])
+        roster = list(roster)
+        saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
+        if request.method == 'POST':
+            try:
+                with transaction.atomic():
+                    lock_writable(request.tenant)
+                    if day > timezone.localdate(): raise ValidationError('Attendance cannot be recorded for a future date.')
+                    allowed = {f'status_{p.pk}' for p in roster}
+                    if any(k.startswith('status_') and k not in allowed for k in request.POST): raise ValidationError('Attendance contains a person outside this roster.')
+                    changed = 0
+                    for p in roster:
+                        status = request.POST.get(f'status_{p.pk}', '')
+                        if not status: continue
+                        if status not in dict(Attendance.STATUSES): raise ValidationError('Invalid attendance status.')
+                        obj, _ = Attendance.objects.update_or_create(institute=request.tenant, person=p, date=day, defaults={'status': status, 'recorded_by': request.user})
+                        audit(request.tenant, request.user, 'attendance marked', obj)
+                        saved[p.pk] = status
+                        changed += 1
+                messages.success(request, f'Saved attendance for {changed} people.')
+            except ValidationError as e:
+                form.add_error(None, '; '.join(e.messages))
+                saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
+        rows = [{'person': p, 'status': saved.get(p.pk, '')} for p in roster]
+    return render(request, 'core/attendance.html', {'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES, 'day': day})
+
+@tenant_view('finance')
+def fees(request):
+    invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student').prefetch_related('payments'))
+    state = request.GET.get('state', '')
+    q = request.GET.get('q', '').strip().lower()
+    if q: invoices = [i for i in invoices if q in i.student.name.lower() or q in i.number.lower()]
+    if state: invoices = [i for i in invoices if i.state == state]
+    return render(request, 'core/fees.html', {'title': 'Fees & payments', 'rows': invoices, 'q': q, 'state': state, 'states': ['Open', 'Part paid', 'Overdue', 'Paid']})
+
+@tenant_view('finance')
+def invoice(request, pk):
+    obj = get_object_or_404(Invoice, pk=pk, institute=request.tenant)
+    form = PaymentForm(request.POST or None, initial={'amount': obj.balance, 'idempotency_key': uuid.uuid4()})
+    if request.method == 'POST' and form.is_valid():
+        try:
+            p = record_payment(request.tenant, request.user, obj.pk, form.cleaned_data['amount'], form.cleaned_data['method'], form.cleaned_data['reference'], form.cleaned_data['idempotency_key'])
+        except ValidationError as e: form.add_error(None, '; '.join(e.messages))
+        else:
+            messages.success(request, 'Payment recorded. Receipt is ready.')
+            return redirect('receipt', slug=request.tenant.slug, pk=p.pk)
+    return render(request, 'core/invoice.html', {'title': obj.number, 'invoice': obj, 'form': form, 'sandbox_key': uuid.uuid4()})
+
+@require_POST
+@tenant_view('finance')
+def sandbox_payment(request, pk):
+    if not settings.SANDBOX_ENABLED: raise Http404
+    obj = get_object_or_404(Invoice, pk=pk, institute=request.tenant)
+    try:
+        key = uuid.UUID(request.POST.get('key', ''))
+        checkout = SandboxGateway().create_checkout(invoice=obj, key=str(key))
+        # A retry uses the original amount even if the invoice is now fully settled.
+        prior = Payment.objects.filter(institute=request.tenant, invoice=obj, idempotency_key=key, method='sandbox').first()
+        p = record_payment(request.tenant, request.user, obj.pk, prior.amount if prior else checkout.amount, 'sandbox', checkout.provider_reference, key)
+    except (ValueError, ValidationError) as e:
+        messages.error(request, '; '.join(e.messages) if isinstance(e, ValidationError) else 'Invalid sandbox request.')
+        return redirect('invoice', slug=request.tenant.slug, pk=pk)
+    return redirect('receipt', slug=request.tenant.slug, pk=p.pk)
+
+@tenant_view('finance')
+def receipt(request, pk):
+    p = get_object_or_404(Payment.objects.select_related('invoice__student', 'recorded_by'), institute=request.tenant, pk=pk)
+    return render(request, 'core/receipt.html', {'title': p.number, 'payment': p})
+
+@tenant_view('finance')
+def export_ledger(request):
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="fee-ledger.csv"'
+    writer = csv.writer(response)
+    writer.writerow(['Invoice', 'Student', 'Code', 'Due date', 'Amount INR', 'Paid INR', 'Balance INR', 'Status'])
+    def safe(value):
+        value = str(value)
+        return "'" + value if value.lstrip().startswith(('=', '+', '-', '@', '\t', '\r')) else value
+    for i in Invoice.objects.filter(institute=request.tenant).select_related('student').prefetch_related('payments'):
+        writer.writerow([safe(x) for x in [i.number, i.student.name, i.student.code, i.due_date, i.amount, i.paid, i.balance, i.state]])
+    return response
+
+@tenant_view('team')
+def team(request):
+    form = MemberForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                user = form.save()
+                obj = Membership.objects.create(institute=request.tenant, user=user, role=form.cleaned_data['role'])
+                audit(request.tenant, request.user, 'access granted', obj)
+        except ValidationError as e: form.add_error(None, '; '.join(e.messages))
+        else:
+            messages.success(request, 'Team account created. Share its temporary password securely; the user can change it after signing in.')
+            return redirect('team', slug=request.tenant.slug)
+    return render(request, 'core/team.html', {'title': 'Team & access', 'rows': Membership.objects.filter(institute=request.tenant).select_related('user'), 'form': form})
+
+@require_POST
+@tenant_view('team')
+def revoke_member(request, pk):
+    obj = get_object_or_404(Membership, institute=request.tenant, pk=pk)
+    if obj.role == 'owner' or obj.user_id == request.user.pk: raise PermissionDenied
+    try:
+        with transaction.atomic():
+            lock_writable(request.tenant)
+            audit(request.tenant, request.user, 'access revoked', obj)
+            obj.delete()
+    except ValidationError as e: messages.error(request, '; '.join(e.messages))
+    return redirect('team', slug=request.tenant.slug)
+
+@tenant_view('subscription')
+def subscription(request):
+    sub = request.tenant.subscription
+    form = PlanForm(request.POST or None, initial={'plan': sub.plan})
+    if request.method == 'POST':
+        if not settings.SANDBOX_ENABLED: raise PermissionDenied
+        if form.is_valid():
+            with transaction.atomic():
+                Institute.objects.select_for_update().get(pk=request.tenant.pk)
+                sub.plan = form.cleaned_data['plan']
+                if Person.objects.filter(institute=request.tenant, active=True, kind='student').count() > sub.student_limit:
+                    form.add_error('plan', 'This plan cannot hold your current active students.')
+                else:
+                    sub.status = 'active'
+                    sub.sandbox = True
+                    sub.valid_until = timezone.localdate() + timedelta(days=30)
+                    sub.save()
+                    audit(request.tenant, request.user, 'sandbox plan changed', sub)
+                    messages.success(request, 'Sandbox plan activated for 30 days. No money charged.')
+                    return redirect('subscription', slug=request.tenant.slug)
+    return render(request, 'core/subscription.html', {'title': 'Institute subscription', 'sub': sub, 'form': form})
+
+@tenant_view('audit')
+def audit_log(request):
+    return render(request, 'core/audit.html', {'title': 'Activity log', 'rows': AuditEvent.objects.filter(institute=request.tenant).select_related('actor')[:200]})

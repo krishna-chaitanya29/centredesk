@@ -1,0 +1,32 @@
+# Local PostgreSQL demo. This configuration is not a public production deployment.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: centredesk
+      POSTGRES_USER: centredesk
+      POSTGRES_PASSWORD: local-demo-only
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U centredesk -d centredesk"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  web:
+    build: .
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      DEBUG: "1"
+      SANDBOX_ENABLED: "1"
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      POSTGRES_HOST: db
+      POSTGRES_DB: centredesk
+      POSTGRES_USER: centredesk
+      POSTGRES_PASSWORD: local-demo-only
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py seed_demo && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --access-logfile -"]
+volumes:
+  pgdata:

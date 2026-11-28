@@ -1,0 +1,35 @@
+# Agent handoff
+
+Updated: 2026-11-28. Local MVP delivered; production integration work remains.
+
+## Current state
+CentreDesk is a runnable Django application with responsive templates, initial migration, local demo seed, transactional workflows, 48 automated tests, pinned requirements, startup/check scripts, Docker examples and a GitHub CI workflow. GitHub repository: https://github.com/krishna-chaitanya29/centredesk (private, main branch). No hosting account or external service provider has been connected. No live charges or messages were sent.
+
+Read `AGENTS.md` first, then `README.md`, `PLAN.md`, `DECISIONS.md`, and `docs/TESTING.md`. Keep these Markdown files maintained as requested by the user. Do not interpret completed MVP checkboxes as production readiness.
+
+## Latest verification
+- SQLite: 48 discovered, 46 passed and 2 PostgreSQL concurrency checks skipped.
+- PostgreSQL 16.14: all 48 passed, including simultaneous overpayment and duplicate-request checks.
+- System check, migration drift, static build, deployment settings check and dependency consistency all passed.
+- Source archive was extracted into a fresh directory; migrations, static collection, demo seed, sign-in and dashboard smoke check passed.
+- Browser verified demo sign-in, dashboard, staff attendance save, sandbox receipt and desktop/mobile rendering. See TESTING.md for exact limits.
+
+## Local environment and running processes
+Delivery used Python 3.14.3 and a verification environment at workspace `work/venv`; project startup creates its own `.venv` and does not depend on that path. The temporary preview server and isolated PostgreSQL test server were stopped after verification. Start the app with `sh scripts/dev.sh --demo` from the project directory.
+
+The local project directory contains a seeded SQLite demo database; the source ZIP excludes databases, virtual environments, generated static output, caches and secrets. Browser QA added attendance for Kiran Das and one sandbox settlement for demo invoice INV-00001. These are fictional local records. Seeding again preserves them. For a fresh demo, extract the source ZIP into a new directory and run the startup script.
+
+The user authorized pushing this project to GitHub under krishna-chaitanya29. Source, migrations, tests, setup scripts and agent documentation are versioned at the repository root. Local databases, secrets, virtual environments, caches and generated static files are excluded. GitHub Actions runs the SQLite/PostgreSQL matrix on pushes. Check the latest Actions run before relying on hosted CI; the local verification above remains the recorded baseline. No application deployment has been performed.
+
+## Important corrections already made
+Subscription writes re-fetch entitlement after the institute lock; stale relation caches must not authorize expired access. Default attendance hidden date uses ISO format, with rendered-form regression coverage. Payment retries return the original receipt; conflicting key reuse is rejected. Direct service calls cannot transplant an existing foreign-tenant record. The generic 500 page does not depend on static assets or context.
+
+## Next recommended work
+1. Choose gateway and billing provider, implement durable order/event models plus verified, idempotent webhooks; add sandbox reconciliation tests before live activation.
+2. Add verified email ownership, invitation workflow, shared rate limiting for auth/signup/reset and production SMTP.
+3. Add pagination and larger-data performance tests; specify refunds, credit notes and financial audit requirements.
+4. Provision staging, use real deployment settings, run Docker/CI, verify backups/restores and monitoring, then commission security review.
+5. Scope student/parent portal, per-session attendance, recurring schedules, messaging and attachments separately; do not silently claim them as implemented.
+
+## Known limitations
+Canonical list: README.md and PLAN.md. Tenant isolation is application-level; direct ORM/SQL can bypass service validations. Teachers can see institute-wide people records and mark institute-wide attendance; there is no assignment-limited teacher scope. Local login rate limiting is process-local. Sandbox records affect local ledger totals. No live gateway, recurring subscription collection, tax invoices or refunds. Container build and public deployment are not validated.

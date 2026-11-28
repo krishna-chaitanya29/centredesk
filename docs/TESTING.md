@@ -1,0 +1,48 @@
+# Verification record
+
+Executed 2026-11-28 with Python 3.14.3, Django 5.2.19 and native PostgreSQL 16.14 on macOS. Tests use disposable test databases, not the seeded demo database.
+
+## Final automated results
+
+| Check | Result |
+|---|---|
+| Django system check | Pass: no issues |
+| Migration drift (`makemigrations --check --dry-run`) | Pass: no changes detected |
+| Static collection | Pass: CSS/JS and compressed hashed assets built |
+| SQLite suite | 48 discovered; 46 passed, 2 PostgreSQL-only tests skipped |
+| PostgreSQL suite | 48 passed, no skips |
+| Deployment settings check (`check --deploy`, DEBUG=0 and temporary random secret) | Pass: no issues; this is a configuration check, not proof of production readiness |
+| Dependency consistency (`pip check`) | Pass: no broken requirements |
+| Shell syntax for startup/check scripts (`sh -n`) | Pass |
+| Fresh source ZIP extraction | Pass: migrations, static build, demo seed, sign-in and dashboard response |
+
+Reproduce from the project directory with `sh scripts/check.sh` using `.venv`, or set PYTHON_BIN to your environment's Python. Test command is explicitly `python manage.py test core`.
+
+For PostgreSQL, set POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER and POSTGRES_PASSWORD to a dedicated test server before running the same script. The test role must be able to create/drop `test_<POSTGRES_DB>`. Do not use production credentials. Delivery checks used a temporary isolated loopback server; it was stopped afterward.
+
+## Covered behavior
+Tenant-scoped routes and relation selection; foreign invoice/receipt denial; role matrix on GET/POST; CSRF; POST-only mutations; record create/edit/archive; duplicate codes; enrollment uniqueness/capacity; timetable room/batch/teacher collisions and duration; attendance for students and staff, foreign roster rejection, future-date rejection, batch filtering, and default hidden date roundtrip; exact-decimal payments, positive/balance bounds, reference requirement, idempotency, receipt display, sandbox labeling/disabling; subscription expiry/quota/renewal; team account creation/revocation/owner protection; CSV formula escaping; signup and second-institute creation; password-reset rendering/email; basic login throttling; repeat-safe demo seed; database positive-amount constraint.
+
+PostgreSQL concurrency tests use two threads with separate database connections. One of two overlapping 600-unit payments against a 1,000-unit invoice is rejected; two simultaneous submissions with the same payment key return the same receipt and create one payment.
+
+## Browser checks
+Used the local app and built-in browser, with real HTML form submissions and CSRF enabled:
+- Signed in with the seeded owner and opened the institute dashboard.
+- Inspected dashboard at 1440×1000 and 390×844 viewports.
+- Submitted staff attendance; verified “Saved attendance for 10 people” and the updated dashboard.
+- Used the local sandbox payment button; verified labeled receipt and amount.
+- Inspected receipt on a 390-pixel viewport. Dashboard and receipt document widths both equaled 390, with no whole-page horizontal overflow.
+- Restored the browser viewport after inspection.
+
+Wide data tables are intentionally horizontally scrollable inside their panels. The browser walkthrough is a focused smoke/visual check, not a complete cross-browser or accessibility certification. Browser print/PDF dialog was not exercised.
+
+## Test/fix history
+1. Initial command from the workspace parent discovered zero tests. Standardized instructions and scripts on project-directory execution with the explicit `core` test label.
+2. First page tests failed because collected static manifest was missing. Added static collection to the validation/startup sequence; made the 500 page standalone so asset failures cannot recursively break error rendering.
+3. Expiry regression exposed stale cached subscription data in the write service. Fixed by re-reading entitlement after acquiring the institute lock.
+4. Browser attendance submission exposed a localized default date in the hidden form field. Changed it to ISO YYYY-MM-DD and added a regression test that parses and submits the rendered hidden inputs.
+5. Added direct-service foreign-record reassignment protection and a logged-in second-institute flow, with regression tests.
+6. Final suites passed on SQLite and PostgreSQL, including the two parallel-payment checks.
+
+## Not executed / not proven
+Docker image build/Compose startup, GitHub-hosted CI, Windows setup, external hosting/TLS, SMTP delivery, live payments/webhooks, real billing, broad device/browser matrix, load/soak testing, penetration testing and backup restore. These remain explicit release work. Local request/service tests do not prove every possible future feature or attack is covered.

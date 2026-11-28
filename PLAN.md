@@ -1,0 +1,38 @@
+# Implementation plan
+
+Updated: 2026-11-28. Local MVP implementation and validation complete; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
+
+## Current objective
+Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries.
+
+## Phase 1 — Foundation
+- [x] Django project, local SQLite and optional PostgreSQL configuration.
+- [x] Institute membership, server-side role gates and tenant-filtered forms/lookups.
+- [x] Transactional domain services and audit events.
+- [x] Agent instructions, plan, architecture decisions and handoff tracking.
+- [x] Generated database migrations and repeatable demo seed.
+
+## Phase 2 — Workflows
+- [x] Student, teaching staff and other staff record handlers.
+- [x] Batch/enrollment and class scheduling with conflict validation.
+- [x] Daily attendance handlers for students and staff.
+- [x] Invoice ledger, manual payments, idempotency and receipt handlers.
+- [x] Local sandbox settlement and explicit live-provider scaffold.
+- [x] Institute trial, plan limits, read-only expiry and local sandbox plan changes.
+- [x] Team account creation/revocation and dashboard handlers.
+- [x] Responsive templates, navigation and printable receipts.
+- [x] Password change/reset UI and empty/error states.
+
+## Phase 3 — Verification and delivery
+- [x] Core business and request-level regression tests.
+- [x] Test/fix cycle with recorded results.
+- [x] Browser inspection at desktop and mobile widths, if available.
+- [x] README, integration checklist, deployment instructions and Docker configuration.
+- [x] Source archive and final handoff with honest limitations.
+
+## Repository delivery
+- [x] Create private GitHub repository under the user-selected krishna-chaitanya29 account.
+- [ ] Push source and verify the remote revision and hosted CI.
+
+## Later production work (not MVP-complete)
+Real payment webhooks and reconciliation, subscription billing, email delivery/verification, invitations, shared rate limiting, backups/restore rehearsal, security review, monitoring, tenant-specific timezones/currencies, refunds/credit notes, reporting pagination, attachments and messaging. Student/parent self-service portals, examinations, payroll and learning content are future scope.

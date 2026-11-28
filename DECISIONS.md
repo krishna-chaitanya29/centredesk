@@ -1,0 +1,26 @@
+# Architecture decisions
+
+## ADR-001 — Django monolith with server-rendered UI (accepted 2026-11-28)
+The user allowed Next.js/Django or an appropriate stack and prioritized executable, validated functionality. Use Django 5.2 LTS, templates, CSS and small progressive enhancements. This avoids maintaining two authentication stacks and a separate API for the MVP. Revisit an API/Next.js frontend when offline/mobile-app requirements justify it.
+
+## ADR-002 — SQLite locally, PostgreSQL deployment configuration (accepted 2026-11-28)
+Basic local use needs no credentials or database service. SQLite uses IMMEDIATE transactions and a busy timeout. PostgreSQL uses row locks for writes. SQLite cannot prove PostgreSQL concurrency behavior; integration validation against PostgreSQL is a separate release gate.
+Reference: https://docs.djangoproject.com/en/5.2/ref/databases/
+
+## ADR-003 — Shared schema, explicit institute scoping (accepted 2026-11-28)
+Tenant models carry an institute foreign key. URL slugs resolve only for current memberships, relation querysets are scoped, model validation prevents foreign-tenant links, and permission gates run server-side. This is application-level isolation, not PostgreSQL row-level security. Future APIs/jobs must use the same explicit boundaries.
+
+## ADR-004 — Immutable fee entries and transactional payment service (accepted 2026-11-28)
+Money uses Decimal. Invoice balances are derived from payment rows. Positive amounts, balance limits, unique request keys and tenant locks prevent normal duplicate/overpayment paths. Existing entries are not edited/deleted through the product. Refunds/credit notes need a later append-only design.
+
+## ADR-005 — No external charges in MVP (accepted 2026-11-28)
+Manual payments represent already received/verified funds. Sandbox checkout is an authenticated simulation, visibly labeled; it writes demo ledger entries. LiveGateway fails closed until implemented. Subscription upgrades are local-only simulation. DEBUG=0 disables both simulations. No keys are required locally.
+
+## ADR-006 — Daily attendance and explicit dated sessions (accepted 2026-11-28)
+One attendance status per person/day, filterable by batch. This is daily institute attendance, not per-class attendance. Timetable entries are explicit dated sessions with room/teacher/batch collision checks; recurring rules and exceptions are future work. Use IST and INR for this MVP and label them in the UI.
+
+## ADR-007 — Markdown is the agent handoff contract (accepted 2026-11-28)
+AGENTS.md contains durable rules, PLAN.md progress, DECISIONS.md rationale, CHANGELOG.md outcomes, docs/TESTING.md evidence, and docs/HANDOFF.md the latest resumable state. Keep facts in their canonical file rather than duplicating detailed status throughout the repository. User explicitly requested maintained agent/plan/decision Markdown files.
+
+## ADR-008 — Validate production database semantics locally (accepted 2026-11-28)
+An isolated native PostgreSQL 16 server was available, so the full suite was run against PostgreSQL rather than relying only on SQLite. Two parallel-payment tests verify row-lock serialization and idempotency. All 48 tests pass there; SQLite skips those two checks. Docker/hosted infrastructure validation remains a separate gate.

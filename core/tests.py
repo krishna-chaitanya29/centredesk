@@ -1,0 +1,315 @@
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.db import IntegrityError, transaction
+from django.test import TestCase, Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent
+from .services import save_record, record_payment
+from .forms import InvoiceForm, BatchForm, EnrollmentForm
+
+class AppTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.today = timezone.localdate()
+        cls.t = Institute.objects.create(name='Alpha', slug='alpha')
+        cls.other = Institute.objects.create(name='Beta', slug='beta')
+        for t in [cls.t, cls.other]: Subscription.objects.create(institute=t, valid_until=cls.today+timedelta(days=14))
+        cls.users = {}
+        for role in ['owner','manager','teacher','accountant','viewer']:
+            u=User.objects.create_user(role, password='Strong-test!2026')
+            Membership.objects.create(institute=cls.t, user=u, role=role)
+            cls.users[role]=u
+        cls.student = Person.objects.create(institute=cls.t, name='Alice', code='S1', kind='student')
+        cls.teacher = Person.objects.create(institute=cls.t, name='Tutor', code='T1', kind='teacher')
+        cls.staff = Person.objects.create(institute=cls.t, name='Reception', code='ST1', kind='staff')
+        cls.foreign = Person.objects.create(institute=cls.other, name='Secret Student', code='S1', kind='student')
+        cls.batch=Batch.objects.create(institute=cls.t, name='Batch A', course='Math', teacher=cls.teacher, capacity=2)
+        cls.invoice=Invoice.objects.create(institute=cls.t, student=cls.student, description='Tuition', amount=Decimal('1000'), due_date=cls.today)
+        cls.foreign_invoice=Invoice.objects.create(institute=cls.other, student=cls.foreign, description='Secret invoice', amount=100, due_date=cls.today)
+    def setUp(self):
+        cache.clear()
+        self.client.force_login(self.users['owner'])
+    def url(self, name, **kwargs): return reverse(name, kwargs={'slug':'alpha',**kwargs})
+    def pay(self, amount='100', method='cash', reference='', key=None, invoice=None):
+        return record_payment(self.t, self.users['owner'], (invoice or self.invoice).pk, Decimal(amount), method, reference, key or uuid.uuid4())
+    def test_all_pages_render(self):
+        for page in ['dashboard','people','batches','schedule','attendance','fees','team','subscription','audit']:
+            with self.subTest(page=page): self.assertEqual(self.client.get(self.url(page)).status_code,200)
+        for kind in ['person','batch','enrollment','session','invoice']:
+            self.assertEqual(self.client.get(self.url('add',kind=kind)).status_code,200)
+        self.assertEqual(self.client.get(self.url('invoice',pk=self.invoice.pk)).status_code,200)
+    def test_cross_tenant_routes_are_hidden(self):
+        for page in ['dashboard','people','fees','attendance','team','audit']:
+            self.assertEqual(self.client.get(reverse(page,kwargs={'slug':'beta'})).status_code,404)
+        for name,args in [('invoice',{'pk':self.foreign_invoice.pk}),('edit',{'kind':'person','pk':self.foreign.pk})]:
+            self.assertEqual(self.client.get(self.url(name,**args)).status_code,404)
+        self.assertNotContains(self.client.get(self.url('people')),'Secret Student')
+        self.assertNotContains(self.client.get(self.url('export_ledger')),'Secret Student')
+    def test_foreign_keys_cannot_cross_tenants(self):
+        form=InvoiceForm({'student':self.foreign.pk,'description':'Attack','amount':'10','due_date':str(self.today)},tenant=self.t)
+        self.assertFalse(form.is_valid())
+        bad=Invoice(institute=self.t,student=self.foreign,description='Bad',amount=10,due_date=self.today)
+        with self.assertRaises(ValidationError): bad.full_clean()
+    def test_role_matrix(self):
+        restricted={'teacher':['fees','team','subscription','audit'], 'accountant':['attendance','team','subscription','audit'], 'viewer':['attendance','fees','team','subscription','audit'], 'manager':['team','subscription']}
+        for role,pages in restricted.items():
+            self.client.force_login(self.users[role])
+            for page in pages:
+                with self.subTest(role=role,page=page):
+                    self.assertEqual(self.client.get(self.url(page)).status_code,403)
+                    self.assertEqual(self.client.post(self.url(page),{}).status_code,403)
+            if role in ['teacher','viewer','accountant']:
+                self.assertEqual(self.client.post(self.url('add',kind='person'),{}).status_code,403)
+        self.client.force_login(self.users['viewer'])
+        self.assertNotContains(self.client.get(self.url('dashboard')),'Outstanding fees')
+    def test_anonymous_redirect(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url('dashboard')).status_code,302)
+    def test_csrf_required(self):
+        c=Client(enforce_csrf_checks=True); c.force_login(self.users['owner'])
+        self.assertEqual(c.post(self.url('add',kind='person'),{}).status_code,403)
+    def test_mutations_reject_get(self):
+        for name,args in [('sandbox_payment',{'pk':self.invoice.pk}),('revoke_member',{'pk':99}),('remove',{'kind':'session','pk':99})]:
+            self.assertEqual(self.client.get(self.url(name,**args)).status_code,405)
+    def test_create_and_edit_person(self):
+        data={'name':'New Student','code':'S2','kind':'student','joined_on':str(self.today),'active':'on'}
+        self.assertEqual(self.client.post(self.url('add',kind='person'),data).status_code,302)
+        p=Person.objects.get(code='S2'); self.assertEqual(p.institute,self.t)
+        data['name']='Updated'; data.pop('active')
+        self.assertEqual(self.client.post(self.url('edit',kind='person',pk=p.pk),data).status_code,302)
+        p.refresh_from_db(); self.assertFalse(p.active); self.assertEqual(p.name,'Updated')
+        self.assertEqual(AuditEvent.objects.filter(object_type='Person',object_id=str(p.pk)).count(),2)
+    def test_duplicate_code_scoped_to_tenant(self):
+        with self.assertRaises(ValidationError): save_record(Person(name='Duplicate',code='S1',kind='student'),self.t,self.users['owner'])
+        self.assertEqual(Person.objects.filter(code='S1').count(),2)
+    def test_model_prevents_staff_fee(self):
+        inv=Invoice(institute=self.t,student=self.teacher,description='Bad',amount=10,due_date=self.today)
+        with self.assertRaises(ValidationError): inv.full_clean()
+    def test_batch_form_only_local_teachers(self):
+        ids=list(BatchForm(tenant=self.t).fields['teacher'].queryset.values_list('id',flat=True))
+        self.assertEqual(ids,[self.teacher.pk])
+    def test_enrollment_capacity_and_duplicates(self):
+        save_record(Enrollment(batch=self.batch,student=self.student),self.t,self.users['owner'])
+        with self.assertRaises(ValidationError): save_record(Enrollment(batch=self.batch,student=self.student),self.t,self.users['owner'])
+        s2=Person.objects.create(institute=self.t,name='Bob',code='S2',kind='student')
+        save_record(Enrollment(batch=self.batch,student=s2),self.t,self.users['owner'])
+        s3=Person.objects.create(institute=self.t,name='Carol',code='S3',kind='student')
+        with self.assertRaises(ValidationError): save_record(Enrollment(batch=self.batch,student=s3),self.t,self.users['owner'])
+    def test_capacity_cannot_shrink_below_enrollments(self):
+        Enrollment.objects.create(institute=self.t,batch=self.batch,student=self.student)
+        self.batch.capacity=0
+        with self.assertRaises(ValidationError): save_record(self.batch,self.t,self.users['owner'])
+    def test_schedule_conflict_and_adjacent_allowed(self):
+        start=timezone.now()+timedelta(days=1)
+        a=ClassSession(batch=self.batch,starts_at=start,ends_at=start+timedelta(hours=1),room='Room A')
+        save_record(a,self.t,self.users['owner'])
+        b=ClassSession(batch=self.batch,starts_at=start+timedelta(minutes=30),ends_at=start+timedelta(hours=2),room='Room B')
+        with self.assertRaises(ValidationError): save_record(b,self.t,self.users['owner'])
+        b.starts_at=a.ends_at
+        save_record(b,self.t,self.users['owner'])
+        self.assertEqual(ClassSession.objects.count(),2)
+    def test_room_conflict_across_teachers(self):
+        teacher2=Person.objects.create(institute=self.t,name='Teacher 2',code='T2',kind='teacher')
+        b2=Batch.objects.create(institute=self.t,name='Other batch',course='English',teacher=teacher2)
+        start=timezone.now()
+        save_record(ClassSession(batch=self.batch,starts_at=start,ends_at=start+timedelta(hours=1),room='Hall'),self.t,self.users['owner'])
+        with self.assertRaises(ValidationError): save_record(ClassSession(batch=b2,starts_at=start,ends_at=start+timedelta(hours=1),room=' hall '),self.t,self.users['owner'])
+    def test_negative_duration_rejected(self):
+        now=timezone.now()
+        with self.assertRaises(ValidationError): save_record(ClassSession(batch=self.batch,starts_at=now,ends_at=now,room='R'),self.t,self.users['owner'])
+    def test_batch_teacher_change_with_future_sessions_blocked(self):
+        start=timezone.now()+timedelta(days=2)
+        save_record(ClassSession(batch=self.batch,starts_at=start,ends_at=start+timedelta(hours=1),room='R'),self.t,self.users['owner'])
+        self.batch.teacher=Person.objects.create(institute=self.t,name='T2',code='T2',kind='teacher')
+        with self.assertRaises(ValidationError): save_record(self.batch,self.t,self.users['owner'])
+    def test_initial_attendance_date_roundtrips(self):
+        from html.parser import HTMLParser
+        class HiddenInputs(HTMLParser):
+            def __init__(self): super().__init__(); self.values={}
+            def handle_starttag(self, tag, attrs):
+                a=dict(attrs)
+                if tag=='input' and a.get('type')=='hidden' and a.get('name') in ['date','kind','batch']:
+                    self.values[a['name']]=a.get('value','')
+        parser=HiddenInputs(); parser.feed(self.client.get(self.url('attendance')).content.decode())
+        self.assertEqual(parser.values['date'],str(self.today))
+        parser.values[f'status_{self.student.pk}']='present'
+        self.client.post(self.url('attendance'),parser.values)
+        self.assertTrue(Attendance.objects.filter(person=self.student,date=self.today).exists())
+    def test_attendance_students_and_staff(self):
+        data={'date':str(self.today),f'status_{self.student.pk}':'present',f'status_{self.teacher.pk}':'late',f'status_{self.staff.pk}':'absent'}
+        self.assertEqual(self.client.post(self.url('attendance'),data).status_code,200)
+        self.assertEqual(Attendance.objects.count(),3)
+        data[f'status_{self.student.pk}']='absent'
+        self.client.post(self.url('attendance'),data)
+        self.assertEqual(Attendance.objects.count(),3)
+        self.assertEqual(Attendance.objects.get(person=self.student).status,'absent')
+    def test_attendance_rejects_foreign_roster_atomically(self):
+        data={'date':str(self.today),f'status_{self.student.pk}':'present',f'status_{self.foreign.pk}':'present'}
+        r=self.client.post(self.url('attendance'),data)
+        self.assertContains(r,'outside this roster')
+        self.assertEqual(Attendance.objects.count(),0)
+    def test_attendance_future_and_invalid_status(self):
+        for day,status in [(self.today+timedelta(days=1),'present'),(self.today,'invented')]:
+            self.client.post(self.url('attendance'),{'date':str(day),f'status_{self.student.pk}':status})
+        self.assertEqual(Attendance.objects.count(),0)
+    def test_attendance_batch_filter(self):
+        Enrollment.objects.create(institute=self.t,batch=self.batch,student=self.student)
+        r=self.client.get(self.url('attendance'),{'date':str(self.today),'batch':self.batch.pk})
+        self.assertContains(r,'status_'+str(self.student.pk))
+        self.assertNotContains(r,'status_'+str(self.teacher.pk))
+    def test_partial_payment_and_receipt(self):
+        p=self.pay('250.25')
+        self.assertEqual(self.invoice.balance,Decimal('749.75'))
+        self.assertEqual(self.invoice.state,'Part paid')
+        r=self.client.get(self.url('receipt',pk=p.pk))
+        self.assertContains(r,'250.25'); self.assertContains(r,'Alice')
+    def test_full_payment_and_zero_balance(self):
+        self.pay('1000'); self.assertEqual(self.invoice.balance,0); self.assertEqual(self.invoice.state,'Paid')
+    def test_invalid_amounts_leave_no_payment(self):
+        for amount in ['0','-1','1000.01','1.001','NaN','Infinity']:
+            with self.subTest(amount=amount), self.assertRaises(ValidationError): self.pay(amount)
+        self.assertEqual(Payment.objects.count(),0)
+    def test_payment_idempotency(self):
+        key=uuid.uuid4(); p=self.pay('1000',key=key); retry=self.pay('1000',key=key)
+        self.assertEqual(p.pk,retry.pk); self.assertEqual(Payment.objects.count(),1)
+        with self.assertRaises(ValidationError): self.pay('999',key=key)
+    def test_foreign_invoice_payment_blocked(self):
+        with self.assertRaises(Invoice.DoesNotExist): self.pay(invoice=self.foreign_invoice)
+        self.assertEqual(Payment.objects.count(),0)
+    def test_reference_required_except_cash(self):
+        for method in ['bank','upi','cheque','sandbox']:
+            with self.assertRaises(ValidationError): self.pay(method=method)
+        self.pay(method='bank',reference='bank-123')
+    def test_payment_post_works_and_retry_is_safe(self):
+        data={'amount':'1000','method':'cash','reference':'','idempotency_key':str(uuid.uuid4())}
+        r=self.client.post(self.url('invoice',pk=self.invoice.pk),data)
+        self.assertEqual(r.status_code,302)
+        r2=self.client.post(self.url('invoice',pk=self.invoice.pk),data)
+        self.assertEqual(r.url,r2.url); self.assertEqual(Payment.objects.count(),1)
+    def test_payment_post_cannot_use_sandbox_method(self):
+        self.client.post(self.url('invoice',pk=self.invoice.pk),{'amount':'100','method':'sandbox','reference':'fake','idempotency_key':str(uuid.uuid4())})
+        self.assertEqual(Payment.objects.count(),0)
+    def test_sandbox_payment_is_labeled_and_idempotent(self):
+        key=str(uuid.uuid4())
+        r=self.client.post(self.url('sandbox_payment',pk=self.invoice.pk),{'key':key})
+        self.assertEqual(r.status_code,302)
+        self.assertContains(self.client.get(r.url),'SANDBOX')
+        self.client.post(self.url('sandbox_payment',pk=self.invoice.pk),{'key':key})
+        self.assertEqual(Payment.objects.count(),1)
+    @override_settings(SANDBOX_ENABLED=False)
+    def test_sandbox_disabled(self):
+        self.assertEqual(self.client.post(self.url('sandbox_payment',pk=self.invoice.pk),{'key':str(uuid.uuid4())}).status_code,404)
+        self.assertEqual(self.client.post(self.url('subscription'),{'plan':'scale'}).status_code,403)
+    def test_expired_subscription_read_only(self):
+        Subscription.objects.filter(institute=self.t).update(valid_until=self.today-timedelta(days=1))
+        self.assertEqual(self.client.get(self.url('people')).status_code,200)
+        with self.assertRaises(ValidationError): self.pay()
+        r=self.client.post(self.url('add',kind='person'),{'name':'Blocked','kind':'student','code':'S2','joined_on':str(self.today),'active':'on'})
+        self.assertContains(r,'read-only'); self.assertFalse(Person.objects.filter(code='S2').exists())
+    def test_subscription_sandbox_renewal(self):
+        self.client.post(self.url('subscription'),{'plan':'growth'})
+        sub=Subscription.objects.get(institute=self.t)
+        self.assertEqual(sub.plan,'growth'); self.assertEqual(sub.status,'active'); self.assertTrue(sub.sandbox)
+    def test_plan_limit_enforced(self):
+        Person.objects.bulk_create([Person(institute=self.t,name=f'S{i}',code=f'LIMIT-{i}',kind='student') for i in range(99)])
+        with self.assertRaises(ValidationError): save_record(Person(name='Over limit',code='OVER',kind='student'),self.t,self.users['owner'])
+    def test_team_creation_revoke_and_owner_protection(self):
+        r=self.client.post(self.url('team'),{'username':'newteacher','email':'new@example.test','role':'teacher','password1':'NewSecure!2026','password2':'NewSecure!2026'})
+        self.assertEqual(r.status_code,302)
+        m=Membership.objects.get(user__username='newteacher')
+        self.client.post(self.url('revoke_member',pk=m.pk)); self.assertFalse(Membership.objects.filter(pk=m.pk).exists())
+        owner_m=Membership.objects.get(user=self.users['owner'])
+        self.assertEqual(self.client.post(self.url('revoke_member',pk=owner_m.pk)).status_code,403)
+    def test_no_owner_escalation_through_team_form(self):
+        self.client.post(self.url('team'),{'username':'attacker','email':'a@example.test','role':'owner','password1':'NewSecure!2026','password2':'NewSecure!2026'})
+        self.assertFalse(User.objects.filter(username='attacker').exists())
+    def test_csv_formula_escaping(self):
+        self.student.name='=HYPERLINK("bad")'; self.student.save()
+        content=self.client.get(self.url('export_ledger')).content.decode()
+        self.assertIn("'=HYPERLINK",content)
+    def test_foreign_receipt_hidden(self):
+        u=User.objects.create_user('other')
+        p=Payment.objects.create(institute=self.other,invoice=self.foreign_invoice,amount=10,method='cash',recorded_by=u)
+        self.assertEqual(self.client.get(self.url('receipt',pk=p.pk)).status_code,404)
+    def test_signed_in_owner_can_create_second_institute(self):
+        r=self.client.post(reverse('signup'),{'institute_name':'Second Centre'})
+        self.assertEqual(r.status_code,302)
+        self.assertEqual(Membership.objects.filter(user=self.users['owner']).count(),2)
+        self.assertEqual(int(self.client.session['_auth_user_id']),self.users['owner'].pk)
+    def test_service_cannot_reassign_foreign_person(self):
+        with self.assertRaises(ValidationError): save_record(self.foreign,self.t,self.users['owner'])
+        self.foreign.refresh_from_db(); self.assertEqual(self.foreign.institute,self.other)
+    def test_signup_creates_trial_and_owner(self):
+        self.client.logout()
+        r=self.client.post(reverse('signup'),{'username':'founder','email':'f@example.test','institute_name':'New Centre','password1':'FounderSafe!2026','password2':'FounderSafe!2026'})
+        self.assertEqual(r.status_code,302)
+        m=Membership.objects.get(user__username='founder'); self.assertEqual(m.role,'owner'); self.assertTrue(m.institute.subscription.writable)
+    def test_password_pages_and_console_reset(self):
+        self.users['owner'].email='owner@example.test'; self.users['owner'].save()
+        for name in ['password_change','password_reset']:
+            self.assertEqual(self.client.get(reverse(name)).status_code,200)
+        r=self.client.post(reverse('password_reset'),{'email':'owner@example.test'})
+        self.assertEqual(r.status_code,302)
+        from django.core import mail
+        self.assertEqual(len(mail.outbox),1)
+    def test_login_throttle(self):
+        self.client.logout()
+        for _ in range(10): self.client.post(reverse('login'),{'username':'wrong','password':'wrong'})
+        self.assertEqual(self.client.post(reverse('login'),{'username':'wrong','password':'wrong'}).status_code,429)
+    def test_database_negative_amount_constraint(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Invoice.objects.create(institute=self.t,student=self.student,description='Bad',amount=-1,due_date=self.today)
+
+@override_settings(DEBUG=True)
+class DemoTests(TestCase):
+    def test_seed_repeat_safe(self):
+        call_command('seed_demo',verbosity=0)
+        before=(Person.objects.count(),Payment.objects.count())
+        call_command('seed_demo',verbosity=0)
+        self.assertEqual(before,(Person.objects.count(),Payment.objects.count()))
+        self.assertEqual(Institute.objects.count(),2)
+        self.assertTrue(User.objects.get(username='owner').check_password('DemoPass!2026'))
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from django.db import connection, connections
+from django.test import TransactionTestCase
+from unittest import skipUnless
+
+@skipUnless(connection.vendor == 'postgresql', 'PostgreSQL row-lock concurrency check')
+class PostgreSQLConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        self.t=Institute.objects.create(name='Concurrency',slug='concurrent')
+        Subscription.objects.create(institute=self.t,valid_until=timezone.localdate()+timedelta(days=1))
+        self.user=User.objects.create_user('concurrent')
+        self.student=Person.objects.create(institute=self.t,name='Student',code='S1',kind='student')
+        self.invoice=Invoice.objects.create(institute=self.t,student=self.student,description='Fee',amount=1000,due_date=timezone.localdate())
+    def run_parallel(self, amount, keys):
+        barrier=Barrier(2)
+        def worker(key):
+            try:
+                tenant=Institute.objects.get(pk=self.t.pk)
+                user=User.objects.get(pk=self.user.pk)
+                barrier.wait(timeout=10)
+                try: return record_payment(tenant,user,self.invoice.pk,Decimal(amount),'cash','',key).pk
+                except ValidationError: return 'rejected'
+            finally: connections.close_all()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return list(executor.map(worker,keys))
+    def test_parallel_overpayment_blocked(self):
+        results=self.run_parallel('600',[uuid.uuid4(),uuid.uuid4()])
+        self.assertEqual(results.count('rejected'),1)
+        self.assertEqual(Payment.objects.count(),1)
+        self.assertEqual(self.invoice.balance,Decimal('400'))
+    def test_parallel_duplicate_returns_same_receipt(self):
+        key=uuid.uuid4()
+        results=self.run_parallel('1000',[key,key])
+        self.assertEqual(results[0],results[1]); self.assertNotEqual(results[0],'rejected')
+        self.assertEqual(Payment.objects.count(),1)
