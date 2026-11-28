@@ -1,6 +1,8 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
+from io import BytesIO
+from PIL import Image, ImageOps, UnidentifiedImageError
 from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection
 
 class InstituteForm(forms.Form):
@@ -21,10 +23,39 @@ class TenantForm(forms.ModelForm):
             if isinstance(field, forms.ModelChoiceField): field.queryset = field.queryset.filter(institute=tenant)
 
 class PersonForm(TenantForm):
+    photo_upload = forms.FileField(required=False, label='Person photo', help_text='Optional JPEG, PNG or WebP. Maximum 2 MB.')
+    remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
     class Meta:
         model = Person
-        fields = ['name', 'code', 'kind', 'email', 'phone', 'whatsapp_opt_in', 'guardian', 'joined_on', 'active']
+        fields = ['name', 'code', 'kind', 'email', 'phone', 'whatsapp_opt_in', 'guardian', 'father_name', 'joined_on', 'active']
         widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance.photo_jpeg: self.fields.pop('remove_photo')
+    def clean_photo_upload(self):
+        upload = self.cleaned_data['photo_upload']
+        if not upload: return None
+        if upload.size > 2 * 1024 * 1024: raise forms.ValidationError('Choose an image smaller than 2 MB.')
+        try:
+            upload.seek(0)
+            with Image.open(upload) as source:
+                if source.format not in ('JPEG', 'PNG', 'WEBP'): raise forms.ValidationError('Choose a JPEG, PNG or WebP image.')
+                if source.width * source.height > 4_000_000: raise forms.ValidationError('Choose an image smaller than 4 megapixels.')
+                source.load()
+                image = ImageOps.exif_transpose(source)
+                image.thumbnail((600, 600))
+                output = BytesIO()
+                image.convert('RGB').save(output, format='JPEG', quality=80, optimize=True)
+                if output.tell() > 350_000: raise forms.ValidationError('Choose a simpler image; the processed photo is too large.')
+                return output.getvalue()
+        except (UnidentifiedImageError, OSError, ValueError):
+            raise forms.ValidationError('Choose a valid image file.')
+    def save(self, commit=True):
+        person = super().save(commit=False)
+        if self.cleaned_data.get('photo_upload'): person.photo_jpeg = self.cleaned_data['photo_upload']
+        elif self.cleaned_data.get('remove_photo'): person.photo_jpeg = None
+        if commit: person.save()
+        return person
 
 class BatchForm(TenantForm):
     class Meta:
@@ -82,9 +113,13 @@ class AttendanceFilter(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields['batch'].queryset = Batch.objects.filter(institute=tenant)
 
-class PublicFeeLookupForm(forms.Form):
-    student_code = forms.CharField(max_length=32, label='Roll number or student code')
-    phone = forms.CharField(max_length=24, label='Registered phone number', help_text='Enter the phone number saved by the centre. A name alone cannot safely identify a fee account.')
+class PublicFeeSearchForm(forms.Form):
+    query = forms.CharField(min_length=2, max_length=120, label='Student name, roll number or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')
+
+class PublicFeeVerifyForm(forms.Form):
+    student_id = forms.IntegerField(widget=forms.HiddenInput)
+    query = forms.CharField(widget=forms.HiddenInput, required=False)
+    phone = forms.CharField(max_length=24, label='Registered phone number')
 
 class WhatsAppConnectionForm(forms.ModelForm):
     class Meta:

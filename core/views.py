@@ -12,7 +12,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse, Http404
+from django.http import HttpResponse, Http404, FileResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -22,7 +22,7 @@ from django.views.decorators.cache import never_cache
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, WhatsAppConnection
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, PublicFeeLookupForm, WhatsAppConnectionForm, AnnouncementDraftForm
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, AnnouncementDraftForm
 from .access import tenant_view
 from .services import save_record, record_payment, lock_writable, audit
 from .gateways import SandboxGateway
@@ -107,7 +107,7 @@ def record_form(request, kind, pk=None):
     if pk and kind not in ('person', 'batch', 'session'): raise Http404
     model, form_class, label, target = FORM_CONFIG[kind]
     instance = get_object_or_404(model, pk=pk, institute=request.tenant) if pk else None
-    form = form_class(request.POST or None, instance=instance, tenant=request.tenant)
+    form = form_class(request.POST or None, request.FILES or None, instance=instance, tenant=request.tenant) if kind == 'person' else form_class(request.POST or None, instance=instance, tenant=request.tenant)
     if request.method == 'POST' and form.is_valid():
         try:
             obj = save_record(form.save(commit=False), request.tenant, request.user)
@@ -116,7 +116,7 @@ def record_form(request, kind, pk=None):
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
             return redirect(target, slug=request.tenant.slug)
-    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug})})
+    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person'})
 
 @tenant_view()
 def batches(request):
@@ -210,29 +210,72 @@ def payment_qr(request):
 def payment_portal(request, slug):
     institute = get_object_or_404(Institute, slug=slug)
     connection = WhatsAppConnection.objects.filter(institute=institute, enabled=True).first()
-    form = PublicFeeLookupForm(request.POST or None)
-    invoices = None
+    form = PublicFeeSearchForm(request.POST or None) if request.POST.get('action') != 'verify' else PublicFeeSearchForm({'query': request.POST.get('query', '')})
+    results = None
+    error = None
     if request.method == 'POST':
         key = f'public-fees:{institute.pk}:{request.META.get("REMOTE_ADDR", "unknown")}'
         attempts = cache.get(key, 0)
         if attempts >= 10:
             return HttpResponse('Too many lookups. Try again in 15 minutes.', status=429)
         cache.set(key, attempts + 1, 900)
+        if request.POST.get('action') == 'verify':
+            verify = PublicFeeVerifyForm(request.POST)
+            if verify.is_valid():
+                student = Person.objects.filter(pk=verify.cleaned_data['student_id'], institute=institute, kind='student', active=True).only('id', 'phone').first()
+                if student and _indian_phone(verify.cleaned_data['phone']) and _indian_phone(verify.cleaned_data['phone']) == _indian_phone(student.phone):
+                    request.session['public_fee_access'] = {'institute_id': institute.pk, 'student_id': student.pk, 'until': int(timezone.now().timestamp()) + 900}
+                    return redirect('public_fee_profile', slug=slug, pk=student.pk)
+            error = 'The registered phone did not match this student. Check the details with the centre.'
         if form.is_valid():
-            code = form.cleaned_data['student_code'].strip()
-            def indian_phone(value):
-                digits = ''.join(c for c in value if c.isdigit())
-                if len(digits) == 12 and digits.startswith('91'): return digits[2:]
-                if len(digits) == 11 and digits.startswith('0'): return digits[1:]
-                return digits if len(digits) == 10 else ''
-            matches = list(Person.objects.filter(institute=institute, kind='student', active=True, code__iexact=code)[:2])
-            student = matches[0] if len(matches) == 1 else None
-            phone = indian_phone(form.cleaned_data['phone'])
-            if student and phone and phone == indian_phone(student.phone):
-                invoices = [item for item in Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments') if item.balance > 0]
-            else:
-                form.add_error(None, 'No matching fee account was found. Check the details with your centre.')
-    response = render(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'invoices': invoices, 'lookup_complete': invoices is not None, 'whatsapp_contact_url': click_to_chat(connection.phone) if connection else None})
+            results = _public_student_matches(institute, form.cleaned_data['query'])
+    return _private_portal_response(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'results': results, 'error': error, 'searched_phone': form.cleaned_data['query'] if form.is_valid() and _indian_phone(form.cleaned_data['query']) else '', 'whatsapp_contact_url': click_to_chat(connection.phone) if connection else None})
+
+def _indian_phone(value):
+    digits = ''.join(c for c in value if c.isdigit())
+    if len(digits) == 12 and digits.startswith('91'): return digits[2:]
+    if len(digits) == 11 and digits.startswith('0'): return digits[1:]
+    return digits if len(digits) == 10 else ''
+
+def _public_student_matches(institute, query):
+    query = query.strip()
+    phone = _indian_phone(query)
+    phone_ids = []
+    if phone:
+        for candidate in Person.objects.filter(institute=institute, kind='student', active=True).only('id', 'phone').iterator():
+            if _indian_phone(candidate.phone) == phone:
+                phone_ids.append(candidate.pk)
+                if len(phone_ids) == 10: break
+    return list(Person.objects.filter(institute=institute, kind='student', active=True).filter(Q(name__icontains=query) | Q(code__iexact=query) | Q(pk__in=phone_ids)).defer('photo_jpeg').order_by('name', 'pk')[:10])
+
+def _private_portal_response(request, template, context):
+    response = render(request, template, context)
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
+
+def _verified_public_student(request, institute, pk):
+    access = request.session.get('public_fee_access', {})
+    if access.get('institute_id') != institute.pk or access.get('student_id') != pk or access.get('until', 0) < int(timezone.now().timestamp()):
+        raise Http404
+    return get_object_or_404(Person, pk=pk, institute=institute, kind='student', active=True)
+
+@never_cache
+def public_fee_profile(request, slug, pk):
+    institute = get_object_or_404(Institute, slug=slug)
+    student = _verified_public_student(request, institute, pk)
+    invoices = list(Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments'))
+    outstanding = sum((item.balance for item in invoices), Decimal('0'))
+    paid = sum((item.paid for item in invoices), Decimal('0'))
+    return _private_portal_response(request, 'core/public_fee_profile.html', {'title': f'Fees for {student.name}', 'institute': institute, 'student': student, 'invoices': invoices, 'outstanding': outstanding, 'paid': paid})
+
+@never_cache
+def public_student_photo(request, slug, pk):
+    institute = get_object_or_404(Institute, slug=slug)
+    student = _verified_public_student(request, institute, pk)
+    if not student.photo_jpeg: raise Http404
+    response = FileResponse(BytesIO(student.photo_jpeg), content_type='image/jpeg')
+    response['X-Content-Type-Options'] = 'nosniff'
     response['X-Robots-Tag'] = 'noindex, nofollow'
     response['Referrer-Policy'] = 'no-referrer'
     return response

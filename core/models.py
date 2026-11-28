@@ -53,6 +53,8 @@ class Person(TenantModel):
     phone = models.CharField(max_length=24, blank=True)
     whatsapp_opt_in = models.BooleanField(default=False, help_text='This person or their guardian agreed to receive WhatsApp messages from this centre.')
     guardian = models.CharField(max_length=120, blank=True)
+    father_name = models.CharField(max_length=120, blank=True)
+    photo_jpeg = models.BinaryField(blank=True, null=True, editable=False)
     joined_on = models.DateField(default=timezone.localdate)
     active = models.BooleanField(default=True)
     class Meta:

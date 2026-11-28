@@ -29,7 +29,7 @@ class Command(BaseCommand):
             users[role] = user
         teachers = [Person.objects.create(institute=t, name=name, code=f'T-{i+1:03}', kind='teacher', email=f'teacher{i+1}@example.test') for i,name in enumerate(['Ananya Rao', 'Vikram Shah', 'Meera Nair'])]
         Person.objects.create(institute=t, name='Kiran Das', code='ST-001', kind='staff')
-        students = [Person.objects.create(institute=t, name=name, code=f'S-{i+1:03}', kind='student', guardian='Demo guardian', email=f'student{i+1}@example.test', joined_on=today-timedelta(days=14+i)) for i,name in enumerate(['Aarav Kumar', 'Diya Sharma', 'Ishaan Patel', 'Kavya Reddy', 'Rohan Mehta', 'Sana Ali', 'Aditya Verma', 'Nisha Iyer', 'Arjun Sen', 'Tara Joseph', 'Dev Kapoor', 'Maya Menon'])]
+        students = [Person.objects.create(institute=t, name=name, code=f'S-{i+1:03}', kind='student', guardian='Demo guardian', father_name='Demo father' if i == 0 else '', phone='9876543210' if i == 0 else '', email=f'student{i+1}@example.test', joined_on=today-timedelta(days=14+i)) for i,name in enumerate(['Aarav Kumar', 'Diya Sharma', 'Ishaan Patel', 'Kavya Reddy', 'Rohan Mehta', 'Sana Ali', 'Aditya Verma', 'Nisha Iyer', 'Arjun Sen', 'Tara Joseph', 'Dev Kapoor', 'Maya Menon'])]
         for idx,(name,course) in enumerate([('JEE Foundation · A', 'Mathematics & physics'), ('Spoken English · B', 'Communication skills'), ('Python Essentials', 'Programming fundamentals')]):
             b = Batch.objects.create(institute=t, name=name, course=course, teacher=teachers[idx], capacity=25)
             for student in students[idx*4:idx*4+4]: Enrollment.objects.create(institute=t, batch=b, student=student)

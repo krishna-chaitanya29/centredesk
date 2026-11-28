@@ -6,6 +6,8 @@ urlpatterns = [
     path('accounts/', include('django.contrib.auth.urls')),
     path('signup/', views.signup, name='signup'),
     path('pay/<slug:slug>/', views.payment_portal, name='payment_portal'),
+    path('pay/<slug:slug>/student/<int:pk>/', views.public_fee_profile, name='public_fee_profile'),
+    path('pay/<slug:slug>/student/<int:pk>/photo/', views.public_student_photo, name='public_student_photo'),
     path('', views.home, name='home'),
     path('i/<slug:slug>/', views.dashboard, name='dashboard'),
     path('i/<slug:slug>/people/', views.people, name='people'),

@@ -3,16 +3,18 @@
 Updated: 2026-11-28. Local MVP implementation and validation complete; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
 
 ## Current objective
-Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: centre-specific QR fee lookup and faster attendance.
+Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: searchable public student fee profiles.
 
 ## Centre payment portal and attendance
 - [x] Finance staff can share a centre-specific `/pay/<slug>/` link and printable QR code.
-- [x] Visitors can look up outstanding fees without signing in using student roll code and registered phone.
+- [x] Visitors can search active students by name, roll code or full phone, then confirm the selected student's registered phone to view pending fees and payment history.
+- [x] Centre staff can optionally upload a processed student photo and record a father's name. Photos remain private to a verified fee profile; database backups include them.
 - [x] Public lookup is read-only, has generic mismatch errors, a basic local throttle, and no-store headers.
 - [x] Attendance opens on the student roster, supports finding a person, marks unmarked people present in one action, and shows the count still to review.
 - [x] Include Impeccable and Hallmark agent skill packs in the repository for later interface work.
 - [ ] Connect a real payment provider sandbox checkout, signed callbacks, and receipts before any public payment collection.
 - [ ] Add a shared production rate limiter and a stronger verification strategy before public hosting.
+- [ ] Review whether public name/code matching is appropriate for minors at each centre; add a centre-controlled privacy setting or stronger guardian verification before public hosting.
 
 ## Optional centre WhatsApp
 - [x] Owner can save an optional centre number and enable manual WhatsApp links.

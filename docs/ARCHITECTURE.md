@@ -1,7 +1,7 @@
 # Architecture and data flow
 
 ## Request boundary
-Django sessions authenticate the user. A tenant URL `/i/<slug>/...` resolves an Institute only through that user's Membership. `tenant_view` places the tenant and permission set on the request. Every lookup and relation form is filtered to that tenant. There is no public JSON API yet; templates submit CSRF-protected HTML forms.
+Django sessions authenticate the user. A tenant URL `/i/<slug>/...` resolves an Institute only through that user's Membership. `tenant_view` places the tenant and permission set on the request. Every lookup and relation form is filtered to that tenant. The public `/pay/<slug>/` route searches limited student identity fields within one institute and uses a separate 15-minute phone-confirmed session check before showing the selected student's photo and ledger. Photos are processed JPEG bytes in the database and served only through that checked route. There is no public JSON API yet; templates submit CSRF-protected HTML forms.
 
 ## Data model
 Institute has Memberships and one Subscription. A Person is a student, teacher or other staff member; it is not an authentication account. A Batch belongs to a teacher and has Enrollment rows referencing students. ClassSession defines explicit start/end/room values. Attendance uniquely identifies person/date. Invoice references a student; Payment references an invoice and immutable idempotency key. AuditEvent records actor/action/type/id for business mutations.

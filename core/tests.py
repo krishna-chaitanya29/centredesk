@@ -1,4 +1,5 @@
 import uuid
+from io import BytesIO
 from datetime import timedelta
 from decimal import Decimal
 from django.conf import settings
@@ -6,13 +7,14 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent
 from .services import save_record, record_payment
-from .forms import InvoiceForm, BatchForm, EnrollmentForm
+from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
 
 class AppTests(TestCase):
     @classmethod
@@ -72,29 +74,61 @@ class AppTests(TestCase):
     def test_anonymous_redirect(self):
         self.client.logout()
         self.assertEqual(self.client.get(self.url('dashboard')).status_code,302)
-    def test_public_payment_portal_requires_matching_code_and_phone(self):
+    def test_public_payment_portal_search_verify_and_history(self):
         self.student.phone = '9876543210'
-        self.student.save(update_fields=['phone'])
+        self.student.father_name = 'Raj'
+        self.student.save(update_fields=['phone', 'father_name'])
+        self.pay('250')
         self.client.logout()
         url = reverse('payment_portal', kwargs={'slug': 'alpha'})
+        profile = reverse('public_fee_profile', kwargs={'slug': 'alpha', 'pk': self.student.pk})
         self.assertEqual(url, '/pay/alpha/')
         self.assertContains(self.client.get(url), 'Fees at Alpha')
         self.assertNotContains(self.client.get(url), 'Tuition')
-        self.assertNotContains(self.client.post(url, {'student_code': 'S1', 'phone': '0000000000'}), 'Tuition')
-        response = self.client.post(url, {'student_code': 'S1', 'phone': '9876543210'})
+        self.assertEqual(self.client.get(profile).status_code, 404)
+        for query in ['Ali', 's1', '9876543210']:
+            match = self.client.post(url, {'action': 'search', 'query': query})
+            self.assertContains(match, 'Alice')
+            self.assertNotContains(match, 'Tuition')
+            self.assertNotContains(match, 'Raj')
+        self.assertNotContains(self.client.post(url, {'action': 'search', 'query': '1234'}), 'Alice')
+        self.assertNotContains(self.client.post(url, {'action': 'verify', 'query': 'Alice', 'student_id': self.student.pk, 'phone': '0000000000'}), 'Tuition')
+        self.assertEqual(self.client.get(profile).status_code, 404)
+        response = self.client.post(url, {'action': 'verify', 'query': 'Alice', 'student_id': self.student.pk, 'phone': '+91 98765 43210'}, follow=True)
         self.assertContains(response, 'Tuition')
-        self.assertContains(response, '₹1000.00')
+        self.assertContains(response, '₹750.00')
+        self.assertContains(response, '₹250.00')
+        self.assertContains(response, 'Raj')
+        self.assertContains(response, 'RCT-')
         self.assertContains(response, 'Online payment is not connected yet')
-        self.assertContains(self.client.post(url, {'student_code': 's1', 'phone': '+91 98765 43210'}), 'Tuition')
-        self.assertNotContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'beta'}), {'student_code': 'S1', 'phone': '9876543210'}), 'Secret invoice')
-        self.assertEqual(Payment.objects.count(), 0)
+        self.assertContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'beta'}), {'action': 'search', 'query': 'Alice'}), 'No students matched')
+        self.assertEqual(self.client.get(reverse('public_fee_profile', kwargs={'slug': 'beta', 'pk': self.foreign.pk})).status_code, 404)
+        self.assertEqual(Payment.objects.count(), 1)
         self.assertEqual(response['Cache-Control'].find('no-store') >= 0, True)
     def test_public_payment_lookup_is_throttled(self):
         self.client.logout()
         url = reverse('payment_portal', kwargs={'slug': 'alpha'})
         for _ in range(10):
-            self.assertEqual(self.client.post(url, {'student_code': 'missing', 'phone': '0000000000'}).status_code, 200)
-        self.assertEqual(self.client.post(url, {'student_code': 'S1', 'phone': '9876543210'}).status_code, 429)
+            self.assertEqual(self.client.post(url, {'action': 'search', 'query': 'missing'}).status_code, 200)
+        self.assertEqual(self.client.post(url, {'action': 'search', 'query': 'Alice'}).status_code, 429)
+
+    def test_public_photo_is_private_and_upload_is_sanitized(self):
+        from PIL import Image
+        image = BytesIO()
+        Image.new('RGB', (40, 40), 'red').save(image, format='PNG')
+        form = PersonForm({'name': 'Photo Student', 'code': 'P1', 'kind': 'student', 'phone': '9876543210', 'joined_on': self.today, 'active': 'on'}, {'photo_upload': SimpleUploadedFile('face.png', image.getvalue(), content_type='image/png')}, tenant=self.t)
+        self.assertTrue(form.is_valid(), form.errors)
+        student = save_record(form.save(commit=False), self.t, self.users['owner'])
+        photo_url = reverse('public_student_photo', kwargs={'slug': 'alpha', 'pk': student.pk})
+        self.client.logout()
+        self.assertEqual(self.client.get(photo_url).status_code, 404)
+        self.assertNotContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'alpha'}), {'action': 'search', 'query': 'Photo'}), photo_url)
+        self.client.post(reverse('payment_portal', kwargs={'slug': 'alpha'}), {'action': 'verify', 'query': 'Photo', 'student_id': student.pk, 'phone': '9876543210'})
+        response = self.client.get(photo_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'image/jpeg')
+        self.assertTrue(b''.join(response.streaming_content).startswith(b'\xff\xd8'))
+        self.assertEqual(self.client.get(reverse('public_student_photo', kwargs={'slug': 'beta', 'pk': student.pk})).status_code, 404)
     def test_payment_qr_is_private_and_points_to_public_portal(self):
         self.assertContains(self.client.get(self.url('payment_share')), '/pay/alpha/')
         response = self.client.get(self.url('payment_qr'))
