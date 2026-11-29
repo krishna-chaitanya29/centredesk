@@ -22,6 +22,7 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 - Log business mutations without storing passwords, payment secrets, or unnecessary personal information in audit logs.
 - New people receive a centre-scoped, sequential prefix code under the institute write lock. Batch membership can be changed from person or batch forms; keep lead teacher, additional teachers, staff assignments and student enrollments tenant scoped and transactional.
 - Store only optional Aadhaar last four digits, never a full Aadhaar number in the ordinary Person table. Photos are decoded, resized, re-encoded without metadata and capped before database storage. Existing status history starts with the state recorded during migration; do not claim earlier transitions were recovered.
+- Attendance display choices are per institute and member. Saving/resetting a display must not write attendance. Keep photo access restricted to members with attendance permission and avoid loading photo bytes for the full roster.
 - Subscription expiry allows reads but prevents operational writes. Owner sandbox renewal is deliberately local-only.
 - The current local database backup uses a private Oracle Object Storage bucket. Never commit `.local/`, the GPG passphrase, OCI CLI sessions, or database copies. Always restore to a separate file and verify integrity before any recovery of the live database. Keep backup object retention within the account's free allowance.
 

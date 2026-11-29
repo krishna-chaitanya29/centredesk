@@ -12,7 +12,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent
+from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent
 from .services import save_record, record_payment
 from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
 
@@ -409,6 +409,48 @@ class AppTests(TestCase):
         r=self.client.get(self.url('attendance'),{'date':str(self.today),'batch':self.batch.pk,'kind':'student'})
         self.assertContains(r,'status_'+str(self.student.pk))
         self.assertNotContains(r,'status_'+str(self.teacher.pk))
+    def test_attendance_view_is_saved_per_user_and_reset(self):
+        view_url=self.url('attendance_display')
+        data={'action':'save','date':str(self.today),'kind':'student','layout':'grid','columns':'4','show_photo':'on','show_code':'on','show_school_roll':'on'}
+        self.assertEqual(self.client.get(view_url).status_code,405)
+        response=self.client.post(view_url,data,HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json()['layout'],'grid')
+        self.assertEqual(response.json()['columns'],4)
+        self.assertTrue(response.json()['show_school_roll'])
+        self.assertFalse(response.json()['show_phone'])
+        self.assertContains(self.client.get(self.url('attendance')),'data-layout="grid"')
+        self.assertEqual(AttendanceDisplayPreference.objects.count(),1)
+        self.client.force_login(self.users['teacher'])
+        self.assertContains(self.client.get(self.url('attendance')),'data-layout="list"')
+        self.client.force_login(self.users['owner'])
+        self.assertEqual(self.client.post(view_url,{'action':'reset','date':str(self.today)},HTTP_X_REQUESTED_WITH='XMLHttpRequest').json()['layout'],'list')
+        self.assertFalse(AttendanceDisplayPreference.objects.exists())
+        self.assertEqual(Attendance.objects.count(),0)
+        self.assertEqual(self.client.post(view_url,{**data,'columns':'9'},HTTP_X_REQUESTED_WITH='XMLHttpRequest').status_code,400)
+        self.assertEqual(self.client.post(reverse('attendance_display',kwargs={'slug':'beta'}),data).status_code,404)
+        self.client.force_login(self.users['viewer'])
+        self.assertEqual(self.client.post(view_url,data).status_code,403)
+    def test_attendance_cards_and_photo_are_private(self):
+        from PIL import Image
+        image=BytesIO(); Image.new('RGB',(12,12),'red').save(image,format='JPEG')
+        self.student.photo_jpeg=image.getvalue(); self.student.save(update_fields=['photo_jpeg'])
+        page=self.client.get(self.url('attendance'))
+        self.assertContains(page,'data-status-choice="present"')
+        self.assertContains(page,'id="mark-absent"')
+        self.assertContains(page,'data-status="unmarked"')
+        photo_url=self.url('attendance_person_photo',pk=self.student.pk)
+        self.assertContains(page,photo_url)
+        photo=self.client.get(photo_url)
+        self.assertEqual(photo.status_code,200)
+        self.assertEqual(photo['Content-Type'],'image/jpeg')
+        self.assertIn('no-store',photo['Cache-Control'])
+        self.assertEqual(self.client.get(self.url('attendance_person_photo',pk=self.staff.pk)).status_code,404)
+        self.assertEqual(self.client.get(self.url('attendance_person_photo',pk=self.foreign.pk)).status_code,404)
+        self.client.force_login(self.users['viewer'])
+        self.assertEqual(self.client.get(photo_url).status_code,403)
+        self.client.logout()
+        self.assertEqual(self.client.get(photo_url).status_code,302)
     def test_partial_payment_and_receipt(self):
         p=self.pay('250.25')
         self.assertEqual(self.invoice.balance,Decimal('749.75'))

@@ -125,6 +125,21 @@ class Attendance(TenantModel):
         constraints = [models.UniqueConstraint(fields=['person', 'date'], name='one_daily_attendance')]
         ordering = ['-date', 'person__name']
 
+class AttendanceDisplayPreference(TenantModel):
+    LAYOUTS = [('list', 'List'), ('grid', 'Cards')]
+    COLUMNS = [(2, '2 columns'), (3, '3 columns'), (4, '4 columns')]
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    layout = models.CharField(max_length=8, choices=LAYOUTS, default='list')
+    columns = models.PositiveSmallIntegerField(choices=COLUMNS, default=3)
+    show_photo = models.BooleanField(default=True)
+    show_code = models.BooleanField(default=True)
+    show_kind = models.BooleanField(default=False)
+    show_school_roll = models.BooleanField(default=False)
+    show_guardian = models.BooleanField(default=False)
+    show_phone = models.BooleanField(default=False)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['institute', 'user'], name='one_attendance_display_per_member')]
+
 class Invoice(TenantModel):
     reference = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     student = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='invoices')

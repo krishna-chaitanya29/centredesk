@@ -3,6 +3,7 @@ import uuid
 import calendar
 from io import BytesIO
 from datetime import timedelta
+from urllib.parse import urlencode
 from decimal import Decimal
 from django.conf import settings
 from django.contrib import messages
@@ -12,18 +13,18 @@ from django.contrib.auth.views import LoginView
 from django.core.cache import cache
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
-from django.db.models import Q
-from django.http import HttpResponse, Http404, FileResponse
+from django.db.models import Q, BooleanField, Case, Value, When
+from django.http import HttpResponse, Http404, FileResponse, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.cache import never_cache
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, WhatsAppConnection
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm
 from .access import tenant_view
 from .services import save_record, sync_person_batches, sync_batch_students, record_payment, lock_writable, audit
 from .gateways import SandboxGateway
@@ -163,6 +164,7 @@ def remove_record(request, kind, pk):
 
 @tenant_view('attendance')
 def attendance(request):
+    display = AttendanceDisplayPreference.objects.filter(institute=request.tenant, user=request.user).first() or AttendanceDisplayPreference(institute=request.tenant, user=request.user)
     data = request.POST if request.method == 'POST' else request.GET or {'date': timezone.localdate(), 'kind': 'student'}
     form = AttendanceFilter(data, tenant=request.tenant)
     rows = []
@@ -174,7 +176,7 @@ def attendance(request):
         if form.cleaned_data['batch']:
             batch = form.cleaned_data['batch']
             roster = roster.filter(Q(kind='student', enrollments__batch=batch) | Q(kind='teacher', teaching_batches=batch) | Q(kind='teacher', additional_teaching_batches=batch) | Q(kind='staff', staff_batches=batch)).distinct()
-        roster = list(roster)
+        roster = list(roster.defer('photo_jpeg').annotate(has_photo=Case(When(photo_jpeg__isnull=False, then=Value(True)), default=Value(False), output_field=BooleanField())))
         saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
         if request.method == 'POST':
             try:
@@ -197,8 +199,47 @@ def attendance(request):
             except ValidationError as e:
                 form.add_error(None, '; '.join(e.messages))
                 saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
-        rows = [{'person': p, 'status': saved.get(p.pk, '')} for p in roster]
-    return render(request, 'core/attendance.html', {'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES, 'day': day})
+        rows = [{'person': p, 'status': saved.get(p.pk, ''), 'has_photo': p.has_photo} for p in roster]
+    return render(request, 'core/attendance.html', {'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES, 'day': day, 'display': display})
+
+@require_POST
+@tenant_view('attendance')
+def attendance_display(request):
+    action = request.POST.get('action')
+    display = None
+    if action == 'reset':
+        AttendanceDisplayPreference.objects.filter(institute=request.tenant, user=request.user).delete()
+        display = AttendanceDisplayPreference(institute=request.tenant, user=request.user)
+        if request.headers.get('X-Requested-With') != 'XMLHttpRequest': messages.success(request, 'Attendance view reset to defaults.')
+    elif action == 'save':
+        form = AttendanceDisplayForm(request.POST)
+        if form.is_valid():
+            display, _ = AttendanceDisplayPreference.objects.update_or_create(institute=request.tenant, user=request.user, defaults=form.cleaned_data)
+            if request.headers.get('X-Requested-With') != 'XMLHttpRequest': messages.success(request, 'Attendance view saved for this account.')
+        else:
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest': return JsonResponse({'error': 'Choose a valid attendance view and try again.'}, status=400)
+            messages.error(request, 'Choose a valid attendance view and try again.')
+    else:
+        return HttpResponse(status=400)
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        return JsonResponse({'layout': display.layout, 'columns': display.columns, 'show_photo': display.show_photo, 'show_code': display.show_code, 'show_kind': display.show_kind, 'show_school_roll': display.show_school_roll, 'show_guardian': display.show_guardian, 'show_phone': display.show_phone})
+    roster_filter = AttendanceFilter({'date': request.POST.get('date'), 'kind': request.POST.get('kind', ''), 'batch': request.POST.get('batch', '')}, tenant=request.tenant)
+    if roster_filter.is_valid():
+        cleaned = roster_filter.cleaned_data
+        query = urlencode({'date': cleaned['date'].isoformat(), 'kind': cleaned['kind'], 'batch': cleaned['batch'].pk if cleaned['batch'] else ''})
+        return redirect(f"{reverse('attendance', kwargs={'slug': request.tenant.slug})}?{query}")
+    return redirect('attendance', slug=request.tenant.slug)
+
+@never_cache
+@require_GET
+@tenant_view('attendance')
+def attendance_person_photo(request, pk):
+    person = get_object_or_404(Person, pk=pk, institute=request.tenant)
+    if not person.photo_jpeg: raise Http404
+    response = FileResponse(BytesIO(person.photo_jpeg), content_type='image/jpeg')
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 @tenant_view('attendance')
 def attendance_history(request):

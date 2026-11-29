@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 — Configurable daily attendance
+- Added list and responsive card views with optional photos/details, four one-tap status choices, color-coded states, visible-roster bulk present/absent, and undo before save.
+- Saved display choices per member and institute with Reset format. View changes do not write attendance; photos use a private route and binary data is omitted from roster queries.
+
 ## 2026-11-29 — Clearer assignment controls
 - Replaced the large native multi-select boxes in Add/Edit person and Add/Edit batch with compact scrollable lists. Each batch, additional teacher and student has a labeled on/off control; current selections remain visible when editing. The lead teacher is hidden from the additional-teacher list.
 

@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference
 
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120)
@@ -197,6 +197,12 @@ class AttendanceHistoryFilter(forms.Form):
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['batch'].queryset = Batch.objects.filter(institute=tenant)
+
+class AttendanceDisplayForm(forms.ModelForm):
+    class Meta:
+        model = AttendanceDisplayPreference
+        fields = ['layout', 'columns', 'show_photo', 'show_code', 'show_kind', 'show_school_roll', 'show_guardian', 'show_phone']
+        labels = {'show_photo': 'Photo', 'show_code': 'Centre code', 'show_kind': 'Person type', 'show_school_roll': 'School / college roll', 'show_guardian': 'Guardian', 'show_phone': 'Phone'}
 
 class PublicFeeSearchForm(forms.Form):
     query = forms.CharField(min_length=2, max_length=120, label='Student name, centre code, school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')

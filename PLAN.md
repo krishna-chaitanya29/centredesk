@@ -3,7 +3,14 @@
 Updated: 2026-11-29. Local MVP implementation continues; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
 
 ## Current objective
-Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: person registration, multiple batch teachers and structured attendance history.
+Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: configurable daily attendance roster.
+
+## Configurable attendance roster
+- [x] Offer list and responsive card views with photo, name, centre code and one-tap status choices.
+- [x] Color present, absent, late and excused states with readable text labels; support visible-roster bulk present/absent and undo before save.
+- [x] Let each member choose columns and optional fields, save the view for their institute account, and reset to defaults without submitting attendance.
+- [x] Keep photos private to attendance-authorized members and omit photo bytes from the roster query.
+- [ ] Add pagination or virtualized rosters and measured load testing before large-centre rollout.
 
 ## Person, batch and attendance extension
 - [x] Replace native multi-select boxes in person and batch forms with individually labeled toggle rows for batches, additional teachers and enrolled students.
