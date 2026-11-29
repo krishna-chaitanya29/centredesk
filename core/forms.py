@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver
 
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120)
@@ -174,6 +174,13 @@ class BillingScheduleForm(forms.ModelForm):
         self.fields['amount'].label = 'Fee for each billing period (INR)'
         self.fields['starts_on'].label = 'First billing month'
         self.fields['due_day'].help_text = 'Day 1–28 of the first month in each period.'
+
+class BillingWaiverForm(forms.ModelForm):
+    class Meta:
+        model = BillingWaiver
+        fields = ['starts_on', 'ends_on', 'reason']
+        widgets = {'starts_on': forms.DateInput(attrs={'type': 'date'}), 'ends_on': forms.DateInput(attrs={'type': 'date'})}
+        labels = {'starts_on': 'Waive fees from', 'ends_on': 'Through', 'reason': 'Reason agreed with the student or guardian'}
 
 class PaymentForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=.01)

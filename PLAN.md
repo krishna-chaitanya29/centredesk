@@ -3,7 +3,14 @@
 Updated: 2026-11-29. Local MVP implementation continues; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
 
 ## Current objective
-Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: student billing schedules and test gateway collection.
+Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: faster student fee collection and documented joining concessions.
+
+## Fee account and search usability
+- [x] Show student batch, joining date, billing interval/amount/start/due day, paid and pending bills, receipt history and a collection link from each unpaid bill.
+- [x] Record one pre-billing tuition waiver with dates and reason when billing begins after joining; keep it separate from one-off charges and lock billing start/interval afterward.
+- [x] Make the office invoice form default to full cash while allowing a smaller received amount and a later test online request for the balance.
+- [x] Refresh fee-student, invoice-ledger, people and public-centre search results as users type; attendance roster search was already live. Keep form submission as a fallback.
+- [ ] Add a richer credit/adjustment ledger for concessions after billing begins and invoice reversals before live collections.
 
 ## Student fees and centre-owned gateway
 - [x] Search finance records by student name, centre/school roll, guardian or phone; show photo when available, paid/pending periods and receipts in a student account.

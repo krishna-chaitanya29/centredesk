@@ -25,10 +25,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, PaymentGatewayConnection, OnlinePaymentAttempt
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, record_payment, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, record_payment, record_prebilling_waiver, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, lock_writable, audit
 from .online_gateway import encrypt_secret, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat
@@ -309,15 +309,19 @@ def fees(request):
 def student_fees(request, pk):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
     schedule = BillingSchedule.objects.filter(institute=request.tenant, student=student).first()
-    form = BillingScheduleForm(request.POST or None, instance=schedule, initial={'amount': student.standard_fee, 'starts_on': student.joined_on.replace(day=1)})
+    action = request.POST.get('action') if request.method == 'POST' else None
+    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial={'amount': student.standard_fee, 'starts_on': student.joined_on.replace(day=1)})
+    waiver = BillingWaiver.objects.filter(institute=request.tenant, schedule=schedule).first() if schedule else None
+    waiver_form = BillingWaiverForm(request.POST if action == 'record_waiver' else None, prefix='waiver', initial={'starts_on': student.joined_on, 'ends_on': schedule.starts_on - timedelta(days=1) if schedule else None})
     if request.method == 'POST':
-        action = request.POST.get('action')
         if action == 'save_schedule' and form.is_valid():
             try:
                 with transaction.atomic():
                     lock_writable(request.tenant)
-                    if schedule and schedule.invoices.exists() and (form.cleaned_data['starts_on'] != schedule.starts_on or form.cleaned_data['interval_months'] != schedule.interval_months):
-                        raise ValidationError('Existing invoice periods cannot be changed. Adjust the fee amount for future periods.')
+                    if schedule:
+                        original = BillingSchedule.objects.select_for_update().get(pk=schedule.pk, institute=request.tenant)
+                        if (original.invoices.exists() or waiver) and (form.cleaned_data['starts_on'] != original.starts_on or form.cleaned_data['interval_months'] != original.interval_months):
+                            raise ValidationError('The first billing month and interval are locked after bills or a waiver are recorded. Adjust the fee amount for future periods.')
                     obj = form.save(commit=False)
                     obj.institute, obj.student = request.tenant, student
                     obj.full_clean()
@@ -332,10 +336,17 @@ def student_fees(request, pk):
                 messages.success(request, f'Created {count} due fee period(s).')
                 return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
             except ValidationError as error: messages.error(request, '; '.join(error.messages))
-        elif action not in ('save_schedule', 'generate_due'):
+        elif action == 'record_waiver' and schedule and waiver_form.is_valid():
+            try:
+                record_prebilling_waiver(request.tenant, request.user, schedule.pk, waiver_form.cleaned_data['starts_on'], waiver_form.cleaned_data['ends_on'], waiver_form.cleaned_data['reason'])
+                messages.success(request, 'The agreed tuition waiver was recorded. No scheduled invoice or payment was created for it.')
+                return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
+            except ValidationError as error: waiver_form.add_error(None, '; '.join(error.messages))
+        elif action not in ('save_schedule', 'generate_due', 'record_waiver'):
             raise Http404
     invoices = list(Invoice.objects.filter(institute=request.tenant, student=student).prefetch_related('payments'))
-    return render(request, 'core/student_fees.html', {'title': f'Fees for {student.name}', 'student': student, 'schedule': schedule, 'form': form, 'invoices': invoices, 'outstanding': sum((item.balance for item in invoices), Decimal('0')), 'paid': sum((item.paid for item in invoices), Decimal('0'))})
+    batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=student).distinct().order_by('name'))
+    return render(request, 'core/student_fees.html', {'title': f'Fees for {student.name}', 'student': student, 'schedule': schedule, 'waiver': waiver, 'waiver_form': waiver_form, 'batches': batches, 'form': form, 'invoices': invoices, 'outstanding': sum((item.balance for item in invoices), Decimal('0')), 'paid': sum((item.paid for item in invoices), Decimal('0'))})
 
 @never_cache
 @require_GET
@@ -586,7 +597,7 @@ def public_student_photo(request, slug, pk):
 @tenant_view('finance')
 def invoice(request, pk):
     obj = get_object_or_404(Invoice, pk=pk, institute=request.tenant)
-    form = PaymentForm(request.POST or None, initial={'amount': obj.balance, 'idempotency_key': uuid.uuid4()})
+    form = PaymentForm(request.POST or None, initial={'amount': obj.balance, 'method': 'cash', 'idempotency_key': uuid.uuid4()})
     if request.method == 'POST' and form.is_valid():
         try:
             p = record_payment(request.tenant, request.user, obj.pk, form.cleaned_data['amount'], form.cleaned_data['method'], form.cleaned_data['reference'], form.cleaned_data['idempotency_key'])

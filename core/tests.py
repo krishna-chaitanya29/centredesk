@@ -18,7 +18,7 @@ from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from cryptography.fernet import Fernet
-from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, PaymentGatewayConnection, OnlinePaymentAttempt
+from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt
 from .services import save_record, record_payment, generate_due_invoices, add_months, create_online_attempt, close_inactive_online_attempt
 from .online_gateway import encrypt_secret
 from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
@@ -65,7 +65,7 @@ class AppTests(TestCase):
         for query in ['Alice','S1','Rita','9876543210']:
             self.assertContains(self.client.get(self.url('fees'),{'student':query}),self.url('student_fees',pk=self.student.pk))
         page=self.client.get(self.url('student_fees',pk=self.student.pk))
-        self.assertContains(page,'Billing schedule')
+        self.assertContains(page,'Billing terms')
         data={'action':'save_schedule','amount':'500.00','interval_months':'2','starts_on':self.today.replace(day=1).isoformat(),'due_day':'5','active':'on'}
         self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),data).status_code,302)
         self.assertEqual(BillingSchedule.objects.get(student=self.student).interval_months,2)
@@ -75,6 +75,33 @@ class AppTests(TestCase):
         self.client.force_login(self.users['teacher'])
         self.assertEqual(self.client.get(self.url('student_fees',pk=self.student.pk)).status_code,403)
         self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),data).status_code,403)
+    def test_joining_waiver_is_recorded_before_first_billing_month(self):
+        start=add_months(self.today.replace(day=1),1)
+        schedule=BillingSchedule.objects.create(institute=self.t,student=self.student,amount=Decimal('900'),interval_months=1,starts_on=start,due_day=1)
+        page=self.client.get(self.url('student_fees',pk=self.student.pk))
+        self.assertContains(page,'Joining concession')
+        self.assertContains(page,'Collect fee for this bill')
+        self.assertContains(page,'Batch A' if self.student.enrollments.exists() else 'Not enrolled in a batch')
+        data={'action':'record_waiver','waiver-starts_on':self.student.joined_on.isoformat(),'waiver-ends_on':(start-timedelta(days=1)).isoformat(),'waiver-reason':'Centre agreed to waive joining days'}
+        self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),data).status_code,302)
+        waiver=BillingWaiver.objects.get(schedule=schedule)
+        self.assertEqual(waiver.reason,'Centre agreed to waive joining days')
+        self.assertContains(self.client.get(self.url('student_fees',pk=self.student.pk)),'Centre agreed to waive joining days')
+        self.assertEqual(generate_due_invoices(self.t,self.users['owner'],schedule.pk),0)
+        self.assertEqual(Invoice.objects.filter(billing_schedule=schedule).count(),0)
+        self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),data).status_code,200)
+        self.assertEqual(BillingWaiver.objects.count(),1)
+        change={'action':'save_schedule','amount':'900','interval_months':'1','starts_on':self.today.replace(day=1).isoformat(),'due_day':'1','active':'on'}
+        self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),change).status_code,200)
+        schedule.refresh_from_db()
+        self.assertEqual(schedule.starts_on,start)
+    def test_live_search_surfaces_render_without_cross_tenant_results(self):
+        self.assertContains(self.client.get(self.url('fees'),{'student':'Alice'}),'id="student-live-results"')
+        self.assertContains(self.client.get(self.url('fees'),{'student':'Alice'}),self.url('student_fees',pk=self.student.pk))
+        self.assertNotContains(self.client.get(self.url('fees'),{'student':'Secret'}),'Secret Student')
+        self.assertContains(self.client.get(self.url('people')),'id="people-live-results"')
+        self.client.logout()
+        self.assertContains(self.client.get(reverse('payment_portal',kwargs={'slug':'alpha'})),'id="public-live-results"')
     def test_gateway_test_link_requires_signed_provider_confirmation(self):
         with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
             connection=PaymentGatewayConnection.objects.create(institute=self.t,provider='razorpay',key_id='rzp_test_key',encrypted_key_secret=encrypt_secret('api-secret'),encrypted_webhook_secret=encrypt_secret('webhook-secret'),enabled=True)

@@ -154,6 +154,22 @@ class BillingSchedule(TenantModel):
         if self.starts_on and self.starts_on.day != 1: raise ValidationError({'starts_on': 'Choose the first day of a month.'})
         if self.due_day and self.due_day > 28: raise ValidationError({'due_day': 'Choose a day from 1 to 28.'})
 
+class BillingWaiver(TenantModel):
+    """A documented fee-free period before the first scheduled invoice."""
+    schedule = models.OneToOneField(BillingSchedule, on_delete=models.PROTECT, related_name='prebilling_waiver')
+    starts_on = models.DateField()
+    ends_on = models.DateField()
+    reason = models.CharField(max_length=240)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    def clean(self):
+        super().clean()
+        if self.starts_on and self.ends_on and self.ends_on < self.starts_on:
+            raise ValidationError({'ends_on': 'End must be on or after the start.'})
+        if self.schedule_id and self.starts_on and self.ends_on:
+            if self.starts_on < self.schedule.student.joined_on or self.ends_on >= self.schedule.starts_on:
+                raise ValidationError('A pre-billing waiver must be between joining and the first billing month.')
+
 class PaymentGatewayConnection(TenantModel):
     PROVIDERS = [('razorpay', 'Razorpay'), ('cashfree', 'Cashfree'), ('phonepe', 'PhonePe PG')]
     provider = models.CharField(max_length=20, choices=PROVIDERS)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-29 — Faster fee collection
+- Student fee accounts now show batch membership, joining date, billing terms, paid/pending history and a direct Collect fee action for unpaid bills.
+- Added a dated, reasoned pre-billing tuition waiver for an agreed joining concession; corrected billing-term locking after a waiver or invoice.
+- Fee-student, invoice, people and public-centre searches now refresh results while typing. The office invoice form defaults to the outstanding amount and Cash.
+
 ## 2026-11-29 — Student fee collection and test gateway
 - Added student fee search and period account pages, monthly/two-month/quarterly schedules, idempotent due-invoice generation and batch links to overall student fee balances.
 - Added per-centre encrypted Razorpay test settings, office/public hosted test checkout, QR, signed webhook and provider-status verification. Partial cash then test online collection is supported against one invoice; unresolved provider attempts block duplicate collection.

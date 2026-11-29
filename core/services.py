@@ -5,12 +5,24 @@ import re
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from .models import Institute, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent, BillingSchedule, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
+from .models import Institute, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
 from .online_gateway import create_payment_link, fetch_paid_link, fetch_closed_link, gateway_ready
 
 def add_months(first, count):
     month = first.year * 12 + first.month - 1 + count
     return date(month // 12, month % 12 + 1, 1)
+
+@transaction.atomic
+def record_prebilling_waiver(tenant, user, schedule_id, starts_on, ends_on, reason):
+    lock_writable(tenant)
+    schedule = BillingSchedule.objects.select_for_update().select_related('student').get(pk=schedule_id, institute=tenant)
+    if BillingWaiver.objects.filter(schedule=schedule).exists():
+        raise ValidationError('A pre-billing waiver is already recorded for this student.')
+    waiver = BillingWaiver(institute=tenant, schedule=schedule, starts_on=starts_on, ends_on=ends_on, reason=reason.strip(), recorded_by=user)
+    waiver.full_clean()
+    waiver.save()
+    audit(tenant, user, 'pre-billing fee waiver recorded', waiver)
+    return waiver
 
 @transaction.atomic
 def generate_due_invoices(tenant, user, schedule_id, *, through=None):
