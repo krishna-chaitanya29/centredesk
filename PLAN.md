@@ -3,7 +3,18 @@
 Updated: 2026-11-29. Local MVP implementation continues; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
 
 ## Current objective
-Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: configurable daily attendance roster.
+Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: student billing schedules and test gateway collection.
+
+## Student fees and centre-owned gateway
+- [x] Search finance records by student name, centre/school roll, guardian or phone; show photo when available, paid/pending periods and receipts in a student account.
+- [x] Store a student-specific monthly, two-month or quarterly schedule; generate idempotent period invoices through today from the page or a management command.
+- [x] Support office cash first, then a test online request for the remainder of one invoice; block other writes while a link is pending.
+- [x] Support public test checkout only after the selected student's registered-phone check; verify exact link/payment server-side before recording a receipt.
+- [x] Store each centre's Razorpay test secrets encrypted with a server-held key; use signed webhooks with event deduplication and a local status-check fallback.
+- [x] Show each batch's enrolled students' overall paid and pending fee accounts without claiming batch-attributed revenue.
+- [ ] Add provider adapters for Cashfree, PhonePe PG and PayU after separate contract/security tests; Razorpay is the only implemented test adapter.
+- [ ] Add an operator reconciliation screen for uncertain provider responses, refunds, chargebacks and settlement matching before live money.
+- [ ] Configure a durable daily scheduler, shared rate limiter and stronger guardian verification before a public production launch.
 
 ## Configurable attendance roster
 - [x] Offer list and responsive card views with photo, name, centre code and one-tap status choices.
@@ -31,7 +42,7 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 - [x] Attendance opens on the student roster, supports finding a person, marks unmarked people present in one action, and shows the count still to review.
 - [x] Include Impeccable and Hallmark agent skill packs in the repository for later interface work.
 - [x] Wire Impeccable's project design hook for Codex UI edits; verify the doctor report is clear.
-- [ ] Connect a real payment provider sandbox checkout, signed callbacks, and receipts before any public payment collection.
+- [x] Connect a Razorpay test checkout, signed callback handler, server-side status verification and test receipts. External sandbox credentials and a provider transaction were not tested.
 - [ ] Add a shared production rate limiter and a stronger verification strategy before public hosting.
 - [ ] Review whether public name/code matching is appropriate for minors at each centre; add a centre-controlled privacy setting or stronger guardian verification before public hosting.
 
@@ -74,7 +85,7 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 - [x] Connect the user's Desktop checkout to `origin/main`, update it, preserve unrelated local files, and verify the local app and tests.
 
 ## Later production work (not MVP-complete)
-Real payment webhooks and reconciliation, subscription billing, email delivery/verification, invitations, shared rate limiting, backups/restore rehearsal, security review, monitoring, tenant-specific timezones/currencies, refunds/credit notes, reporting pagination, attachments and messaging. Student/parent self-service portals, examinations, payroll and learning content are future scope.
+Live gateway activation, provider reconciliation, subscription billing, email delivery/verification, invitations, shared rate limiting, backups/restore rehearsal, security review, monitoring, tenant-specific timezones/currencies, refunds/credit notes, reporting pagination, attachments and messaging. Student/parent self-service portals, examinations, payroll and learning content are future scope.
 
 ## Oracle staging — 2026-11-28
 - [x] Authenticate OCI CLI and identify Hyderabad as home region.

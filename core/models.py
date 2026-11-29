@@ -140,19 +140,52 @@ class AttendanceDisplayPreference(TenantModel):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['institute', 'user'], name='one_attendance_display_per_member')]
 
+class BillingSchedule(TenantModel):
+    INTERVALS = [(1, 'Monthly'), (2, 'Every 2 months'), (3, 'Quarterly')]
+    student = models.OneToOneField(Person, on_delete=models.PROTECT, related_name='billing_schedule')
+    amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
+    interval_months = models.PositiveSmallIntegerField(choices=INTERVALS, default=1)
+    starts_on = models.DateField()
+    due_day = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)])
+    active = models.BooleanField(default=True)
+    def clean(self):
+        super().clean()
+        if self.student_id and self.student.kind != 'student': raise ValidationError({'student': 'Choose a student.'})
+        if self.starts_on and self.starts_on.day != 1: raise ValidationError({'starts_on': 'Choose the first day of a month.'})
+        if self.due_day and self.due_day > 28: raise ValidationError({'due_day': 'Choose a day from 1 to 28.'})
+
+class PaymentGatewayConnection(TenantModel):
+    PROVIDERS = [('razorpay', 'Razorpay'), ('cashfree', 'Cashfree'), ('phonepe', 'PhonePe PG')]
+    provider = models.CharField(max_length=20, choices=PROVIDERS)
+    key_id = models.CharField(max_length=120, blank=True)
+    encrypted_key_secret = models.TextField(blank=True)
+    encrypted_webhook_secret = models.TextField(blank=True)
+    webhook_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    enabled = models.BooleanField(default=False)
+    test_mode = models.BooleanField(default=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['institute', 'provider'], name='one_gateway_provider_per_institute')]
+
 class Invoice(TenantModel):
     reference = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     student = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='invoices')
     description = models.CharField(max_length=180)
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     due_date = models.DateField()
+    billing_schedule = models.ForeignKey(BillingSchedule, on_delete=models.PROTECT, null=True, blank=True, related_name='invoices')
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
         ordering = ['-created_at']
-        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='invoice_positive')]
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='invoice_positive'), models.UniqueConstraint(fields=['billing_schedule', 'period_start'], name='one_invoice_per_schedule_period')]
     def clean(self):
         super().clean()
         if self.student_id and self.student.kind != 'student': raise ValidationError({'student': 'Fees must be assigned to a student.'})
+        if self.billing_schedule_id and self.student_id != self.billing_schedule.student_id:
+            raise ValidationError({'billing_schedule': 'Billing schedule belongs to another student.'})
+        if self.billing_schedule_id and (not self.period_start or not self.period_end or self.period_end < self.period_start):
+            raise ValidationError('A scheduled invoice needs a valid billing period.')
     @property
     def paid(self): return sum((p.amount for p in self.payments.all()), Decimal('0'))
     @property
@@ -166,22 +199,46 @@ class Invoice(TenantModel):
     def number(self): return f'INV-{self.pk:05d}'
 
 class Payment(TenantModel):
-    METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway')]
+    METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway'), ('gateway_test', 'Test gateway')]
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     method = models.CharField(max_length=16, choices=METHODS)
     reference = models.CharField(max_length=120, blank=True)
     idempotency_key = models.UUIDField(default=uuid.uuid4, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     class Meta:
         ordering = ['-created_at']
         constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='payment_positive')]
     @property
     def number(self): return f'RCT-{self.pk:06d}'
 
+class OnlinePaymentAttempt(TenantModel):
+    STATUSES = [('creating', 'Creating'), ('pending', 'Pending'), ('paid', 'Paid'), ('failed', 'Failed'), ('reconcile', 'Needs reconciliation')]
+    connection = models.ForeignKey(PaymentGatewayConnection, on_delete=models.PROTECT)
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='online_attempts')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    token = models.UUIDField(default=uuid.uuid4, unique=True)
+    provider_link_id = models.CharField(max_length=120, blank=True)
+    checkout_url = models.URLField(blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='creating')
+    source = models.CharField(max_length=12, choices=[('office', 'Office'), ('public', 'Public')])
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    payment = models.OneToOneField(Payment, on_delete=models.PROTECT, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['connection', 'provider_link_id'], condition=~models.Q(provider_link_id=''), name='unique_gateway_link_per_connection'), models.CheckConstraint(condition=models.Q(amount__gt=0), name='online_attempt_positive')]
+
+class GatewayWebhookEvent(TenantModel):
+    connection = models.ForeignKey(PaymentGatewayConnection, on_delete=models.PROTECT)
+    event_id = models.CharField(max_length=120)
+    attempt = models.ForeignKey(OnlinePaymentAttempt, on_delete=models.PROTECT)
+    received_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['connection', 'event_id'], name='unique_gateway_webhook_event')]
+
 class AuditEvent(TenantModel):
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     action = models.CharField(max_length=80)
     object_type = models.CharField(max_length=40)
     object_id = models.CharField(max_length=80)

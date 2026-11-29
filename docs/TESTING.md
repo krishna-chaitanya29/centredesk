@@ -1,5 +1,9 @@
 # Verification record
 
+## Student fee collection and test gateway — 2026-11-29
+
+In the canonical checkout, `sh scripts/check.sh` passed: Django system check, migration drift check, static collection, demo-seed repeat safety and **69 core tests** (67 passed, 2 PostgreSQL-only concurrency checks skipped on SQLite). New tests exercise quarterly invoice periods and repeat generation, student search and tenant/role boundaries, cash then online balance behavior, encrypted centre-owned gateway setup, signed webhook rejection and retry deduplication, test-mode shutdown, expired-link release, and public phone-verification/foreign-invoice rejection. Provider HTTP responses were mocked; **no real Razorpay test checkout, webhook delivery or live money** was executed. The fee search, student account and owner gateway setup rendered in an isolated 127.0.0.1:8001 demo preview. Exact post-push/desktop checks are recorded in `docs/HANDOFF.md` when complete.
+
 ## Configurable attendance roster — 2026-11-29
 
 The canonical checkout passed `manage.py check`, migration drift check, `collectstatic --noinput`, `node --check static/app.js`, and `git diff --check`. The SQLite core suite ran **63 tests: 61 passed, 2 PostgreSQL-only concurrency checks skipped**. New request tests cover per-member, per-institute view preferences and reset, invalid settings, role and tenant access, private attendance photos, and card controls. A separate copy of the demo SQLite database accepted migration `0006`. After the code push, the Desktop database was backed up and migrated; its 63-test SQLite suite passed. [GitHub Actions run 46225735694](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46225735694) passed the SQLite and PostgreSQL jobs for application commit `7fd9e4c`.

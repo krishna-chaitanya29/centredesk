@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule
 
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120)
@@ -164,11 +164,35 @@ class InvoiceForm(TenantForm):
         super().__init__(*args, **kwargs)
         self.fields['student'].queryset = self.fields['student'].queryset.filter(kind='student', active=True)
 
+class BillingScheduleForm(forms.ModelForm):
+    class Meta:
+        model = BillingSchedule
+        fields = ['amount', 'interval_months', 'starts_on', 'due_day', 'active']
+        widgets = {'starts_on': forms.DateInput(attrs={'type': 'date'})}
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['amount'].label = 'Fee for each billing period (INR)'
+        self.fields['starts_on'].label = 'First billing month'
+        self.fields['due_day'].help_text = 'Day 1–28 of the first month in each period.'
+
 class PaymentForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=.01)
-    method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] != 'sandbox'])
+    method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] not in ('sandbox', 'gateway_test')])
     reference = forms.CharField(max_length=120, required=False, help_text='Required for transfers, UPI and cleared cheques.')
     idempotency_key = forms.UUIDField(widget=forms.HiddenInput)
+
+class GatewaySetupForm(forms.Form):
+    key_id = forms.CharField(max_length=120, label='Razorpay test key ID')
+    key_secret = forms.CharField(max_length=200, widget=forms.PasswordInput(render_value=False), label='Test key secret')
+    webhook_secret = forms.CharField(max_length=200, widget=forms.PasswordInput(render_value=False), label='Test webhook secret')
+    enabled = forms.BooleanField(required=False, label='Enable test checkout')
+    def clean_key_id(self):
+        value = self.cleaned_data['key_id'].strip()
+        if not value.startswith('rzp_test_'): raise forms.ValidationError('Use a Razorpay test key. Live keys are not accepted yet.')
+        return value
+
+class OnlineAmountForm(forms.Form):
+    amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, label='Online amount (INR)')
 
 class MemberForm(UserCreationForm):
     role = forms.ChoiceField(choices=[r for r in Membership.ROLES if r[0] != 'owner'])
@@ -205,7 +229,7 @@ class AttendanceDisplayForm(forms.ModelForm):
         labels = {'show_photo': 'Photo', 'show_code': 'Centre code', 'show_kind': 'Person type', 'show_school_roll': 'School / college roll', 'show_guardian': 'Guardian', 'show_phone': 'Phone'}
 
 class PublicFeeSearchForm(forms.Form):
-    query = forms.CharField(min_length=2, max_length=120, label='Student name, centre code, school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')
+    query = forms.CharField(min_length=2, max_length=120, label='Student, guardian, centre/school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')
 
 class PublicFeeVerifyForm(forms.Form):
     student_id = forms.IntegerField(widget=forms.HiddenInput)

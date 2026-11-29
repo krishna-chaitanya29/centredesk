@@ -1,4 +1,9 @@
 import uuid
+import json
+import hmac
+import hashlib
+import os
+from unittest.mock import patch
 from io import BytesIO
 from datetime import timedelta
 from decimal import Decimal
@@ -12,8 +17,10 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent
-from .services import save_record, record_payment
+from cryptography.fernet import Fernet
+from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, PaymentGatewayConnection, OnlinePaymentAttempt
+from .services import save_record, record_payment, generate_due_invoices, add_months, create_online_attempt, close_inactive_online_attempt
+from .online_gateway import encrypt_secret
 from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
 
 class AppTests(TestCase):
@@ -41,6 +48,98 @@ class AppTests(TestCase):
     def url(self, name, **kwargs): return reverse(name, kwargs={'slug':'alpha',**kwargs})
     def pay(self, amount='100', method='cash', reference='', key=None, invoice=None):
         return record_payment(self.t, self.users['owner'], (invoice or self.invoice).pk, Decimal(amount), method, reference, key or uuid.uuid4())
+    def test_billing_schedule_periods_and_mixed_manual_payment(self):
+        start=add_months(self.today.replace(day=1),-6)
+        schedule=BillingSchedule.objects.create(institute=self.t,student=self.student,amount=Decimal('900'),interval_months=3,starts_on=start,due_day=5)
+        self.assertEqual(generate_due_invoices(self.t,self.users['owner'],schedule.pk),3)
+        self.assertEqual(generate_due_invoices(self.t,self.users['owner'],schedule.pk),0)
+        periods=list(Invoice.objects.filter(billing_schedule=schedule).order_by('period_start'))
+        self.assertEqual([p.period_start for p in periods],[start,add_months(start,3),add_months(start,6)])
+        self.assertEqual(periods[0].period_end,add_months(start,3)-timedelta(days=1))
+        self.assertEqual(periods[0].due_date,start+timedelta(days=4))
+        self.pay('300',invoice=periods[0])
+        self.assertEqual(periods[0].balance,Decimal('600'))
+        self.assertEqual(periods[0].state,'Overdue')
+    def test_student_fee_search_and_schedule_tenant_permissions(self):
+        self.student.guardian='Rita'; self.student.phone='9876543210'; self.student.save(update_fields=['guardian','phone'])
+        for query in ['Alice','S1','Rita','9876543210']:
+            self.assertContains(self.client.get(self.url('fees'),{'student':query}),self.url('student_fees',pk=self.student.pk))
+        page=self.client.get(self.url('student_fees',pk=self.student.pk))
+        self.assertContains(page,'Billing schedule')
+        data={'action':'save_schedule','amount':'500.00','interval_months':'2','starts_on':self.today.replace(day=1).isoformat(),'due_day':'5','active':'on'}
+        self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),data).status_code,302)
+        self.assertEqual(BillingSchedule.objects.get(student=self.student).interval_months,2)
+        self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),{'action':'generate_due'}).status_code,302)
+        self.assertEqual(Invoice.objects.filter(billing_schedule__student=self.student).count(),1)
+        self.assertEqual(self.client.get(self.url('student_fees',pk=self.foreign.pk)).status_code,404)
+        self.client.force_login(self.users['teacher'])
+        self.assertEqual(self.client.get(self.url('student_fees',pk=self.student.pk)).status_code,403)
+        self.assertEqual(self.client.post(self.url('student_fees',pk=self.student.pk),data).status_code,403)
+    def test_gateway_test_link_requires_signed_provider_confirmation(self):
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            connection=PaymentGatewayConnection.objects.create(institute=self.t,provider='razorpay',key_id='rzp_test_key',encrypted_key_secret=encrypt_secret('api-secret'),encrypted_webhook_secret=encrypt_secret('webhook-secret'),enabled=True)
+            def provider_response(conn,method,suffix='',payload=None):
+                if method == 'POST': return {'id':'plink_example','short_url':'https://rzp.io/i/example','amount':payload['amount'],'currency':'INR','reference_id':payload['reference_id']}
+                return {'id':'plink_example','status':'paid','amount':40000,'amount_paid':40000,'currency':'INR','reference_id':attempt.token.hex,'payments':[{'status':'captured','amount':40000,'payment_id':'pay_example'}]}
+            with patch('core.online_gateway._request',side_effect=provider_response):
+                attempt=create_online_attempt(self.t,self.users['owner'],self.invoice.pk,Decimal('400'),'office')
+                self.assertEqual(attempt.status,'pending')
+                self.assertEqual(Payment.objects.count(),0)
+                with self.assertRaisesMessage(ValidationError,'online payment is in progress'):
+                    self.pay('100')
+                event={'event':'payment_link.paid','payload':{'payment_link':{'entity':{'id':'plink_example'}}}}
+                raw=json.dumps(event).encode()
+                webhook=reverse('razorpay_webhook',kwargs={'slug':'alpha','token':connection.webhook_token})
+                self.assertEqual(self.client.post(webhook,raw,content_type='application/json',HTTP_X_RAZORPAY_SIGNATURE='invalid',HTTP_X_RAZORPAY_EVENT_ID='evt-1').status_code,400)
+                self.assertEqual(Payment.objects.count(),0)
+                signature=hmac.new(b'webhook-secret',raw,hashlib.sha256).hexdigest()
+                with override_settings(SANDBOX_ENABLED=False):
+                    self.assertEqual(self.client.post(webhook,raw,content_type='application/json',HTTP_X_RAZORPAY_SIGNATURE=signature,HTTP_X_RAZORPAY_EVENT_ID='evt-1').status_code,404)
+                self.assertEqual(Payment.objects.count(),0)
+                self.assertEqual(self.client.post(webhook,raw,content_type='application/json',HTTP_X_RAZORPAY_SIGNATURE=signature,HTTP_X_RAZORPAY_EVENT_ID='evt-1').status_code,200)
+                self.assertEqual(self.client.post(webhook,raw,content_type='application/json',HTTP_X_RAZORPAY_SIGNATURE=signature,HTTP_X_RAZORPAY_EVENT_ID='evt-1').status_code,200)
+                self.assertEqual(Payment.objects.count(),1)
+                payment=Payment.objects.get()
+                self.assertEqual((payment.amount,payment.method,payment.reference),(Decimal('400'),'gateway_test','pay_example'))
+                self.assertEqual(self.invoice.balance,Decimal('600'))
+                self.assertContains(self.client.get(self.url('receipt',pk=payment.pk)),'SANDBOX')
+                self.pay('600')
+                self.assertEqual(self.invoice.balance,Decimal('0'))
+    def test_gateway_setup_owner_and_encryption_key_required(self):
+        data={'key_id':'rzp_test_key','key_secret':'secret','webhook_secret':'hook','enabled':'on'}
+        url=self.url('gateway_settings')
+        self.assertContains(self.client.get(url),'GATEWAY_ENCRYPTION_KEY')
+        self.assertEqual(self.client.post(url,data).status_code,200)
+        self.assertFalse(PaymentGatewayConnection.objects.exists())
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            self.assertEqual(self.client.post(url,data).status_code,302)
+            connection=PaymentGatewayConnection.objects.get()
+            self.assertNotIn('secret',connection.encrypted_key_secret)
+            self.assertNotIn('hook',connection.encrypted_webhook_secret)
+        self.client.force_login(self.users['manager'])
+        self.assertEqual(self.client.get(url).status_code,403)
+    def test_closed_provider_link_releases_invoice_for_cash(self):
+        connection=PaymentGatewayConnection.objects.create(institute=self.t,provider='razorpay')
+        attempt=OnlinePaymentAttempt.objects.create(institute=self.t,connection=connection,invoice=self.invoice,amount=Decimal('500'),provider_link_id='plink_example',status='pending',source='office')
+        with self.assertRaisesMessage(ValidationError,'online payment is in progress'): self.pay('100')
+        with patch('core.services.fetch_closed_link',return_value=True):
+            self.assertTrue(close_inactive_online_attempt(connection,attempt))
+        self.assertEqual(OnlinePaymentAttempt.objects.get(pk=attempt.pk).status,'failed')
+        self.pay('1000')
+        self.assertEqual(self.invoice.balance,Decimal('0'))
+    def test_public_checkout_requires_verified_student_and_provider(self):
+        self.student.phone='9876543210'; self.student.guardian='Rita'; self.student.save(update_fields=['phone','guardian'])
+        path=reverse('start_public_online',kwargs={'slug':'alpha','pk':self.student.pk})
+        self.client.logout()
+        self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,404)
+        lookup=reverse('payment_portal',kwargs={'slug':'alpha'})
+        search=self.client.post(lookup,{'action':'search','query':'Rita'})
+        self.assertContains(search,self.student.name)
+        self.assertNotContains(search,'Rita</')
+        self.assertEqual(self.client.post(lookup,{'action':'verify','student_id':self.student.pk,'phone':'9876543210','query':'Rita'}).status_code,302)
+        self.assertEqual(self.client.post(path,{'invoice_id':self.foreign_invoice.pk,'amount':'100'}).status_code,404)
+        self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,302)
+        self.assertFalse(OnlinePaymentAttempt.objects.exists())
     def test_all_pages_render(self):
         for page in ['dashboard','people','batches','schedule','attendance','fees','whatsapp_center','team','subscription','audit']:
             with self.subTest(page=page): self.assertEqual(self.client.get(self.url(page)).status_code,200)

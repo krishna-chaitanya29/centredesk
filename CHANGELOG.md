@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-29 — Student fee collection and test gateway
+- Added student fee search and period account pages, monthly/two-month/quarterly schedules, idempotent due-invoice generation and batch links to overall student fee balances.
+- Added per-centre encrypted Razorpay test settings, office/public hosted test checkout, QR, signed webhook and provider-status verification. Partial cash then test online collection is supported against one invoice; unresolved provider attempts block duplicate collection.
+- Documented supported provider, researched alternatives, local setup and production limits in `docs/PAYMENT_GATEWAYS.md`.
+
 ## 2026-11-29 — Configurable daily attendance
 - Added list and responsive card views with optional photos/details, four one-tap status choices, color-coded states, visible-roster bulk present/absent, and undo before save.
 - Saved display choices per member and institute with Reset format. View changes do not write attendance; photos use a private route and binary data is omitted from roster queries.

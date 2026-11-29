@@ -1,10 +1,41 @@
 """Business writes: tenant checks, locking, validation and audit in one transaction."""
 from decimal import Decimal
+from datetime import date, timedelta
 import re
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from .models import Institute, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent
+from .models import Institute, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent, BillingSchedule, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
+from .online_gateway import create_payment_link, fetch_paid_link, fetch_closed_link, gateway_ready
+
+def add_months(first, count):
+    month = first.year * 12 + first.month - 1 + count
+    return date(month // 12, month % 12 + 1, 1)
+
+@transaction.atomic
+def generate_due_invoices(tenant, user, schedule_id, *, through=None):
+    lock_writable(tenant)
+    schedule = BillingSchedule.objects.select_for_update().select_related('student').get(pk=schedule_id, institute=tenant)
+    if not schedule.active or not schedule.student.active: raise ValidationError('Activate the student and billing schedule first.')
+    through = through or timezone.localdate()
+    if through > timezone.localdate(): raise ValidationError('Future billing periods cannot be generated yet.')
+    count = 0
+    period = schedule.starts_on
+    for _ in range(120):
+        if period > through: return count
+        next_period = add_months(period, schedule.interval_months)
+        if not Invoice.objects.filter(institute=tenant, billing_schedule=schedule, period_start=period).exists():
+            obj = Invoice(institute=tenant, student=schedule.student, billing_schedule=schedule,
+                          period_start=period, period_end=next_period - timedelta(days=1),
+                          description=f'Tuition · {period:%b %Y}' if schedule.interval_months == 1 else f'Tuition · {period:%b %Y}–{next_period - timedelta(days=1):%b %Y}',
+                          amount=schedule.amount, due_date=period + timedelta(days=schedule.due_day - 1))
+            obj.full_clean()
+            obj.save()
+            audit(tenant, user, 'fee period invoiced', obj)
+            count += 1
+        period = next_period
+    if period > through: return count
+    raise ValidationError('Schedule is more than 120 periods behind. Move its start date forward with the centre.')
 
 def audit(tenant, user, action, obj):
     AuditEvent.objects.create(institute=tenant, actor=user, action=action, object_type=type(obj).__name__, object_id=str(obj.pk))
@@ -120,6 +151,8 @@ def record_payment(tenant, user, invoice_id, amount, method, reference, key):
         return existing
     if not amount.is_finite() or amount <= 0 or amount > invoice.balance:
         raise ValidationError('Payment must be positive and cannot exceed the outstanding balance.')
+    if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
+        raise ValidationError('An online payment is in progress. Confirm or reconcile it before recording another payment.')
     if method not in dict(Payment.METHODS): raise ValidationError('Invalid payment method.')
     if method != 'cash' and not reference.strip(): raise ValidationError('A transaction reference is required.')
     payment = Payment(institute=tenant, invoice=invoice, amount=amount, method=method, reference=reference, idempotency_key=key, recorded_by=user)
@@ -127,3 +160,65 @@ def record_payment(tenant, user, invoice_id, amount, method, reference, key):
     payment.save()
     audit(tenant, user, 'payment recorded', payment)
     return payment
+
+def create_online_attempt(tenant, user, invoice_id, amount, source):
+    from django.conf import settings
+    if not settings.SANDBOX_ENABLED: raise ValidationError('Test gateway checkout is disabled outside local sandbox mode.')
+    if source not in ('office', 'public'): raise ValidationError('Invalid payment source.')
+    with transaction.atomic():
+        lock_writable(tenant)
+        invoice = Invoice.objects.select_for_update().select_related('student').get(pk=invoice_id, institute=tenant)
+        amount = Decimal(amount)
+        if not amount.is_finite() or amount < 1 or amount > invoice.balance:
+            raise ValidationError('Choose an amount from ₹1 up to the outstanding balance.')
+        if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
+            raise ValidationError('An online payment is already pending for this invoice.')
+        connection = PaymentGatewayConnection.objects.filter(institute=tenant, provider='razorpay', enabled=True).first()
+        if not gateway_ready(connection): raise ValidationError('This centre has not enabled a Razorpay test gateway.')
+        attempt = OnlinePaymentAttempt.objects.create(institute=tenant, connection=connection, invoice=invoice, amount=amount, source=source, created_by=user)
+    try:
+        link_id, url = create_payment_link(connection, attempt)
+    except ValidationError:
+        # The provider may have created the link before our network failed. Keep the invoice reserved.
+        OnlinePaymentAttempt.objects.filter(pk=attempt.pk, status='creating').update(status='reconcile')
+        raise
+    attempt.provider_link_id, attempt.checkout_url, attempt.status = link_id, url, 'pending'
+    attempt.save(update_fields=['provider_link_id', 'checkout_url', 'status'])
+    audit(tenant, user, 'online payment link created', attempt)
+    return attempt
+
+def settle_online_attempt(connection, attempt, event_id):
+    provider_payment_id = fetch_paid_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
+    with transaction.atomic():
+        Institute.objects.select_for_update().get(pk=attempt.institute_id)
+        attempt = OnlinePaymentAttempt.objects.select_for_update().select_related('invoice').get(pk=attempt.pk, connection=connection)
+        invoice = Invoice.objects.select_for_update().get(pk=attempt.invoice_id, institute=attempt.institute)
+        if GatewayWebhookEvent.objects.filter(connection=connection, event_id=event_id).exists(): return attempt.payment
+        if attempt.status == 'paid': return attempt.payment
+        if attempt.status not in ('pending', 'reconcile'): raise ValidationError('Payment link is not pending.')
+        if attempt.amount > invoice.balance:
+            attempt.status = 'reconcile'
+            attempt.save(update_fields=['status'])
+            audit(attempt.institute, None, 'gateway payment needs reconciliation', attempt)
+            GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
+            return None
+        payment = Payment(institute=attempt.institute, invoice=invoice, amount=attempt.amount, method='gateway_test', reference=provider_payment_id, idempotency_key=attempt.token, recorded_by=None)
+        payment.full_clean()
+        payment.save()
+        attempt.payment, attempt.status = payment, 'paid'
+        attempt.save(update_fields=['payment', 'status'])
+        GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
+        audit(attempt.institute, None, 'gateway test payment confirmed', payment)
+        return payment
+
+def close_inactive_online_attempt(connection, attempt):
+    if not fetch_closed_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex): return False
+    with transaction.atomic():
+        Institute.objects.select_for_update().get(pk=attempt.institute_id)
+        attempt = OnlinePaymentAttempt.objects.select_for_update().get(pk=attempt.pk, connection=connection)
+        if attempt.status == 'pending':
+            attempt.status = 'failed'
+            attempt.save(update_fields=['status'])
+            audit(attempt.institute, None, 'gateway link closed without payment', attempt)
+            return True
+    return False
