@@ -29,3 +29,13 @@ document.getElementById('copy-payment-link')?.addEventListener('click', async ev
   } catch { event.currentTarget.textContent = 'Select and copy the link above'; }
 });
 document.getElementById('print-receipt')?.addEventListener('click', () => window.print());
+const personKind = document.getElementById('id_kind');
+const updatePersonFields = () => {
+  if (!personKind || !document.querySelector('[data-student-field]')) return;
+  const student = personKind.value === 'student';
+  document.querySelectorAll('[data-student-field]').forEach(group => { group.hidden = !student; });
+  const guardian = document.getElementById('id_guardian');
+  if (guardian) guardian.required = student;
+};
+personKind?.addEventListener('change', updatePersonFields);
+updatePersonFields();

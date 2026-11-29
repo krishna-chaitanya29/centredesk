@@ -5,7 +5,7 @@ Updated 2026-11-28. CentreDesk currently offers **manual WhatsApp drafts**, not 
 ## Set up a centre
 
 1. Use a WhatsApp Business account on the centre's phone or WhatsApp Web. In **WhatsApp** inside the centre workspace, the owner enters that centre's number in international format and enables manual links. The number is public on the centre's fee page when enabled; CentreDesk does not verify number ownership or sign in to the account.
-2. In **People → Edit**, save the recipient's phone and check **WhatsApp opt in** only after that person or guardian agreed to receive messages from this centre. Existing records default to not opted in. Staff must keep proof of consent outside the current app; the checkbox is a staff assertion, not a verified opt-in flow.
+2. In **People → Edit**, save the recipient's phone. The owner records or withdraws their permission under **WhatsApp → Recipient permission** only after that person or guardian agreed to receive messages from this centre. Existing records default to not opted in. Staff must keep proof of consent outside the current app; this setting is a staff assertion, not a verified opt-in flow.
 3. A finance user opens a receipt and selects **Open WhatsApp receipt draft**. The message contains the centre name, receipt number, invoice number and amount; it does not attach a PDF. It is offered only for a recipient with an opted-in, valid phone number.
 4. An owner or manager opens **WhatsApp**, chooses an opted-in recipient, writes an announcement and previews it. Selecting **Open draft in WhatsApp** opens WhatsApp on the staff device. Check the signed-in sender and recipient and press **Send** there. To reach multiple people, repeat this for each person; there is no bulk send.
 

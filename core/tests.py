@@ -32,7 +32,7 @@ class AppTests(TestCase):
         cls.teacher = Person.objects.create(institute=cls.t, name='Tutor', code='T1', kind='teacher')
         cls.staff = Person.objects.create(institute=cls.t, name='Reception', code='ST1', kind='staff')
         cls.foreign = Person.objects.create(institute=cls.other, name='Secret Student', code='S1', kind='student')
-        cls.batch=Batch.objects.create(institute=cls.t, name='Batch A', course='Math', teacher=cls.teacher, capacity=2)
+        cls.batch=Batch.objects.create(institute=cls.t, name='Batch A', course='Math', teacher=cls.teacher)
         cls.invoice=Invoice.objects.create(institute=cls.t, student=cls.student, description='Tuition', amount=Decimal('1000'), due_date=cls.today)
         cls.foreign_invoice=Invoice.objects.create(institute=cls.other, student=cls.foreign, description='Secret invoice', amount=100, due_date=cls.today)
     def setUp(self):
@@ -120,7 +120,7 @@ class AppTests(TestCase):
         from PIL import Image
         image = BytesIO()
         Image.new('RGB', (40, 40), 'red').save(image, format='PNG')
-        form = PersonForm({'name': 'Photo Student', 'code': 'P1', 'kind': 'student', 'phone': '9876543210', 'joined_on': self.today, 'active': 'on'}, {'photo_upload': SimpleUploadedFile('face.png', image.getvalue(), content_type='image/png')}, tenant=self.t)
+        form = PersonForm({'name': 'Photo Student', 'kind': 'student', 'code_prefix': 'P', 'guardian': 'Parent', 'phone': '9876543210', 'joined_on': self.today, 'active': 'on'}, {'photo_upload': SimpleUploadedFile('face.png', image.getvalue(), content_type='image/png')}, tenant=self.t)
         self.assertTrue(form.is_valid(), form.errors)
         student = save_record(form.save(commit=False), self.t, self.users['owner'])
         photo_url = reverse('public_student_photo', kwargs={'slug': 'alpha', 'pk': student.pk})
@@ -133,7 +133,7 @@ class AppTests(TestCase):
         self.assertEqual(response['Content-Type'], 'image/jpeg')
         self.assertTrue(b''.join(response.streaming_content).startswith(b'\xff\xd8'))
         self.assertEqual(self.client.get(reverse('public_student_photo', kwargs={'slug': 'beta', 'pk': student.pk})).status_code, 404)
-        invalid = PersonForm({'name': 'Bad Photo', 'code': 'P2', 'kind': 'student', 'joined_on': self.today, 'active': 'on'}, {'photo_upload': SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')}, tenant=self.t)
+        invalid = PersonForm({'name': 'Bad Photo', 'kind': 'student', 'code_prefix': 'P', 'guardian': 'Parent', 'joined_on': self.today, 'active': 'on'}, {'photo_upload': SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')}, tenant=self.t)
         self.assertFalse(invalid.is_valid())
     def test_payment_qr_is_private_and_points_to_public_portal(self):
         self.assertContains(self.client.get(self.url('payment_share')), '/pay/alpha/')
@@ -202,13 +202,131 @@ class AppTests(TestCase):
         for name,args in [('sandbox_payment',{'pk':self.invoice.pk}),('revoke_member',{'pk':99}),('remove',{'kind':'session','pk':99})]:
             self.assertEqual(self.client.get(self.url(name,**args)).status_code,405)
     def test_create_and_edit_person(self):
-        data={'name':'New Student','code':'S2','kind':'student','joined_on':str(self.today),'active':'on'}
+        data={'name':'New Student','code_prefix':'BG','kind':'student','guardian':'Parent','joined_on':str(self.today),'active':'on'}
         self.assertEqual(self.client.post(self.url('add',kind='person'),data).status_code,302)
-        p=Person.objects.get(code='S2'); self.assertEqual(p.institute,self.t)
+        p=Person.objects.get(code='BG001'); self.assertEqual(p.institute,self.t)
         data['name']='Updated'; data.pop('active')
         self.assertEqual(self.client.post(self.url('edit',kind='person',pk=p.pk),data).status_code,302)
         p.refresh_from_db(); self.assertFalse(p.active); self.assertEqual(p.name,'Updated')
         self.assertEqual(AuditEvent.objects.filter(object_type='Person',object_id=str(p.pk)).count(),2)
+        self.assertEqual(list(p.status_events.values_list('active', flat=True)), [False, True])
+        self.assertContains(self.client.get(self.url('people')), 'History')
+    def test_person_prefix_guardian_fee_and_aadhaar_last4(self):
+        base={'kind':'student','guardian':'Mother','joined_on':str(self.today),'active':'on','code_prefix':'BG','standard_fee':'1250.00','school_roll_number':'COL-7','aadhaar_last4':'1234'}
+        self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'One',**base}).status_code,302)
+        self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'Two',**base}).status_code,302)
+        one=Person.objects.get(name='One'); two=Person.objects.get(name='Two')
+        self.assertEqual((one.code,two.code),('BG001','BG002'))
+        self.assertEqual(one.standard_fee,Decimal('1250.00'))
+        self.assertEqual(one.school_roll_number,'COL-7')
+        self.assertEqual(one.aadhaar_last4,'1234')
+        self.t.refresh_from_db()
+        self.assertEqual(self.t.person_code_prefix,'BG')
+        missing=self.client.post(self.url('add',kind='person'),{'name':'Missing',**{**base,'guardian':''}})
+        self.assertContains(missing,'Enter a father, mother or guardian name')
+        full=self.client.post(self.url('add',kind='person'),{'name':'Full ID',**{**base,'aadhaar_last4':'123456789012'}})
+        self.assertEqual(full.status_code,200)
+        self.assertFalse(Person.objects.filter(name='Full ID').exists())
+        staff=self.client.post(self.url('add',kind='person'),{'name':'Support','kind':'staff','code_prefix':'BG','joined_on':str(self.today),'active':'on','standard_fee':'500','guardian':'Should clear'})
+        self.assertEqual(staff.status_code,302)
+        self.assertIsNone(Person.objects.get(name='Support').standard_fee)
+        self.assertEqual(Person.objects.get(name='Support').guardian,'')
+        public=self.client.post(reverse('payment_portal',kwargs={'slug':'alpha'}),{'action':'search','query':'COL-7'})
+        self.assertContains(public,'One')
+        self.assertNotContains(public,'1250.00')
+    def test_person_batch_assignments_and_tenant_boundary(self):
+        data={'name':'New learner','kind':'student','code_prefix':'BG','guardian':'Parent','joined_on':str(self.today),'active':'on','batches':[str(self.batch.pk)]}
+        self.assertEqual(self.client.post(self.url('add',kind='person'),data).status_code,302)
+        learner=Person.objects.get(name='New learner')
+        self.assertTrue(Enrollment.objects.filter(batch=self.batch,student=learner).exists())
+        foreign_teacher=Person.objects.create(institute=self.other,name='Foreign teacher',code='T1',kind='teacher')
+        other_batch=Batch.objects.create(institute=self.other,name='Foreign',course='Other',teacher=foreign_teacher)
+        bad=self.client.post(self.url('add',kind='person'),{**data,'name':'Foreign assignment','batches':[str(other_batch.pk)]})
+        self.assertEqual(bad.status_code,200)
+        self.assertFalse(Person.objects.filter(name='Foreign assignment').exists())
+        teacher_data={'name':'Second tutor','kind':'teacher','code_prefix':'BG','joined_on':str(self.today),'active':'on','batches':[str(self.batch.pk)]}
+        self.assertEqual(self.client.post(self.url('add',kind='person'),teacher_data).status_code,302)
+        tutor=Person.objects.get(name='Second tutor')
+        self.assertTrue(self.batch.additional_teachers.filter(pk=tutor.pk).exists())
+        staff_data={'name':'Assistant','kind':'staff','code_prefix':'BG','joined_on':str(self.today),'active':'on','batches':[str(self.batch.pk)]}
+        self.assertEqual(self.client.post(self.url('add',kind='person'),staff_data).status_code,302)
+        self.assertTrue(self.batch.staff_members.filter(name='Assistant').exists())
+    def test_batch_edit_assigns_multiple_teachers_and_students(self):
+        second=Person.objects.create(institute=self.t,name='Second tutor',code='T2',kind='teacher')
+        data={'name':'Batch A','course':'Math','teacher':str(self.teacher.pk),'additional_teachers':[str(second.pk)],'students':[str(self.student.pk)],'active':'on'}
+        self.assertEqual(self.client.post(self.url('edit',kind='batch',pk=self.batch.pk),data).status_code,302)
+        self.assertTrue(self.batch.additional_teachers.filter(pk=second.pk).exists())
+        self.assertTrue(self.batch.enrollments.filter(student=self.student).exists())
+        page=self.client.get(self.url('batches'))
+        self.assertContains(page,'Second tutor')
+        self.assertContains(page,'Alice')
+        self.assertNotContains(page,'seats')
+        choices=self.client.get(self.url('edit',kind='batch',pk=self.batch.pk))
+        self.assertContains(choices,'Second tutor — Batch A')
+    def test_new_teacher_assignment_rejects_future_session_conflict(self):
+        second=Person.objects.create(institute=self.t,name='Second tutor',code='T2',kind='teacher')
+        other=Batch.objects.create(institute=self.t,name='Other batch',course='English',teacher=second)
+        start=timezone.now()+timedelta(days=2)
+        save_record(ClassSession(batch=self.batch,starts_at=start,ends_at=start+timedelta(hours=1),room='A'),self.t,self.users['owner'])
+        save_record(ClassSession(batch=other,starts_at=start,ends_at=start+timedelta(hours=1),room='B'),self.t,self.users['owner'])
+        response=self.client.post(self.url('edit',kind='person',pk=second.pk),{'name':'Second tutor','kind':'teacher','joined_on':str(self.today),'active':'on','batches':[str(self.batch.pk),str(other.pk)]})
+        self.assertContains(response,'overlaps another session')
+        self.assertFalse(self.batch.additional_teachers.filter(pk=second.pk).exists())
+    def test_teacher_attendance_batch_and_history_views(self):
+        second=Person.objects.create(institute=self.t,name='Second tutor',code='T2',kind='teacher')
+        self.batch.additional_teachers.add(second)
+        self.assertContains(self.client.get(self.url('attendance'),{'date':str(self.today),'kind':'teacher'}),f'status_{second.pk}')
+        batch_page=self.client.get(self.url('attendance'),{'date':str(self.today),'kind':'teacher','batch':str(self.batch.pk)})
+        self.assertContains(batch_page,f'status_{self.teacher.pk}')
+        self.assertContains(batch_page,f'status_{second.pk}')
+        self.assertNotContains(batch_page,f'status_{self.staff.pk}')
+        Attendance.objects.create(institute=self.t,person=self.teacher,date=self.today,status='absent',recorded_by=self.users['owner'])
+        Attendance.objects.create(institute=self.t,person=second,date=self.today,status='excused',recorded_by=self.users['owner'])
+        week=self.client.get(self.url('attendance_history'),{'day':str(self.today),'period':'week','kind':'teacher','batch':str(self.batch.pk)})
+        self.assertContains(week,'Centre overview')
+        self.assertContains(week,'Batch A roster')
+        self.assertEqual(week.context['overall']['absent'],1)
+        self.assertEqual(week.context['overall']['excused'],1)
+        self.assertEqual(len(week.context['days']),7)
+        month=self.client.get(self.url('attendance_history'),{'day':str(self.today),'period':'month','kind':'teacher'})
+        self.assertEqual(len(month.context['days']),30)
+        self.assertEqual(self.client.get(reverse('attendance_history',kwargs={'slug':'beta'})).status_code,404)
+    def test_batch_and_schedule_show_teacher_daily_status(self):
+        start=timezone.localtime(timezone.now()).replace(hour=13,minute=0,second=0,microsecond=0)
+        ClassSession.objects.create(institute=self.t,batch=self.batch,starts_at=start,ends_at=start+timedelta(hours=1),room='Room A')
+        Attendance.objects.create(institute=self.t,person=self.teacher,date=self.today,status='excused',recorded_by=self.users['owner'])
+        batch_page=self.client.get(self.url('batches'))
+        self.assertContains(batch_page,'Teachers today')
+        self.assertContains(batch_page,'Excused')
+        schedule=self.client.get(self.url('schedule'))
+        self.assertContains(schedule,'Assigned teachers')
+        self.assertContains(schedule,'Excused')
+    def test_photo_capture_is_compressed_and_two_sources_rejected(self):
+        import os
+        from PIL import Image
+        image=BytesIO()
+        Image.new('RGB',(1200,1200),'blue').save(image,format='PNG')
+        data={'name':'Camera student','kind':'student','guardian':'Parent','code_prefix':'PIC','joined_on':str(self.today),'active':'on'}
+        file=SimpleUploadedFile('camera.png',image.getvalue(),content_type='image/png')
+        r=self.client.post(self.url('add',kind='person'),{**data,'photo_capture':file})
+        self.assertEqual(r.status_code,302)
+        person=Person.objects.get(name='Camera student')
+        self.assertLess(len(person.photo_jpeg),350_000)
+        with Image.open(BytesIO(person.photo_jpeg)) as processed: self.assertLessEqual(max(processed.size),640)
+        large=BytesIO()
+        Image.frombytes('RGB',(1500,1500),os.urandom(1500*1500*3)).save(large,format='PNG')
+        self.assertGreater(len(large.getvalue()),2_000_000)
+        large_form=PersonForm({**data,'name':'Large photo'}, {'photo_upload':SimpleUploadedFile('large.png',large.getvalue())}, tenant=self.t)
+        self.assertTrue(large_form.is_valid(),large_form.errors)
+        self.assertLess(len(large_form.cleaned_data['photo_upload']),350_000)
+        two=PersonForm(data,{'photo_capture':SimpleUploadedFile('a.png',image.getvalue()),'photo_upload':SimpleUploadedFile('b.png',image.getvalue())},tenant=self.t)
+        self.assertFalse(two.is_valid())
+    def test_whatsapp_permission_moved_to_messaging_page(self):
+        self.assertNotContains(self.client.get(self.url('add',kind='person')),'WhatsApp messages')
+        self.assertEqual(self.client.post(self.url('whatsapp_center'),{'action':'consent','person':self.student.pk,'choice':'grant'}).status_code,302)
+        self.student.refresh_from_db(); self.assertTrue(self.student.whatsapp_opt_in)
+        self.client.force_login(self.users['manager'])
+        self.assertEqual(self.client.post(self.url('whatsapp_center'),{'action':'consent','person':self.student.pk,'choice':'revoke'}).status_code,403)
     def test_duplicate_code_scoped_to_tenant(self):
         with self.assertRaises(ValidationError): save_record(Person(name='Duplicate',code='S1',kind='student'),self.t,self.users['owner'])
         self.assertEqual(Person.objects.filter(code='S1').count(),2)
@@ -218,17 +336,14 @@ class AppTests(TestCase):
     def test_batch_form_only_local_teachers(self):
         ids=list(BatchForm(tenant=self.t).fields['teacher'].queryset.values_list('id',flat=True))
         self.assertEqual(ids,[self.teacher.pk])
-    def test_enrollment_capacity_and_duplicates(self):
+    def test_enrollment_unlimited_and_duplicates(self):
         save_record(Enrollment(batch=self.batch,student=self.student),self.t,self.users['owner'])
         with self.assertRaises(ValidationError): save_record(Enrollment(batch=self.batch,student=self.student),self.t,self.users['owner'])
         s2=Person.objects.create(institute=self.t,name='Bob',code='S2',kind='student')
         save_record(Enrollment(batch=self.batch,student=s2),self.t,self.users['owner'])
         s3=Person.objects.create(institute=self.t,name='Carol',code='S3',kind='student')
-        with self.assertRaises(ValidationError): save_record(Enrollment(batch=self.batch,student=s3),self.t,self.users['owner'])
-    def test_capacity_cannot_shrink_below_enrollments(self):
-        Enrollment.objects.create(institute=self.t,batch=self.batch,student=self.student)
-        self.batch.capacity=0
-        with self.assertRaises(ValidationError): save_record(self.batch,self.t,self.users['owner'])
+        save_record(Enrollment(batch=self.batch,student=s3),self.t,self.users['owner'])
+        self.assertEqual(self.batch.enrollments.count(),3)
     def test_schedule_conflict_and_adjacent_allowed(self):
         start=timezone.now()+timedelta(days=1)
         a=ClassSession(batch=self.batch,starts_at=start,ends_at=start+timedelta(hours=1),room='Room A')
@@ -284,7 +399,7 @@ class AppTests(TestCase):
         self.assertEqual(Attendance.objects.count(),0)
     def test_attendance_batch_filter(self):
         Enrollment.objects.create(institute=self.t,batch=self.batch,student=self.student)
-        r=self.client.get(self.url('attendance'),{'date':str(self.today),'batch':self.batch.pk})
+        r=self.client.get(self.url('attendance'),{'date':str(self.today),'batch':self.batch.pk,'kind':'student'})
         self.assertContains(r,'status_'+str(self.student.pk))
         self.assertNotContains(r,'status_'+str(self.teacher.pk))
     def test_partial_payment_and_receipt(self):
@@ -334,8 +449,8 @@ class AppTests(TestCase):
         Subscription.objects.filter(institute=self.t).update(valid_until=self.today-timedelta(days=1))
         self.assertEqual(self.client.get(self.url('people')).status_code,200)
         with self.assertRaises(ValidationError): self.pay()
-        r=self.client.post(self.url('add',kind='person'),{'name':'Blocked','kind':'student','code':'S2','joined_on':str(self.today),'active':'on'})
-        self.assertContains(r,'read-only'); self.assertFalse(Person.objects.filter(code='S2').exists())
+        r=self.client.post(self.url('add',kind='person'),{'name':'Blocked','kind':'student','code_prefix':'BG','guardian':'Parent','joined_on':str(self.today),'active':'on'})
+        self.assertContains(r,'read-only'); self.assertFalse(Person.objects.filter(name='Blocked').exists())
     def test_subscription_sandbox_renewal(self):
         self.client.post(self.url('subscription'),{'plan':'growth'})
         sub=Subscription.objects.get(institute=self.t)

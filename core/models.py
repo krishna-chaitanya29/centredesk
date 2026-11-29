@@ -10,6 +10,7 @@ from django.utils import timezone
 class Institute(models.Model):
     name = models.CharField(max_length=120)
     slug = models.SlugField(unique=True)
+    person_code_prefix = models.CharField(max_length=8, default='CD')
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.name
 
@@ -54,6 +55,9 @@ class Person(TenantModel):
     whatsapp_opt_in = models.BooleanField(default=False, help_text='This person or their guardian agreed to receive WhatsApp messages from this centre.')
     guardian = models.CharField(max_length=120, blank=True)
     father_name = models.CharField(max_length=120, blank=True)
+    school_roll_number = models.CharField(max_length=40, blank=True)
+    aadhaar_last4 = models.CharField(max_length=4, blank=True, validators=[RegexValidator(r'^\d{4}$', 'Enter only the last four digits of Aadhaar.')])
+    standard_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal('0.01'))])
     photo_jpeg = models.BinaryField(blank=True, null=True, editable=False)
     joined_on = models.DateField(default=timezone.localdate)
     active = models.BooleanField(default=True)
@@ -61,6 +65,13 @@ class Person(TenantModel):
         ordering = ['name']
         constraints = [models.UniqueConstraint(fields=['institute', 'code'], name='unique_person_code')]
     def __str__(self): return f'{self.name} · {self.code}'
+
+class PersonStatusEvent(TenantModel):
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='status_events')
+    active = models.BooleanField()
+    changed_at = models.DateTimeField(default=timezone.now)
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    class Meta: ordering = ['-changed_at', '-pk']
 
 class WhatsAppConnection(models.Model):
     institute = models.OneToOneField(Institute, on_delete=models.CASCADE, related_name='whatsapp_connection')
@@ -72,7 +83,8 @@ class Batch(TenantModel):
     name = models.CharField(max_length=100)
     course = models.CharField(max_length=120)
     teacher = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='teaching_batches')
-    capacity = models.PositiveIntegerField(default=30, validators=[MinValueValidator(1)])
+    additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
+    staff_members = models.ManyToManyField(Person, blank=True, related_name='staff_batches')
     active = models.BooleanField(default=True)
     class Meta: ordering = ['name']
     def clean(self):

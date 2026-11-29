@@ -22,3 +22,6 @@
 - Added optional per-centre manual WhatsApp number, recipient opt-in, receipt and one-person announcement drafts, plus a public contact link. No messages are sent by the app; automatic API and OTP delivery remain future work.
 - Replaced public code/phone lookup with name, roll or full-phone search and a phone-confirmed student profile showing pending invoices and payment history. Added optional father name and processed private photo upload.
 - Installed the Impeccable Codex design hook and committed its project configuration; the setup doctor now reports no findings.
+- Added sequential centre-prefixed person codes, optional batch assignments for students/teachers/staff, agreed student fee, one required guardian field, optional school roll and Aadhaar last four digits, active/inactive history, and compressed camera/upload photos.
+- Added multiple teachers and student selection in batch editing, removed seat capacity, and added teacher daily status to batch and schedule views.
+- Added centre, batch and person attendance history with weekly/monthly views; moved WhatsApp permission management to the WhatsApp page.

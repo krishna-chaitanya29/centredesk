@@ -1,5 +1,6 @@
 import csv
 import uuid
+import calendar
 from io import BytesIO
 from datetime import timedelta
 from decimal import Decimal
@@ -22,9 +23,9 @@ from django.views.decorators.cache import never_cache
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, WhatsAppConnection
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, AnnouncementDraftForm
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm
 from .access import tenant_view
-from .services import save_record, record_payment, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, record_payment, lock_writable, audit
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat
 
@@ -85,10 +86,10 @@ def dashboard(request):
 
 @tenant_view()
 def people(request):
-    rows = Person.objects.filter(institute=request.tenant)
+    rows = Person.objects.filter(institute=request.tenant).prefetch_related('status_events', 'enrollments__batch', 'teaching_batches', 'additional_teaching_batches', 'staff_batches')
     q = request.GET.get('q', '').strip()
     kind = request.GET.get('kind', '')
-    if q: rows = rows.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(email__icontains=q))
+    if q: rows = rows.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(email__icontains=q) | Q(school_roll_number__icontains=q))
     if kind in dict(Person.KINDS): rows = rows.filter(kind=kind)
     return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'q': q, 'kind': kind, 'kinds': Person.KINDS})
 
@@ -110,22 +111,40 @@ def record_form(request, kind, pk=None):
     form = form_class(request.POST or None, request.FILES or None, instance=instance, tenant=request.tenant) if kind == 'person' else form_class(request.POST or None, instance=instance, tenant=request.tenant)
     if request.method == 'POST' and form.is_valid():
         try:
-            obj = save_record(form.save(commit=False), request.tenant, request.user)
+            with transaction.atomic():
+                obj = save_record(form.save(commit=False), request.tenant, request.user, code_prefix=form.cleaned_data.get('code_prefix') if kind == 'person' and not pk else None)
+                if kind == 'person': sync_person_batches(obj, list(form.cleaned_data['batches']), request.tenant, request.user)
+                if kind == 'batch':
+                    form.save_m2m()
+                    sync_batch_students(obj, list(form.cleaned_data['students']), request.tenant, request.user)
         except ValidationError as e: form.add_error(None, '; '.join(e.messages))
         else:
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
             return redirect(target, slug=request.tenant.slug)
-    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person'})
+    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person', 'person_code': instance.code if kind == 'person' and instance else None, 'person_form': kind == 'person'})
 
 @tenant_view()
 def batches(request):
-    rows = Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('enrollments__student')
+    today = timezone.localdate()
+    marked = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=today)}
+    rows = []
+    for batch in Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments__student'):
+        teachers = [batch.teacher, *batch.additional_teachers.all()]
+        rows.append({'batch': batch, 'teachers': [{'person': teacher, 'status': marked.get(teacher.pk, 'not marked')} for teacher in teachers]})
     return render(request, 'core/batches.html', {'title': 'Batches', 'rows': rows})
 
 @tenant_view()
 def schedule(request):
-    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': ClassSession.objects.filter(institute=request.tenant).select_related('batch', 'batch__teacher')})
+    sessions = list(ClassSession.objects.filter(institute=request.tenant).select_related('batch', 'batch__teacher').prefetch_related('batch__additional_teachers'))
+    dates = {timezone.localtime(s.starts_at).date() for s in sessions}
+    marked = {(a.person_id, a.date): a.status for a in Attendance.objects.filter(institute=request.tenant, date__in=dates)}
+    rows = []
+    for session in sessions:
+        day = timezone.localtime(session.starts_at).date()
+        teachers = [session.batch.teacher, *session.batch.additional_teachers.all()]
+        rows.append({'session': session, 'teachers': [{'person': teacher, 'status': marked.get((teacher.pk, day), 'not marked')} for teacher in teachers]})
+    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows})
 
 @require_POST
 @tenant_view('records')
@@ -152,7 +171,9 @@ def attendance(request):
         day = form.cleaned_data['date']
         roster = Person.objects.filter(institute=request.tenant, active=True)
         if form.cleaned_data['kind']: roster = roster.filter(kind=form.cleaned_data['kind'])
-        if form.cleaned_data['batch']: roster = roster.filter(enrollments__batch=form.cleaned_data['batch'])
+        if form.cleaned_data['batch']:
+            batch = form.cleaned_data['batch']
+            roster = roster.filter(Q(kind='student', enrollments__batch=batch) | Q(kind='teacher', teaching_batches=batch) | Q(kind='teacher', additional_teaching_batches=batch) | Q(kind='staff', staff_batches=batch)).distinct()
         roster = list(roster)
         saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
         if request.method == 'POST':
@@ -178,6 +199,44 @@ def attendance(request):
                 saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
         rows = [{'person': p, 'status': saved.get(p.pk, '')} for p in roster]
     return render(request, 'core/attendance.html', {'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES, 'day': day})
+
+@tenant_view('attendance')
+def attendance_history(request):
+    form = AttendanceHistoryFilter(request.GET or {'day': timezone.localdate(), 'period': 'week'}, tenant=request.tenant)
+    if not form.is_valid():
+        return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form})
+    anchor = form.cleaned_data['day']
+    period = form.cleaned_data['period']
+    start = anchor - timedelta(days=anchor.weekday()) if period == 'week' else anchor.replace(day=1)
+    length = 7 if period == 'week' else calendar.monthrange(start.year, start.month)[1]
+    days = [start + timedelta(days=offset) for offset in range(length)]
+    end = days[-1]
+    kind = form.cleaned_data['kind']
+    people = list(Person.objects.filter(institute=request.tenant).filter(kind=kind) if kind else Person.objects.filter(institute=request.tenant))
+    people_ids = {person.pk for person in people}
+    records = list(Attendance.objects.filter(institute=request.tenant, date__range=(start, end), person_id__in=people_ids))
+    lookup = {(record.person_id, record.date): record.status for record in records}
+    def counts(person_ids):
+        relevant = [record for record in records if record.person_id in person_ids]
+        result = {status: sum(record.status == status for record in relevant) for status, _ in Attendance.STATUSES}
+        result['marked'] = len(relevant)
+        result['rate'] = round(100 * (result['present'] + result['late']) / len(relevant)) if relevant else 0
+        return result
+    batches = []
+    for batch in Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments'):
+        ids = {batch.teacher_id} | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
+        ids &= people_ids
+        batches.append({'batch': batch, 'counts': counts(ids), 'people_count': len(ids)})
+    selected = form.cleaned_data['batch']
+    detail_ids = None
+    if selected:
+        detail_ids = {selected.teacher_id} | set(selected.additional_teachers.values_list('pk', flat=True)) | set(selected.staff_members.values_list('pk', flat=True)) | set(selected.enrollments.values_list('student_id', flat=True))
+    detail = []
+    for person in people:
+        if detail_ids is not None and person.pk not in detail_ids: continue
+        cells = [{'day': day, 'status': lookup.get((person.pk, day), '')} for day in days]
+        detail.append({'person': person, 'cells': cells, 'marked': sum(bool(cell['status']) for cell in cells)})
+    return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form, 'start': start, 'end': end, 'days': days, 'overall': counts(people_ids), 'batches': batches, 'selected': selected, 'detail': detail, 'period': period})
 
 @tenant_view('finance')
 def fees(request):
@@ -246,7 +305,7 @@ def _public_student_matches(institute, query):
             if _indian_phone(candidate.phone) == phone:
                 phone_ids.append(candidate.pk)
                 if len(phone_ids) == 10: break
-    return list(Person.objects.filter(institute=institute, kind='student', active=True).filter(Q(name__icontains=query) | Q(code__iexact=query) | Q(pk__in=phone_ids)).defer('photo_jpeg').order_by('name', 'pk')[:10])
+    return list(Person.objects.filter(institute=institute, kind='student', active=True).filter(Q(name__icontains=query) | Q(code__iexact=query) | Q(school_roll_number__iexact=query) | Q(pk__in=phone_ids)).defer('photo_jpeg').order_by('name', 'pk')[:10])
 
 def _private_portal_response(request, template, context):
     response = render(request, template, context)
@@ -325,6 +384,7 @@ def receipt(request, pk):
 def whatsapp_center(request):
     connection = WhatsAppConnection.objects.filter(institute=request.tenant).first()
     connection_form = WhatsAppConnectionForm(instance=connection)
+    consent_form = WhatsAppConsentForm(tenant=request.tenant)
     draft_form = AnnouncementDraftForm(tenant=request.tenant)
     draft_url = None
     draft_text = None
@@ -344,6 +404,18 @@ def whatsapp_center(request):
             else:
                 messages.success(request, 'Manual WhatsApp links are configured. No message was sent.')
                 return redirect('whatsapp_center', slug=request.tenant.slug)
+    elif request.method == 'POST' and request.POST.get('action') == 'consent':
+        if 'messaging_settings' not in request.permissions: raise PermissionDenied
+        consent_form = WhatsAppConsentForm(request.POST, tenant=request.tenant)
+        if consent_form.is_valid():
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                person = consent_form.cleaned_data['person']
+                person.whatsapp_opt_in = consent_form.cleaned_data['choice'] == 'grant'
+                person.save(update_fields=['whatsapp_opt_in'])
+                audit(request.tenant, request.user, 'WhatsApp permission updated', person)
+            messages.success(request, 'WhatsApp permission updated. No message was sent.')
+            return redirect('whatsapp_center', slug=request.tenant.slug)
     elif request.method == 'POST' and request.POST.get('action') == 'draft':
         draft_form = AnnouncementDraftForm(request.POST, tenant=request.tenant)
         if not request.tenant.subscription.writable:
@@ -359,7 +431,7 @@ def whatsapp_center(request):
     elif request.method == 'POST':
         raise Http404
     eligible_count = draft_form.fields['person'].queryset.count()
-    return render(request, 'core/whatsapp.html', {'title': 'WhatsApp', 'connection': connection, 'connection_form': connection_form, 'draft_form': draft_form, 'draft_url': draft_url, 'draft_text': draft_text, 'eligible_count': eligible_count, 'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable)})
+    return render(request, 'core/whatsapp.html', {'title': 'WhatsApp', 'connection': connection, 'connection_form': connection_form, 'consent_form': consent_form, 'draft_form': draft_form, 'draft_url': draft_url, 'draft_text': draft_text, 'eligible_count': eligible_count, 'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable)})
 
 @tenant_view('finance')
 def export_ledger(request):

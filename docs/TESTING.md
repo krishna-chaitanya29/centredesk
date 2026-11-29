@@ -1,5 +1,11 @@
 # Verification record
 
+## Person, batch and attendance extension — 2026-11-29
+
+In the canonical checkout, `.venv/bin/python manage.py check`, `makemigrations --check --dry-run`, `pip check`, `git diff --check`, and `collectstatic --noinput` passed. The SQLite core suite ran **61 tests: 59 passed, 2 PostgreSQL-only concurrency tests skipped**. The changed-file Impeccable detector reported no findings. New coverage includes sequential centre prefixes, required student guardian, student fee and school-roll fields, optional Aadhaar last four digits, multi-kind batch assignment and tenant isolation, teacher scheduling conflicts, weekly/monthly attendance history, batch/schedule teacher status, compressed camera and uploaded photos, and WhatsApp consent on the messaging page. Migration `0004` plus data migration `0005` were applied to a separate SQLite copy of the existing demo database; integrity and counts passed. The live Desktop database had not yet been migrated at this checkpoint.
+
+Attendance reports count marked records; unmarked days are omitted from the present-rate denominator. Batch history uses current assignments and does not reconstruct historical transfers. Camera capture depends on device/browser support; the server-side capture upload and compression were tested, while physical camera hardware was not. PostgreSQL and hosted CI results for this revision are pending publication.
+
 Executed 2026-11-28 with Python 3.14.3, Django 5.2.19 and native PostgreSQL 16.14 on macOS. Tests use disposable test databases, not the seeded demo database.
 
 ## Final automated results

@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block content %}
-<div class="page-heading"><div><h1>Take attendance</h1><p class="muted">Choose a date and roster, mark people, then save. A batch shows only its enrolled students.</p></div></div>
+<div class="page-heading"><div><h1>Take attendance</h1><p class="muted">Choose a date and roster, mark people, then save. All teachers appear until you choose a batch.</p></div><a class="button secondary" href="{% url 'attendance_history' tenant.slug %}">View attendance history</a></div>
 <section class="panel"><form method="get" class="filters">{% include 'core/form_fields.html' %}<button class="button secondary">Show roster</button></form>
 <form method="post" id="attendance-form">{% csrf_token %}<input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}"><input type="hidden" name="kind" value="{{ form.kind.value|default_if_none:'' }}"><input type="hidden" name="batch" value="{{ form.batch.value|default_if_none:'' }}">
 <div class="panel-heading attendance-heading"><div><h2>{{ day|date:'d F Y' }}</h2><p class="muted">{{ rows|length }} people loaded · <span id="attendance-count">{{ rows|length }} to review</span></p></div></div>

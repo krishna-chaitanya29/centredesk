@@ -20,6 +20,8 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 - Optional WhatsApp is manual click-to-chat only. Require a centre-enabled number and recipient opt-in before preparing receipt/announcement drafts. Never claim a draft was sent or delivered. Do not use unofficial WhatsApp Web automation for production, put an API token in Git, or treat manual drafts as OTP verification.
 - Sandbox payments/subscriptions must be visibly labeled and disabled when DEBUG=0. Never request real credentials for basic local use or commit secrets.
 - Log business mutations without storing passwords, payment secrets, or unnecessary personal information in audit logs.
+- New people receive a centre-scoped, sequential prefix code under the institute write lock. Batch membership can be changed from person or batch forms; keep lead teacher, additional teachers, staff assignments and student enrollments tenant scoped and transactional.
+- Store only optional Aadhaar last four digits, never a full Aadhaar number in the ordinary Person table. Photos are decoded, resized, re-encoded without metadata and capped before database storage. Existing status history starts with the state recorded during migration; do not claim earlier transitions were recovered.
 - Subscription expiry allows reads but prevents operational writes. Owner sandbox renewal is deliberately local-only.
 - The current local database backup uses a private Oracle Object Storage bucket. Never commit `.local/`, the GPG passphrase, OCI CLI sessions, or database copies. Always restore to a separate file and verify integrity before any recovery of the live database. Keep backup object retention within the account's free allowance.
 

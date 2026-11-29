@@ -1,10 +1,10 @@
 """Business writes: tenant checks, locking, validation and audit in one transaction."""
 from decimal import Decimal
+import re
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
-from .models import Institute, Subscription, Person, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent
+from .models import Institute, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent
 
 def audit(tenant, user, action, obj):
     AuditEvent.objects.create(institute=tenant, actor=user, action=action, object_type=type(obj).__name__, object_id=str(obj.pk))
@@ -17,12 +17,20 @@ def lock_writable(tenant):
         raise ValidationError('Your subscription is read-only. Contact the institute owner.')
 
 @transaction.atomic
-def save_record(obj, tenant, user):
+def save_record(obj, tenant, user, *, code_prefix=None):
     lock_writable(tenant)
     if obj.pk and obj.institute_id != tenant.pk:
         raise ValidationError('Cannot move records between institutes.')
     obj.institute = tenant
     is_new = obj.pk is None
+    if isinstance(obj, Person) and is_new and (code_prefix is not None or not obj.code):
+        prefix = (code_prefix or tenant.person_code_prefix).upper()
+        if not re.fullmatch(r'[A-Z]{1,8}', prefix): raise ValidationError('Use 1–8 letters for the centre code prefix.')
+        numbers = [int(code[len(prefix):]) for code in Person.objects.filter(institute=tenant, code__startswith=prefix).values_list('code', flat=True) if re.fullmatch(re.escape(prefix) + r'\d+', code)]
+        obj.code = f'{prefix}{max(numbers, default=0) + 1:03d}'
+        if tenant.person_code_prefix != prefix:
+            tenant.person_code_prefix = prefix
+            tenant.save(update_fields=['person_code_prefix'])
     if isinstance(obj, Person) and obj.kind == 'student' and obj.active:
         count = Person.objects.filter(institute=tenant, kind='student', active=True).exclude(pk=obj.pk).count()
         if count >= tenant.subscription.student_limit: raise ValidationError('Active student limit reached for this plan.')
@@ -30,24 +38,75 @@ def save_record(obj, tenant, user):
         old = Batch.objects.get(pk=obj.pk, institute=tenant)
         if old.teacher_id != obj.teacher_id and old.sessions.filter(ends_at__gt=timezone.now()).exists():
             raise ValidationError('Remove future sessions before changing the batch teacher.')
-        if obj.capacity < obj.enrollments.count(): raise ValidationError('Capacity cannot be below current enrollment.')
     if isinstance(obj, Person) and not is_new:
         old = Person.objects.get(pk=obj.pk, institute=tenant)
-        if old.kind != obj.kind and (obj.enrollments.exists() or obj.teaching_batches.exists() or obj.invoices.exists()):
+        if old.kind != obj.kind and (obj.enrollments.exists() or obj.teaching_batches.exists() or obj.additional_teaching_batches.exists() or obj.staff_batches.exists() or obj.invoices.exists()):
             raise ValidationError('A person with linked records cannot change type.')
     if isinstance(obj, Enrollment):
         if not obj.student.active or not obj.batch.active: raise ValidationError('Student and batch must be active.')
-        if obj.batch.enrollments.count() >= obj.batch.capacity: raise ValidationError('This batch is full.')
     obj.full_clean()
     if isinstance(obj, ClassSession):
         if not obj.batch.active: raise ValidationError('Choose an active batch.')
-        conflicts = ClassSession.objects.filter(institute=tenant, starts_at__lt=obj.ends_at, ends_at__gt=obj.starts_at).exclude(pk=obj.pk)
-        if conflicts.filter(Q(batch=obj.batch) | Q(batch__teacher=obj.batch.teacher) | Q(room__iexact=obj.room.strip())).exists():
-            raise ValidationError('This time overlaps another session for the batch, teacher, or room.')
+        validate_session_conflicts(obj, tenant)
         obj.room = obj.room.strip()
     obj.save()
+    if isinstance(obj, Person) and (is_new or old.active != obj.active):
+        PersonStatusEvent.objects.create(institute=tenant, person=obj, active=obj.active, changed_by=user)
     audit(tenant, user, 'created' if is_new else 'updated', obj)
     return obj
+
+def validate_session_conflicts(session, tenant):
+    conflicts = ClassSession.objects.filter(institute=tenant, starts_at__lt=session.ends_at, ends_at__gt=session.starts_at).exclude(pk=session.pk)
+    teacher_ids = {session.batch.teacher_id} | set(session.batch.additional_teachers.values_list('pk', flat=True))
+    for existing in conflicts.select_related('batch').prefetch_related('batch__additional_teachers'):
+        assigned = {existing.batch.teacher_id} | {p.pk for p in existing.batch.additional_teachers.all()}
+        if existing.batch_id == session.batch_id or existing.room.lower() == session.room.strip().lower() or teacher_ids & assigned:
+            raise ValidationError('This time overlaps another session for the batch, teacher, or room.')
+
+def sync_person_batches(person, batches, tenant, user):
+    """Call inside the same transaction as save_record(person)."""
+    selected = {batch.pk for batch in batches}
+    if any(batch.institute_id != tenant.pk for batch in batches): raise ValidationError('A batch belongs to another institute.')
+    if person.kind == 'student':
+        existing = {row.batch_id: row for row in Enrollment.objects.filter(institute=tenant, student=person)}
+        for batch_id in selected - existing.keys():
+            if not person.active or not Batch.objects.filter(pk=batch_id, institute=tenant, active=True).exists(): raise ValidationError('Student and batch must be active for a new enrollment.')
+            row = Enrollment(institute=tenant, batch_id=batch_id, student=person)
+            row.full_clean()
+            row.save()
+            audit(tenant, user, 'enrolled', row)
+        for batch_id in existing.keys() - selected:
+            audit(tenant, user, 'unenrolled', existing[batch_id])
+            existing[batch_id].delete()
+    elif person.kind == 'teacher':
+        primary = set(person.teaching_batches.values_list('pk', flat=True))
+        if not primary.issubset(selected): raise ValidationError('Change a lead teacher from the batch edit page first.')
+        current = set(person.additional_teaching_batches.values_list('pk', flat=True))
+        for batch in Batch.objects.filter(institute=tenant, pk__in=selected - primary - current):
+            if not person.active or not batch.active: raise ValidationError('Teacher and batch must be active for a new assignment.')
+            batch.additional_teachers.add(person)
+            for session in batch.sessions.filter(ends_at__gt=timezone.now()): validate_session_conflicts(session, tenant)
+        for batch in Batch.objects.filter(institute=tenant, pk__in=current - selected): batch.additional_teachers.remove(person)
+    else:
+        current = set(person.staff_batches.values_list('pk', flat=True))
+        for batch in Batch.objects.filter(institute=tenant, pk__in=selected - current):
+            if not person.active or not batch.active: raise ValidationError('Staff member and batch must be active for a new assignment.')
+            batch.staff_members.add(person)
+        for batch in Batch.objects.filter(institute=tenant, pk__in=current - selected): batch.staff_members.remove(person)
+
+def sync_batch_students(batch, students, tenant, user):
+    selected = {student.pk for student in students}
+    if any(student.institute_id != tenant.pk or student.kind != 'student' for student in students): raise ValidationError('Choose students from this institute.')
+    existing = {row.student_id: row for row in Enrollment.objects.filter(institute=tenant, batch=batch)}
+    for student_id in selected - existing.keys():
+        if not batch.active or not Person.objects.filter(pk=student_id, institute=tenant, active=True).exists(): raise ValidationError('Student and batch must be active for a new enrollment.')
+        row = Enrollment(institute=tenant, batch=batch, student_id=student_id)
+        row.full_clean()
+        row.save()
+        audit(tenant, user, 'enrolled', row)
+    for student_id in existing.keys() - selected:
+        audit(tenant, user, 'unenrolled', existing[student_id])
+        existing[student_id].delete()
 
 @transaction.atomic
 def record_payment(tenant, user, invoice_id, amount, method, reference, key):

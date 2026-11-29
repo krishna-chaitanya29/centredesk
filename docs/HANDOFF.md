@@ -1,6 +1,11 @@
 # Agent handoff
 
-Updated: 2026-11-28. Local MVP delivered; production integration work remains.
+Updated: 2026-11-29. Local MVP extension in progress; production integration work remains.
+
+## Current extension — person, batch and attendance, 2026-11-29
+The canonical checkout adds centre-prefixed person IDs, optional student/teacher/staff batch assignments, a student-specific agreed fee, one required student guardian, optional school/college roll and Aadhaar last four digits, separate camera/upload photo controls with server-side JPEG compression, and active/inactive status events. Batch editing now supports additional teachers and enrolled students without a capacity field. Batch and schedule pages show teacher attendance; the attendance page supports optional teacher batch filtering and a weekly/monthly centre→batch→person history. The WhatsApp permission control moved from the person form to the WhatsApp page. See ADR-015, PLAN.md and docs/TESTING.md.
+
+SQLite tests: 61 run, 59 passed, 2 PostgreSQL-only skips. System check, migration drift, dependency check, static collection, diff check, and Impeccable changed-file detector passed. A copy of the existing canonical demo SQLite database migrated through `0005` successfully with 17 people and 17 initial status events. These imported events capture only the state at migration time; earlier transitions cannot be inferred. One older demo student lacks a guardian and will need one when edited. Next: visual browser review, commit/push, hosted CI, back up and migrate the user's Desktop database, update the Desktop checkout, rerun tests and check the running local app. No live payment or WhatsApp automation was connected.
 
 ## Current state
 CentreDesk is a runnable Django application with responsive templates, database migrations, local demo seed, transactional workflows, a 53-test current suite, pinned requirements, startup/check scripts, Docker examples and a GitHub CI workflow. GitHub repository: https://github.com/krishna-chaitanya29/centredesk (private, main branch). An Oracle Cloud account is connected, but no application hosting resource has been created. No live charges or messages were sent.

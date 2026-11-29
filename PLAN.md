@@ -1,9 +1,19 @@
 # Implementation plan
 
-Updated: 2026-11-28. Local MVP implementation and validation complete; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
+Updated: 2026-11-29. Local MVP implementation continues; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
 
 ## Current objective
-Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: searchable public student fee profiles.
+Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: person registration, multiple batch teachers and structured attendance history.
+
+## Person, batch and attendance extension
+- [x] Centre-selected prefix generates unique sequential person codes under the institute lock.
+- [x] Optional student/teacher/staff batch assignments in the person form; edit batch supports additional teachers and enrolled students. Remove seat capacity.
+- [x] Student-only agreed fee reference, required guardian, optional school roll and optional Aadhaar last four digits. Remove WhatsApp permission from registration; manage it on the WhatsApp page.
+- [x] Preserve active/inactive status events and show history; record an initial imported state for existing people.
+- [x] Camera/upload photo paths compress a bounded original to a small private JPEG.
+- [x] Batch and schedule pages show each assigned teacher's daily attendance; attendance roster supports optional teacher batch selection.
+- [x] Weekly/monthly history has centre counts, batch counts and person-by-day roster details.
+- [ ] Before public production use, add pagination and a historical batch-membership ledger so old batch reports remain exact after transfers.
 
 ## Centre payment portal and attendance
 - [x] Finance staff can share a centre-specific `/pay/<slug>/` link and printable QR code.

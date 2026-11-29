@@ -1,6 +1,8 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
+from django.db.models import Q
+from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
 from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection
@@ -23,47 +25,119 @@ class TenantForm(forms.ModelForm):
             if isinstance(field, forms.ModelChoiceField): field.queryset = field.queryset.filter(institute=tenant)
 
 class PersonForm(TenantForm):
-    photo_upload = forms.FileField(required=False, label='Person photo', help_text='Optional JPEG, PNG or WebP. Maximum 2 MB.')
+    code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as BG001, BG002.')
+    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, label='Batches', help_text='Optional. Select the batches for this person.')
+    photo_capture = forms.FileField(required=False, label='Take photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}), help_text='On a phone, this opens the camera when supported.')
+    photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}), help_text='JPEG, PNG or WebP, up to 12 MB. Stored photos are resized and compressed.')
     remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
     class Meta:
         model = Person
-        fields = ['name', 'code', 'kind', 'email', 'phone', 'whatsapp_opt_in', 'guardian', 'father_name', 'joined_on', 'active']
+        fields = ['name', 'kind', 'email', 'phone', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'joined_on', 'active']
+        labels = {'guardian': 'Father / mother / guardian', 'school_roll_number': 'School / college roll number', 'aadhaar_last4': 'Aadhaar last four digits', 'standard_fee': 'Agreed fee (INR)'}
+        help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.', 'aadhaar_last4': 'Optional. Do not enter a full Aadhaar number.'}
         widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        tenant = self.instance.institute
+        selected_kind = self.data.get('kind') if self.is_bound else (self.instance.kind or 'student')
+        self.fields['guardian'].required = selected_kind == 'student'
+        self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True)
+        if self.instance.pk:
+            self.fields.pop('code_prefix')
+            student_ids = Enrollment.objects.filter(student=self.instance).values_list('batch_id', flat=True)
+            teacher_ids = Batch.objects.filter(institute=tenant).filter(Q(teacher=self.instance) | Q(additional_teachers=self.instance)).values_list('pk', flat=True)
+            staff_ids = self.instance.staff_batches.values_list('pk', flat=True)
+            selected = list(set(student_ids) | set(teacher_ids) | set(staff_ids))
+            self.fields['batches'].queryset = Batch.objects.filter(institute=tenant).filter(Q(active=True) | Q(pk__in=selected)).distinct()
+            self.fields['batches'].initial = selected
+        else:
+            self.fields['code_prefix'].initial = tenant.person_code_prefix
         if not self.instance.photo_jpeg: self.fields.pop('remove_photo')
-    def clean_photo_upload(self):
-        upload = self.cleaned_data['photo_upload']
+        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo'])
+    def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean(self):
+        data = super().clean()
+        if data.get('kind') == 'student':
+            if not (data.get('guardian') or '').strip(): self.add_error('guardian', 'Enter a father, mother or guardian name for a student.')
+        else:
+            data['guardian'] = ''
+            data['standard_fee'] = None
+            data['school_roll_number'] = ''
+        if data.get('photo_capture') and data.get('photo_upload'):
+            self.add_error('photo_upload', 'Choose either Take photo or Upload photo.')
+        if self.instance.pk and data.get('kind') == 'teacher':
+            primary_ids = set(self.instance.teaching_batches.values_list('pk', flat=True))
+            selected_ids = {batch.pk for batch in data.get('batches', [])}
+            if not primary_ids.issubset(selected_ids): self.add_error('batches', 'Change a lead teacher from the batch edit page first.')
+        return data
+    def _photo_bytes(self, upload):
         if not upload: return None
-        if upload.size > 2 * 1024 * 1024: raise forms.ValidationError('Choose an image smaller than 2 MB.')
+        if upload.size > 12 * 1024 * 1024: raise forms.ValidationError('Choose an image smaller than 12 MB.')
         try:
             upload.seek(0)
             with Image.open(upload) as source:
                 if source.format not in ('JPEG', 'PNG', 'WEBP'): raise forms.ValidationError('Choose a JPEG, PNG or WebP image.')
-                if source.width * source.height > 4_000_000: raise forms.ValidationError('Choose an image smaller than 4 megapixels.')
+                if source.width * source.height > 24_000_000: raise forms.ValidationError('Choose an image smaller than 24 megapixels.')
                 source.load()
                 image = ImageOps.exif_transpose(source)
-                image.thumbnail((600, 600))
-                output = BytesIO()
-                image.convert('RGB').save(output, format='JPEG', quality=80, optimize=True)
-                if output.tell() > 350_000: raise forms.ValidationError('Choose a simpler image; the processed photo is too large.')
-                return output.getvalue()
+                image.thumbnail((640, 640))
+                if image.mode in ('RGBA', 'LA') or 'transparency' in image.info:
+                    rgba = image.convert('RGBA')
+                    rgb = Image.new('RGB', image.size, 'white')
+                    rgb.paste(rgba, mask=rgba.getchannel('A'))
+                    image = rgb
+                else: image = image.convert('RGB')
+                for quality in (82, 74, 66):
+                    output = BytesIO()
+                    image.save(output, format='JPEG', quality=quality, optimize=True)
+                    if output.tell() <= 350_000: return output.getvalue()
+                raise forms.ValidationError('Choose a simpler image; the processed photo is too large.')
         except (UnidentifiedImageError, OSError, ValueError):
             raise forms.ValidationError('Choose a valid image file.')
+    def clean_photo_capture(self): return self._photo_bytes(self.cleaned_data['photo_capture'])
+    def clean_photo_upload(self): return self._photo_bytes(self.cleaned_data['photo_upload'])
     def save(self, commit=True):
         person = super().save(commit=False)
-        if self.cleaned_data.get('photo_upload'): person.photo_jpeg = self.cleaned_data['photo_upload']
+        if self.cleaned_data.get('photo_capture') or self.cleaned_data.get('photo_upload'):
+            person.photo_jpeg = self.cleaned_data.get('photo_capture') or self.cleaned_data.get('photo_upload')
         elif self.cleaned_data.get('remove_photo'): person.photo_jpeg = None
         if commit: person.save()
         return person
 
 class BatchForm(TenantForm):
+    students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, label='Enrolled students')
     class Meta:
         model = Batch
-        fields = ['name', 'course', 'teacher', 'capacity', 'active']
+        fields = ['name', 'course', 'teacher', 'additional_teachers', 'active']
+        labels = {'teacher': 'Lead teacher', 'additional_teachers': 'Other teachers'}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['teacher'].queryset = self.fields['teacher'].queryset.filter(kind='teacher', active=True)
+        self.fields['teacher'].queryset = self.fields['teacher'].queryset.filter(kind='teacher').filter(Q(active=True) | Q(pk=self.instance.teacher_id))
+        self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher', active=True)
+        self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student', active=True)
+        if self.instance.pk:
+            self.fields['students'].initial = list(self.instance.enrollments.values_list('student_id', flat=True))
+            self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher').filter(Q(active=True) | Q(pk__in=self.instance.additional_teachers.values_list('pk', flat=True)))
+            self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student').filter(Q(active=True) | Q(pk__in=self.instance.enrollments.values_list('student_id', flat=True)))
+        assigned = {}
+        for batch in Batch.objects.filter(institute=self.instance.institute).select_related('teacher').prefetch_related('additional_teachers'):
+            assigned.setdefault(batch.teacher_id, []).append(batch.name)
+            for teacher in batch.additional_teachers.all(): assigned.setdefault(teacher.pk, []).append(batch.name)
+        def teacher_label(person):
+            names = assigned.get(person.pk, [])
+            return f'{person.name} — {", ".join(names)}' if names else f'{person.name} — no batch yet'
+        self.fields['teacher'].label_from_instance = teacher_label
+        self.fields['additional_teachers'].label_from_instance = teacher_label
+        self.order_fields(['name', 'course', 'teacher', 'additional_teachers', 'students', 'active'])
+    def clean(self):
+        data = super().clean()
+        if data.get('teacher') and data.get('additional_teachers') and data['teacher'] in data['additional_teachers']:
+            self.add_error('additional_teachers', 'The lead teacher is already assigned.')
+        if self.instance.pk and self.instance.sessions.filter(ends_at__gt=timezone.now()).exists():
+            old = set(self.instance.additional_teachers.values_list('pk', flat=True))
+            new = {p.pk for p in data.get('additional_teachers', [])}
+            if old != new: self.add_error('additional_teachers', 'Remove future sessions before changing teachers.')
+        return data
 
 class EnrollmentForm(TenantForm):
     class Meta:
@@ -112,9 +186,19 @@ class AttendanceFilter(forms.Form):
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['batch'].queryset = Batch.objects.filter(institute=tenant)
+        self.fields['batch'].empty_label = 'All batches'
+
+class AttendanceHistoryFilter(forms.Form):
+    day = forms.DateField(label='Date in period', widget=forms.DateInput(attrs={'type': 'date'}))
+    period = forms.ChoiceField(choices=[('week', 'Week'), ('month', 'Month')])
+    kind = forms.ChoiceField(choices=[('', 'All people')] + Person.KINDS, required=False)
+    batch = forms.ModelChoiceField(queryset=Batch.objects.none(), required=False, empty_label='Whole centre')
+    def __init__(self, *args, tenant, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['batch'].queryset = Batch.objects.filter(institute=tenant)
 
 class PublicFeeSearchForm(forms.Form):
-    query = forms.CharField(min_length=2, max_length=120, label='Student name, roll number or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')
+    query = forms.CharField(min_length=2, max_length=120, label='Student name, centre code, school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')
 
 class PublicFeeVerifyForm(forms.Form):
     student_id = forms.IntegerField(widget=forms.HiddenInput)
@@ -127,6 +211,13 @@ class WhatsAppConnectionForm(forms.ModelForm):
         fields = ['phone', 'enabled']
         labels = {'phone': 'Centre WhatsApp number', 'enabled': 'Show WhatsApp contact and enable manual drafts'}
         help_texts = {'phone': 'Use international format, such as +919876543210. Open drafts on a device signed in to this number.'}
+
+class WhatsAppConsentForm(forms.Form):
+    person = forms.ModelChoiceField(queryset=Person.objects.none(), label='Person')
+    choice = forms.ChoiceField(choices=[('grant', 'Permission recorded'), ('revoke', 'Permission withdrawn')], label='WhatsApp permission')
+    def __init__(self, *args, tenant, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['person'].queryset = Person.objects.filter(institute=tenant)
 
 class AnnouncementDraftForm(forms.Form):
     person = forms.ModelChoiceField(queryset=Person.objects.none(), label='Recipient')
