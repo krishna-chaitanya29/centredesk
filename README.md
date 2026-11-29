@@ -8,7 +8,7 @@ This is a working local MVP, not a complete commercial ERP or a production launc
 
 ## Quick start — macOS / Linux
 
-Requires Python 3.12–3.14 (validated on 3.14.3). From this project directory:
+Requires Python 3.12–3.15 (validated locally on 3.14.3 and 3.15). From this project directory:
 
 ```sh
 sh scripts/dev.sh --demo
