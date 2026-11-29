@@ -6,6 +6,7 @@ Updated: 2026-11-29. Local MVP implementation continues; production backlog rema
 Deliver an executable local SaaS MVP for multiple education centers, with working management flows and explicit integration boundaries. Current extension: person registration, multiple batch teachers and structured attendance history.
 
 ## Person, batch and attendance extension
+- [x] Replace native multi-select boxes in person and batch forms with individually labeled toggle rows for batches, additional teachers and enrolled students.
 - [x] Centre-selected prefix generates unique sequential person codes under the institute lock.
 - [x] Optional student/teacher/staff batch assignments in the person form; edit batch supports additional teachers and enrolled students. Remove seat capacity.
 - [x] Student-only agreed fee reference, required guardian, optional school roll and optional Aadhaar last four digits. Remove WhatsApp permission from registration; manage it on the WhatsApp page.

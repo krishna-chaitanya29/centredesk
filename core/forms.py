@@ -26,7 +26,7 @@ class TenantForm(forms.ModelForm):
 
 class PersonForm(TenantForm):
     code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as BG001, BG002.')
-    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, label='Batches', help_text='Optional. Select the batches for this person.')
+    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches', help_text='Optional. Toggle each batch to assign this person.')
     photo_capture = forms.FileField(required=False, label='Take photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}), help_text='On a phone, this opens the camera when supported.')
     photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}), help_text='JPEG, PNG or WebP, up to 12 MB. Stored photos are resized and compressed.')
     remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
@@ -105,11 +105,12 @@ class PersonForm(TenantForm):
         return person
 
 class BatchForm(TenantForm):
-    students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, label='Enrolled students')
+    students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Enrolled students')
     class Meta:
         model = Batch
         fields = ['name', 'course', 'teacher', 'additional_teachers', 'active']
         labels = {'teacher': 'Lead teacher', 'additional_teachers': 'Other teachers'}
+        widgets = {'additional_teachers': forms.CheckboxSelectMultiple}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['teacher'].queryset = self.fields['teacher'].queryset.filter(kind='teacher').filter(Q(active=True) | Q(pk=self.instance.teacher_id))

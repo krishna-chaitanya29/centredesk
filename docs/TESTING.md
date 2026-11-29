@@ -1,5 +1,9 @@
 # Verification record
 
+## Assignment toggle lists — 2026-11-29
+
+The person and batch forms now render batches, additional teachers and enrolled students as individually labeled checkboxes styled as switches, in compact scrollable lists. Existing server-side selection and tenant-boundary tests still apply. A rendering regression checks that batch edit retains checked assignments and the person form uses checkbox rows. Run the full suite and browser review before marking this revision as published.
+
 ## Person, batch and attendance extension — 2026-11-29
 
 In the canonical checkout, `.venv/bin/python manage.py check`, `makemigrations --check --dry-run`, `pip check`, `git diff --check`, and `collectstatic --noinput` passed. The SQLite core suite ran **61 tests: 59 passed, 2 PostgreSQL-only concurrency tests skipped**. The changed-file Impeccable detector reported no findings. New coverage includes sequential centre prefixes, required student guardian, student fee and school-roll fields, optional Aadhaar last four digits, multi-kind batch assignment and tenant isolation, teacher scheduling conflicts, weekly/monthly attendance history, batch/schedule teacher status, compressed camera and uploaded photos, and WhatsApp consent on the messaging page. Migration `0004` plus data migration `0005` were applied to a separate SQLite copy of the existing demo database; integrity and counts passed. The live Desktop database had not yet been migrated at this checkpoint.

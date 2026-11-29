@@ -263,6 +263,13 @@ class AppTests(TestCase):
         self.assertNotContains(page,'seats')
         choices=self.client.get(self.url('edit',kind='batch',pk=self.batch.pk))
         self.assertContains(choices,'Second tutor — Batch A')
+        self.assertContains(choices,'name="additional_teachers" value="'+str(second.pk)+'"')
+        self.assertContains(choices,'name="students" value="'+str(self.student.pk)+'"')
+        self.assertContains(choices,'checked')
+        self.assertNotContains(choices,'<select name="additional_teachers"')
+        person_form=self.client.get(self.url('add',kind='person'))
+        self.assertContains(person_form,'name="batches" value="'+str(self.batch.pk)+'"')
+        self.assertContains(person_form,'class="choice-row"')
     def test_new_teacher_assignment_rejects_future_session_conflict(self):
         second=Person.objects.create(institute=self.t,name='Second tutor',code='T2',kind='teacher')
         other=Batch.objects.create(institute=self.t,name='Other batch',course='English',teacher=second)

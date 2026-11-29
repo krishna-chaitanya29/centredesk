@@ -2,6 +2,9 @@
 
 Updated: 2026-11-29. Local MVP extension in progress; production integration work remains.
 
+## Current follow-up — assignment controls, 2026-11-29
+The user identified native multi-select boxes in Add person and Edit batch as confusing. The canonical checkout now renders batches, additional teachers and enrolled students as labeled switch rows in compact scrollable lists; existing form values and tenant validation are preserved. A focused rendering regression passed. Next: full suite, desktop/mobile browser review, GitHub push and Desktop sync. No database migration is needed.
+
 ## Current extension — person, batch and attendance, 2026-11-29
 The canonical checkout adds centre-prefixed person IDs, optional student/teacher/staff batch assignments, a student-specific agreed fee, one required student guardian, optional school/college roll and Aadhaar last four digits, separate camera/upload photo controls with server-side JPEG compression, and active/inactive status events. Batch editing now supports additional teachers and enrolled students without a capacity field. Batch and schedule pages show teacher attendance; the attendance page supports optional teacher batch filtering and a weekly/monthly centre→batch→person history. The WhatsApp permission control moved from the person form to the WhatsApp page. See ADR-015, PLAN.md and docs/TESTING.md.
 
