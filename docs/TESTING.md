@@ -2,7 +2,7 @@
 
 ## Assignment toggle lists — 2026-11-29
 
-The person and batch forms now render batches, additional teachers and enrolled students as individually labeled checkboxes styled as switches, in compact scrollable lists. Existing server-side selection and tenant-boundary tests still apply. A rendering regression checks that batch edit retains checked assignments and the person form uses checkbox rows. Run the full suite and browser review before marking this revision as published.
+The person and batch forms now render batches, additional teachers and enrolled students as individually labeled checkboxes styled as switches, in compact scrollable lists. The lead teacher is hidden from the additional-teacher list in JavaScript; server-side validation still rejects duplicate assignment. Existing server-side selection and tenant-boundary tests still apply. A rendering regression checks that batch edit retains checked assignments and the person form uses checkbox rows. The canonical checkout passed 61 SQLite tests (2 PostgreSQL-only skips), system and migration checks, static collection, dependency and diff checks; Impeccable's changed-file detector returned no findings. Desktop and 390-pixel mobile browser checks showed the new lists and preserved selected students. Final browser review of the lead-teacher hide is pending.
 
 ## Person, batch and attendance extension — 2026-11-29
 

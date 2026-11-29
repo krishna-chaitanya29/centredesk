@@ -39,3 +39,15 @@ const updatePersonFields = () => {
 };
 personKind?.addEventListener('change', updatePersonFields);
 updatePersonFields();
+const leadTeacher = document.getElementById('id_teacher');
+const updateAdditionalTeachers = () => {
+  if (!leadTeacher) return;
+  document.querySelectorAll('input[name="additional_teachers"]').forEach(choice => {
+    const isLead = choice.value === leadTeacher.value;
+    if (isLead) choice.checked = false;
+    choice.disabled = isLead;
+    choice.closest('.choice-row').hidden = isLead;
+  });
+};
+leadTeacher?.addEventListener('change', updateAdditionalTeachers);
+updateAdditionalTeachers();

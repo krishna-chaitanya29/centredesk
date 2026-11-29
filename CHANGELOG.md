@@ -1,7 +1,7 @@
 # Changelog
 
 ## 2026-11-29 — Clearer assignment controls
-- Replaced the large native multi-select boxes in Add/Edit person and Add/Edit batch with compact scrollable lists. Each batch, additional teacher and student has a labeled on/off control; current selections remain visible when editing.
+- Replaced the large native multi-select boxes in Add/Edit person and Add/Edit batch with compact scrollable lists. Each batch, additional teacher and student has a labeled on/off control; current selections remain visible when editing. The lead teacher is hidden from the additional-teacher list.
 
 ## Unreleased — 2026-11-28
 - Started CentreDesk Django multi-tenant education-management MVP.
