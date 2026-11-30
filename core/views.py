@@ -1204,4 +1204,6 @@ def subscription(request):
 
 @tenant_view('audit')
 def audit_log(request):
-    return render(request, 'core/audit.html', {'title': 'Activity log', 'rows': AuditEvent.objects.filter(institute=request.tenant).select_related('actor')[:200]})
+    requested = request.GET.get('show') == '1'
+    rows = AuditEvent.objects.filter(institute=request.tenant).select_related('actor')[:200] if requested else None
+    return render(request, 'core/audit.html', {'title': 'Activity log', 'requested': requested, 'rows': rows})

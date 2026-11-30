@@ -248,6 +248,7 @@ code {
 }
 
 .mobile-current-section { display: none; }
+.mobile-account-menu { display: none; }
 
 .sidebar nav {
   display: grid;
@@ -1521,6 +1522,15 @@ input[type="checkbox"] {
 .attendance-saved-status[data-status="late"] { background: var(--attendance-late-bg); color: var(--attendance-late-ink); }
 .attendance-saved-status[data-status="excused"] { background: var(--attendance-excused-bg); color: var(--attendance-excused-ink); }
 
+.activity-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.activity-toolbar p { margin: 0; }
+.activity-prompt { display: flex; align-items: center; gap: 16px; padding: 24px 0; border-top: 1px solid var(--border-strong); border-bottom: 1px solid var(--border); }
+.activity-prompt-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 10px; background: var(--mint); color: var(--mint-ink); font-size: 1.5rem; }
+.activity-prompt-icon svg { width: 20px; height: 20px; }
+.activity-prompt h2 { margin: 0 0 4px; font-size: 1.05rem; }
+.activity-prompt p { margin: 0; font-size: .875rem; }
+.activity-prompt .button { margin-left: auto; white-space: nowrap; }
+
 /* Data-first workspace surfaces: one containing border, quiet internal rows. */
 .workspace-section {
   min-width: 0;
@@ -1712,10 +1722,11 @@ th:last-child, td:last-child { padding-right: 20px; }
 }
 
 @media (max-width: 760px) {
+  .shell:not(.standalone) .topbar { display: none; }
   .sidebar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "brand current" "nav nav";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 112px) 44px;
+    grid-template-areas: "brand current account" "nav nav nav";
     gap: 8px 12px;
     padding: 9px 12px 0;
     overflow: visible;
@@ -1725,6 +1736,16 @@ th:last-child, td:last-child { padding-right: 20px; }
   .mobile-current-section { grid-area: current; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; max-width: 155px; min-width: 0; line-height: 1.2; }
   .mobile-current-section small { color: var(--muted); font-size: .625rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
   .mobile-current-section strong { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--teal); font-size: .8125rem; }
+  .mobile-account-menu { grid-area: account; display: block; position: relative; }
+  .mobile-account-menu summary { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--ink); cursor: pointer; list-style: none; }
+  .mobile-account-menu summary::-webkit-details-marker { display: none; }
+  .mobile-account-menu[open] summary { background: var(--mint); border-color: var(--teal); color: var(--teal); }
+  .mobile-account-menu summary svg { width: 22px; height: 22px; }
+  .mobile-account-panel { position: absolute; z-index: 40; top: 50px; right: 0; width: min(270px, calc(100vw - 24px)); padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-md); }
+  .mobile-account-identity { display: flex; flex-direction: column; padding: 9px 11px 11px; border-bottom: 1px solid var(--border); margin-bottom: 4px; font-size: .875rem; }
+  .mobile-account-identity small { color: var(--muted); }
+  .mobile-account-panel a, .mobile-account-panel button { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 8px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; font-size: .875rem; font-weight: 550; }
+  .mobile-account-panel a:hover, .mobile-account-panel button:hover { background: var(--surface-subtle); text-decoration: none; }
   .sidebar nav { grid-area: nav; width: 100%; min-width: 0; overflow-x: auto; padding: 1px 0 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .sidebar nav::-webkit-scrollbar { display: none; }
   .sidebar nav a { min-height: 44px; }
@@ -1732,6 +1753,8 @@ th:last-child, td:last-child { padding-right: 20px; }
   .attendance-complete { flex-direction: column; align-items: stretch; padding: 14px; }
   .attendance-complete .button { align-self: stretch; text-align: center; }
   .attendance-summary-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .activity-toolbar, .activity-prompt { align-items: stretch; flex-direction: column; }
+  .activity-prompt .button { margin-left: 0; text-align: center; }
   .fee-page-heading .actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

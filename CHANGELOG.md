@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-11-30 (activity and mobile header)
+- Replaced the narrow-screen account bar with a three-line account menu containing password, institute switch and sign-out actions.
+- Made centre Activity log rows load only after an explicit request, with a close action to return to the quiet landing state.
+
 ## Unreleased — 2026-11-30
 - Completed attendance rosters now reopen as saved summaries with status totals, individual marks and an Edit attendance action; partial rosters remain editable.
 - Mobile navigation shows the current page and keeps its active section in view, including related detail and record forms.

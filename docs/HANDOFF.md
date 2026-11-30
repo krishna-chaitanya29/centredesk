@@ -1,5 +1,10 @@
 # Agent handoff
 
+## Latest update — mobile account menu and activity reads, 2026-11-30
+- In `/Users/krishnachaitanya/Desktop/centredesk-v2`, the narrow-screen owner/password/sign-out bar was replaced by a three-line account menu in the institute header. Native `details` keeps the menu usable without JavaScript; script adds outside-click and Escape closing. Desktop account links remain in the top bar.
+- `/i/<slug>/activity/` now shows a quiet landing state. `?show=1` explicitly loads the latest 200 institute-scoped audit rows; “Close activity” returns to the landing state. Audit writes on business mutations remain unchanged. The default Activity log view was tested to issue no audit-table SELECT; other normal membership and template queries still occur.
+- The v2 preview is running at `127.0.0.1:8001`. The older `127.0.0.1:8000` checkout was left untouched. Browser QA checked the 596px and 390px menu, activity load route, and desktop layout without changing live records. Local checks passed: 87 Django tests (2 PostgreSQL-only skips), system and migration checks, JS syntax, static collection and diff whitespace. See `docs/TESTING.md` for details.
+
 ## Latest update — saved attendance and mobile navigation, 2026-11-30
 - The active checkout is `/Users/krishnachaitanya/Desktop/centredesk-v2`. On a fully saved date/type/batch roster, Attendance opens in review mode with counts and an Edit attendance link. The `edit=1` query controls presentation only; writes still require the existing POST. A partly marked roster stays open for completion.
 - Narrow screens show the current page beside the brand and scroll the active navigation item into view. Related person, batch, schedule and finance detail routes highlight their parent section.

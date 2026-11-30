@@ -13,8 +13,9 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, transaction, connection
 from django.test import TestCase, Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from cryptography.fernet import Fernet
@@ -172,6 +173,21 @@ class AppTests(TestCase):
         for kind in ['person','batch','enrollment','session','invoice']:
             self.assertEqual(self.client.get(self.url('add',kind=kind)).status_code,200)
         self.assertEqual(self.client.get(self.url('invoice',pk=self.invoice.pk)).status_code,200)
+    def test_activity_query_only_runs_after_explicit_request(self):
+        AuditEvent.objects.create(institute=self.t,actor=self.users['owner'],action='local change',object_type='Person',object_id='1')
+        AuditEvent.objects.create(institute=self.other,actor=self.users['owner'],action='foreign change',object_type='Person',object_id='2')
+        with CaptureQueriesContext(connection) as unopened_queries:
+            unopened=self.client.get(self.url('audit'))
+        self.assertContains(unopened,'Show recent activity')
+        self.assertNotContains(unopened,'local change')
+        self.assertFalse(any(AuditEvent._meta.db_table in item['sql'] for item in unopened_queries))
+        with CaptureQueriesContext(connection) as opened_queries:
+            opened=self.client.get(self.url('audit'),{'show':'1'})
+        self.assertContains(opened,'Local change')
+        self.assertNotContains(opened,'Foreign change')
+        self.assertTrue(any(AuditEvent._meta.db_table in item['sql'] for item in opened_queries))
+        self.assertContains(opened,'Close activity')
+        self.assertContains(opened,'Open account menu')
     def test_cross_tenant_routes_are_hidden(self):
         for page in ['dashboard','people','fees','attendance','team','audit']:
             self.assertEqual(self.client.get(reverse(page,kwargs={'slug':'beta'})).status_code,404)

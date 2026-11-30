@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-022 — Activity reads on demand (accepted 2026-11-30)
+Opening the institute Activity log route shows an explicit “Show recent activity” action. Only `?show=1` evaluates the tenant-filtered latest-200 audit query. This avoids reading audit rows on routine navigation while retaining the audit page and permission gate. Business mutations continue writing audit events; those writes are necessary for traceability and are not controlled by the page’s display choice. On narrow screens, account actions move into an accessible native disclosure menu in the institute header; the desktop account bar remains.
+
 ## ADR-021 — Saved attendance opens in review mode (accepted 2026-11-30)
 For the selected date, person type and optional batch, a roster is complete only when every currently active person has a saved attendance mark. A complete roster opens as a read-only summary with status counts and an explicit edit link. The edit query flag changes presentation only; it does not create or update attendance. Incomplete rosters keep the editor visible. Adding an active person or changing batch membership can make a previously complete roster incomplete, which correctly prompts staff to review the new member. Mobile navigation names the current page and scrolls the active section into view without changing routes or permissions.
 

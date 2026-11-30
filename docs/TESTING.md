@@ -1,5 +1,10 @@
 # Verification record
 
+## Mobile account menu and on-demand Activity log — 2026-11-30
+- Focused Django test passed: opening `/activity/` issues no `AuditEvent` table query, while `?show=1` queries and renders only current-institute records. The test also checks the close action and mobile-menu markup.
+- `python manage.py test`: 87 tests ran, 85 passed and 2 PostgreSQL-only tests skipped on local SQLite. `python manage.py check`, `makemigrations --check --dry-run`, `node --check static/app.js`, `git diff --check`, and `collectstatic --noinput` passed; 2 changed static files were copied.
+- Browser QA at 596px and 390px: the former account bar no longer occupies a separate row, the three-line control opens account actions, and Activity log initially shows only “Show recent activity.” Clicking it displayed the existing rows. Desktop at 1440px retained its account bar. No live record was written.
+
 ## Saved attendance and mobile navigation — 2026-11-30
 - `.venv/bin/python manage.py test`: 86 tests ran; 84 passed and 2 PostgreSQL-only tests skipped on local SQLite. New regressions cover a fully saved roster reopening in review mode, edit without a duplicate attendance write, and a partly marked roster staying editable.
 - `.venv/bin/python manage.py check`, `.venv/bin/python manage.py makemigrations --check --dry-run`, `node --check static/app.js`, and `git diff --check` passed. `collectstatic --noinput` passed with 2 changed static files copied.

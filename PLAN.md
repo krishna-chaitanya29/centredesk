@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Mobile account menu and on-demand activity — 2026-11-30
+
+- [x] Replace the narrow-screen account bar with a three-line menu in the sticky institute header, while keeping desktop account links.
+- [x] Show Activity log records only after the user selects “Show recent activity”; keep institute access checks and audit writes intact.
+- [x] Verify the default activity page does not query the audit table and the explicit view remains institute scoped.
+
 ## Saved attendance and mobile wayfinding — 2026-11-30
 
 - [x] Show a read-only attendance summary with totals and an explicit Edit attendance action when the selected date, type and batch roster is fully marked.
