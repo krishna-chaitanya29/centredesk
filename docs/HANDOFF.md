@@ -1,6 +1,7 @@
 # Agent handoff
 
 ## Latest update — cross-page product design audit, 2026-11-30
+- GitHub sync: application and audit commit `516c203` was pushed to private `krishna-chaitanya29/centredesk` on `main`; [Actions run 46468206834](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46468206834) passed SQLite and PostgreSQL jobs. Six unrelated untracked skill packs were intentionally left local and were not published.
 - User designated `/Users/krishnachaitanya/Desktop/centredesk-v2` as the updated checkout. The pre-existing port 8000 server belongs to a different Desktop checkout. A separate v2 preview is running at `http://127.0.0.1:8001/` from this directory; its process should be stopped when no longer needed.
 - Audited all owner navigation pages and the template inventory before changing shared styles. See `docs/DESIGN_AUDIT.md` for findings, changes and open design work. Used only UI/UX Pro Max. Removed Hallmark/Impeccable skill directories and their Codex hook; the old `.impeccable/` screenshots were left untouched as user data.
 - Fees batch summaries, batches and student bill history now use divided rows. Shared table and search styling, money emphasis, touch targets and overview empty actions were refined. No backend models, APIs, services or payment flows changed in this design pass.

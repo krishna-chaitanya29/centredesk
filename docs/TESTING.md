@@ -1,6 +1,7 @@
 # Verification record
 
 ## Cross-page design refinement — 2026-11-30
+- Published commit `516c203` passed [GitHub Actions run 46468206834](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46468206834): SQLite and PostgreSQL jobs completed successfully.
 - On the updated Desktop checkout, `python manage.py check` found 0 issues, `makemigrations --check --dry-run` found no changes, `node --check static/app.js` passed, and `git diff --check` passed.
 - `python manage.py test`: 84 tests ran, 82 passed and 2 skipped (SQLite run). `collectstatic --noinput` completed after the shared CSS edit.
 - Browser QA on a separate v2 preview at `127.0.0.1:8001`: inspected all 10 signed-in owner navigation pages and the login/workspace pages before shared edits; verified refreshed fees, batches and student fee templates after edits. At 390px, fees and batches had no document-level horizontal overflow. Live student search returned a matching person and fee status while typing. Existing local data was only read in browser QA.
