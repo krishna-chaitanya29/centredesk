@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-021 — Saved attendance opens in review mode (accepted 2026-11-30)
+For the selected date, person type and optional batch, a roster is complete only when every currently active person has a saved attendance mark. A complete roster opens as a read-only summary with status counts and an explicit edit link. The edit query flag changes presentation only; it does not create or update attendance. Incomplete rosters keep the editor visible. Adding an active person or changing batch membership can make a previously complete roster incomplete, which correctly prompts staff to review the new member. Mobile navigation names the current page and scrolls the active section into view without changing routes or permissions.
+
 ## ADR-020 — Batch-wise fee breakdown, split cash+online & controlled admin confirmation (accepted 2026-11-29)
 - **Batch-wise fee overview**: `fees` aggregates student fee totals per batch and links to `/i/<slug>/fees/batch/<pk>/` for student-by-student billing/collection details. Amounts still reflect each student's overall fee account (no per-batch invoice attribution).
 - **Controlled confirmation**: `Institute.require_admin_payment_confirmation` (owner-toggled) and per-entry `hold_for_confirmation` route offline collections into `Payment.status = 'pending_confirmation'`. Pending entries reserve `Invoice.available_balance` to prevent double-collection, but do not increment `Invoice.paid` or issue an official printable receipt until the centre owner confirms (`confirm_payment`) or releases (`reject_payment`).

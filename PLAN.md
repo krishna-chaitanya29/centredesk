@@ -1,5 +1,12 @@
 # Implementation plan
 
+## Saved attendance and mobile wayfinding — 2026-11-30
+
+- [x] Show a read-only attendance summary with totals and an explicit Edit attendance action when the selected date, type and batch roster is fully marked.
+- [x] Keep partially marked rosters open for completion and preserve the existing server-side save flow.
+- [x] Name the current page on narrow screens, bring the active navigation link into view, and mark related detail/forms under their parent navigation section.
+- [ ] Validate keyboard and screen-reader navigation with human users before a production launch.
+
 ## Product design refinement — 2026-11-30
 
 - Audited the updated Desktop checkout's owner navigation, finance detail and public/platform templates before shared edits; observations and remaining issues are in `docs/DESIGN_AUDIT.md`.

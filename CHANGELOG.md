@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-11-30
+- Completed attendance rosters now reopen as saved summaries with status totals, individual marks and an Edit attendance action; partial rosters remain editable.
+- Mobile navigation shows the current page and keeps its active section in view, including related detail and record forms.
+
 ## 2026-11-30 — Cross-page product design refinement
 - Changed fee batch summaries, batch roster and student payment history from repeated standalone cards to quieter row groups; made student search results a contiguous list.
 - Strengthened monetary and table hierarchy, increased button tap targets, and gave the overview's empty schedule a direct action. Preserved existing routes and business logic.

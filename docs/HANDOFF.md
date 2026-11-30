@@ -1,5 +1,11 @@
 # Agent handoff
 
+## Latest update — saved attendance and mobile navigation, 2026-11-30
+- The active checkout is `/Users/krishnachaitanya/Desktop/centredesk-v2`. On a fully saved date/type/batch roster, Attendance opens in review mode with counts and an Edit attendance link. The `edit=1` query controls presentation only; writes still require the existing POST. A partly marked roster stays open for completion.
+- Narrow screens show the current page beside the brand and scroll the active navigation item into view. Related person, batch, schedule and finance detail routes highlight their parent section.
+- A local preview is running on `127.0.0.1:8001` from this checkout. The user’s `127.0.0.1:8000` process belongs to a different checkout and was left untouched. Browser QA used the user’s saved BrightPath attendance in read-only mode; no live marks were changed. The six unrelated untracked skill packs remain untouched.
+- See `docs/TESTING.md` for exact checks. Next: production accessibility review and large-roster performance work. Do not infer either from these local checks.
+
 ## Latest update — cross-page product design audit, 2026-11-30
 - GitHub sync: application and audit commit `516c203` was pushed to private `krishna-chaitanya29/centredesk` on `main`; [Actions run 46468206834](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46468206834) passed SQLite and PostgreSQL jobs. Six unrelated untracked skill packs were intentionally left local and were not published.
 - User designated `/Users/krishnachaitanya/Desktop/centredesk-v2` as the updated checkout. The pre-existing port 8000 server belongs to a different Desktop checkout. A separate v2 preview is running at `http://127.0.0.1:8001/` from this directory; its process should be stopped when no longer needed.

@@ -1,6 +1,15 @@
 document.querySelectorAll('form[data-confirm]').forEach(form => form.addEventListener('submit', event => {
   if (!window.confirm(form.dataset.confirm)) event.preventDefault();
 }));
+const mobileNavigation = document.querySelector('.sidebar nav');
+const activeNavigationLink = mobileNavigation?.querySelector('a[aria-current="page"]');
+if (mobileNavigation && activeNavigationLink && window.matchMedia('(max-width: 760px)').matches) {
+  requestAnimationFrame(() => {
+    const navBounds = mobileNavigation.getBoundingClientRect();
+    const linkBounds = activeNavigationLink.getBoundingClientRect();
+    mobileNavigation.scrollLeft += linkBounds.left - navBounds.left - (navBounds.width - linkBounds.width) / 2;
+  });
+}
 const attendanceRoster = document.getElementById('attendance-roster');
 const attendancePeople = [...document.querySelectorAll('.attendance-person')];
 const attendanceCount = document.getElementById('attendance-count');

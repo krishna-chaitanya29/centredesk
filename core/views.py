@@ -434,7 +434,22 @@ def attendance(request):
                 form.add_error(None, '; '.join(e.messages))
                 saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
         rows = [{'person': p, 'status': saved.get(p.pk, ''), 'has_photo': p.has_photo} for p in roster]
-    return render(request, 'core/attendance.html', {'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES, 'day': day, 'display': display})
+    marked_count = sum(bool(row['status']) for row in rows)
+    complete = bool(rows) and marked_count == len(rows)
+    editing = request.GET.get('edit') == '1' or bool(form.errors)
+    scope_query = urlencode({
+        'date': day.isoformat(),
+        'kind': form.cleaned_data['kind'] if form.is_valid() else '',
+        'batch': form.cleaned_data['batch'].pk if form.is_valid() and form.cleaned_data['batch'] else '',
+    })
+    scope_url = f"{reverse('attendance', kwargs={'slug': request.tenant.slug})}?{scope_query}"
+    counts = {status: sum(row['status'] == status for row in rows) for status, _ in Attendance.STATUSES}
+    return render(request, 'core/attendance.html', {
+        'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES,
+        'day': day, 'display': display, 'marked_count': marked_count,
+        'unmarked_count': len(rows) - marked_count, 'complete': complete,
+        'show_editor': not complete or editing, 'scope_url': scope_url, 'counts': counts,
+    })
 
 @require_POST
 @tenant_view('attendance')

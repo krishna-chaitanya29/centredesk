@@ -524,6 +524,34 @@ class AppTests(TestCase):
         r=self.client.get(self.url('attendance'),{'date':str(self.today),'batch':self.batch.pk,'kind':'student'})
         self.assertContains(r,'status_'+str(self.student.pk))
         self.assertNotContains(r,'status_'+str(self.teacher.pk))
+    def test_saved_attendance_opens_summary_and_can_be_edited(self):
+        Enrollment.objects.create(institute=self.t,batch=self.batch,student=self.student)
+        scope={'date':str(self.today),'batch':str(self.batch.pk),'kind':'student'}
+        initial=self.client.get(self.url('attendance'),scope)
+        self.assertContains(initial,'id="attendance-form"')
+        self.assertNotContains(initial,'Attendance taken')
+        self.client.post(self.url('attendance'),{**scope,f'status_{self.student.pk}':'present'})
+        saved=self.client.get(self.url('attendance'),scope)
+        self.assertContains(saved,'Attendance taken')
+        self.assertContains(saved,'Edit attendance')
+        self.assertContains(saved,'aria-current="page"')
+        self.assertNotContains(saved,'id="attendance-form"')
+        self.assertEqual(Attendance.objects.filter(person=self.student,date=self.today).count(),1)
+        edit=self.client.get(self.url('attendance'),{**scope,'edit':'1'})
+        self.assertContains(edit,'Editing saved attendance')
+        self.assertContains(edit,'id="attendance-form"')
+        self.assertContains(edit,'Save attendance changes')
+        self.assertEqual(Attendance.objects.filter(person=self.student,date=self.today).count(),1)
+    def test_partly_marked_roster_remains_editable(self):
+        other=Person.objects.create(institute=self.t,name='Second student',code='S-002',kind='student')
+        for student in (self.student,other):
+            Enrollment.objects.create(institute=self.t,batch=self.batch,student=student)
+        scope={'date':str(self.today),'batch':str(self.batch.pk),'kind':'student'}
+        self.client.post(self.url('attendance'),{**scope,f'status_{self.student.pk}':'present'})
+        page=self.client.get(self.url('attendance'),scope)
+        self.assertContains(page,'id="attendance-form"')
+        self.assertContains(page,'1 to review')
+        self.assertNotContains(page,'Edit attendance')
     def test_attendance_view_is_saved_per_user_and_reset(self):
         view_url=self.url('attendance_display')
         data={'action':'save','date':str(self.today),'kind':'student','layout':'grid','columns':'4','show_photo':'on','show_code':'on','show_school_roll':'on'}

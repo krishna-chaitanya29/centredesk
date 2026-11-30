@@ -1,5 +1,11 @@
 # Verification record
 
+## Saved attendance and mobile navigation — 2026-11-30
+- `.venv/bin/python manage.py test`: 86 tests ran; 84 passed and 2 PostgreSQL-only tests skipped on local SQLite. New regressions cover a fully saved roster reopening in review mode, edit without a duplicate attendance write, and a partly marked roster staying editable.
+- `.venv/bin/python manage.py check`, `.venv/bin/python manage.py makemigrations --check --dry-run`, `node --check static/app.js`, and `git diff --check` passed. `collectstatic --noinput` passed with 2 changed static files copied.
+- Rendered browser QA at desktop and 390 × 844 phone width: the user's saved BrightPath roster displayed “Attendance taken,” 3 present/2 absent totals, saved names and an Edit attendance link. Edit showed prefilled controls and Done viewing. No live form was submitted.
+- Visited all ten owner navigation pages at phone width. The current-page label and selected navigation item appeared, including Activity log. The People table scrolls inside its wrapper; the document's reported `scrollWidth` exceeds the viewport despite the body, main and wrapper being visually contained. Physical device review remains open. This was visual QA, not screen-reader or load-test certification.
+
 ## Cross-page design refinement — 2026-11-30
 - Published commit `516c203` passed [GitHub Actions run 46468206834](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46468206834): SQLite and PostgreSQL jobs completed successfully.
 - On the updated Desktop checkout, `python manage.py check` found 0 issues, `makemigrations --check --dry-run` found no changes, `node --check static/app.js` passed, and `git diff --check` passed.
