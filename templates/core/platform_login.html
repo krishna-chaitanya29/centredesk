@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block content %}
+<div class="auth-card panel"><h1>Super-admin sign in</h1>
+  <p class="muted">Dedicated sign-in for the CentreDesk service operator. Institute staff should use the standard <a href="{% url 'login' %}">workspace login</a>.</p>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'core/form_fields.html' %}
+    <button class="button full">Sign in to Platform</button>
+  </form>
+</div>
+{% endblock %}

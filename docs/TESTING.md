@@ -1,5 +1,45 @@
 # Verification record
 
+## Cross-page design refinement — 2026-11-30
+- On the updated Desktop checkout, `python manage.py check` found 0 issues, `makemigrations --check --dry-run` found no changes, `node --check static/app.js` passed, and `git diff --check` passed.
+- `python manage.py test`: 84 tests ran, 82 passed and 2 skipped (SQLite run). `collectstatic --noinput` completed after the shared CSS edit.
+- Browser QA on a separate v2 preview at `127.0.0.1:8001`: inspected all 10 signed-in owner navigation pages and the login/workspace pages before shared edits; verified refreshed fees, batches and student fee templates after edits. At 390px, fees and batches had no document-level horizontal overflow. Live student search returned a matching person and fee status while typing. Existing local data was only read in browser QA.
+- Also reviewed the public payment search/profile and the owner student account, invoice, gateway and payment-share pages in the rendered preview. The supplied operator credentials were rejected by this v2 database, so the signed-in platform console and institute detail were reviewed from templates only. No account or database reset was attempted.
+- A 390px sweep of all 10 owner navigation pages found no viewport overflow on 9 pages. The People table retains an internal horizontal scroll for its six columns; its `documentElement.scrollWidth` reports 641px even though the body, main content and table wrapper stay at the 390px viewport. This should be checked on physical mobile browsers before treating the table as certified.
+- Final phone check confirmed the compact two-column fee action header, full-width export row, and no document-level horizontal overflow at 390px. This was a focused visual pass, not exhaustive accessibility or cross-browser certification.
+
+## Precision UI redesign & dedicated super-admin login — 2026-11-29
+
+In `/Users/krishnachaitanya/Downloads/centredesk`, `sh scripts/check.sh` passed (**84 core tests: 82 passed, 2 PostgreSQL-only skips on SQLite**), Docker PostgreSQL 16 ran all **84 tests (0 skipped)**, and a headless-Chrome multi-viewport audit across **155 page-viewport combinations** (`375px`, `390px`, `768px`, `1024px`, `1440px`) for `sadmin`, `owner`, and public routes passed with **0 issues**.
+
+## Student search batch/fee badges, 1-step public portal & super-admin centre detail — 2026-11-29
+
+In `/Users/krishnachaitanya/Downloads/centredesk`, migration `0011` applied cleanly, `sh scripts/check.sh` passed (**83 core tests: 81 passed, 2 PostgreSQL-only skips on SQLite**), and Docker PostgreSQL 16 ran all **83 tests (0 skipped)**. Verified batch names + fee status in `fees` student search, 1-step `/pay/<slug>/` lookup without phone verification, and `/platform/institute/<pk>/` custom subscription offering + full centre metrics.
+
+## Public policy pages & Safari CSRF fix — 2026-11-29
+
+In `/Users/krishnachaitanya/Downloads/centredesk`, `sh scripts/check.sh` passed with **81 core tests (79 passed, 2 PostgreSQL-only skips on SQLite)**, and Docker PostgreSQL 16 ran all **81 tests (0 skipped)**. Verified `/terms/`, `/privacy/`, `/shipping/`, `/refunds/`, and `/contact/` return HTTP 200 without login, and verified `_private_portal_response` uses `Referrer-Policy: same-origin` for Safari form submissions. Real Razorpay Test Mode Payment Link creation, test payment, and **Check provider status** settlement were exercised by the user.
+
+## White-label co-branding, zero-SMTP operator provisioning & Docker gateway key — 2026-11-29
+
+In `/Users/krishnachaitanya/Downloads/centredesk`, `sh scripts/check.sh` passed with **80 core tests (78 passed, 2 PostgreSQL-only skips on SQLite)**, verifying co-branded navbar rendering (`<Institute> · powered by CentreDesk`), superuser-only `/platform/` provisioning, subscription extension, password reset without SMTP, and `manage.py provision_institute`.
+
+## Fee operations hub, batch-wise breakdown, split cash+online & controlled confirmation — 2026-11-29
+
+In `/Users/krishnachaitanya/Downloads/centredesk`, migration `0010` applied cleanly, `node --check static/app.js` and `sh scripts/check.sh` passed with **79 core tests (77 passed, 2 PostgreSQL-only concurrency tests skipped on SQLite)**. New tests verify:
+- Batch-wise fee overview on `fees` and clickable student-by-student `batch_fees` detail page with tenant isolation.
+- Owner-controlled admin confirmation toggle, staff offline entry held in `pending_confirmation` (reserving `available_balance` without inflating `paid`), owner reject/confirm flows, and non-owner 403 enforcement.
+- Unified split Cash + Online gateway collection recording cash and creating a Razorpay test link in one submission.
+
+## Real-time reliability, gateway cancel/reconcile & choice-list search — 2026-11-29
+
+In `/Users/krishnachaitanya/Downloads/centredesk`, `node --check static/app.js` and `sh scripts/check.sh` passed: Django system check (`0 issues`), migration drift check (`No changes detected`), static collection, demo-seed repeat safety, and **76 core tests (74 passed, 2 PostgreSQL-only concurrency tests skipped on SQLite)**. New and updated tests verify:
+- Stuck `reconcile` (empty `provider_link_id`) and `pending` Razorpay links are surfaced on the invoice page and can be cancelled/unlocked via `cancel_office_online` so cash collection resumes.
+- Public portal `search` throttling (60/15m) does not consume the strict `verify` phone-check budget (10/15m).
+- Deactivating a lead teacher or batch with future sessions is blocked; changing `Person.kind` with a `BillingSchedule` or `Attendance` is blocked; moving `joined_on` past an existing `BillingWaiver` is blocked.
+- `add/person` and `edit/batch` render `data-choice-filter` search inputs for batches, other teachers, and enrolled students.
+Provider HTTP calls remain mocked; no real Razorpay checkout or PostgreSQL run was executed for this revision.
+
 ## Fee account, joining waiver and live searches — 2026-11-29
 
 The canonical SQLite suite ran **71 tests: 69 passed, 2 PostgreSQL-only concurrency tests skipped**. New tests cover a dated joining tuition waiver, no premature period invoice, duplicate-waiver rejection, locked billing terms after a waiver, student fee details and tenant-limited search results. `node --check static/app.js`, migration drift and diff checks passed. Browser QA on an isolated migrated demo copy confirmed matches appear while typing in the staff and public centre fee searches, the student account shows batch and receipt history, the office invoice form defaults to full cash, and the student account fits a 390-pixel viewport. One browser-found form-action collision in public live search was fixed and retested. [GitHub Actions run 46259684428](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46259684428) passed both SQLite and PostgreSQL jobs. The Desktop checkout backed up its live SQLite database (integrity `ok`, 18 people), applied migration `0009`, collected static assets, passed 71 SQLite tests with 2 expected skips, and returned HTTP 200 for health and the public portal after restarting. Payment-provider calls remain mocked; no real charge was made.

@@ -1,0 +1,95 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div><h1>{{ inst.name }}</h1>
+    <p class="muted">Slug: <code>{{ inst.slug }}</code> · Prefix: <code>{{ inst.person_code_prefix }}</code> · Created {{ inst.created_at|date:'d M Y' }}</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'payment_portal' inst.slug %}" target="_blank" rel="noopener noreferrer">Public portal</a>
+    <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+  </div>
+</div>
+
+<section class="stats" aria-label="Centre usage metrics">
+  <div class="stat"><span>Active students</span><strong>{{ counts.active_students }} <em>/ {{ sub.student_limit }}</em></strong><small>{{ counts.inactive_students }} inactive · {{ counts.teachers }} teachers · {{ counts.staff }} staff</small></div>
+  <div class="stat accent"><span>Confirmed revenue</span><strong><em>₹</em>{{ total_collected|floatformat:0 }}</strong><small>Billed ₹{{ total_billed|floatformat:0 }} · Pending ₹{{ total_pending|floatformat:0 }}</small></div>
+  <div class="stat"><span>Photo storage</span><strong>{{ photo_kb }} <em>KB</em></strong><small>{{ photo_count }} photo(s) ({{ photo_mb }} MB)</small></div>
+  <div class="stat"><span>Total DB records</span><strong>{{ total_rows }}</strong><small>{{ counts.attendance }} attendance · {{ counts.invoices }} invoices</small></div>
+</section>
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>Subscription &amp; offered plan</h2>
+    <p class="muted">Changes here appear directly on the centre’s <strong>Subscription</strong> page.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_subscription">
+      {% with form=sub_form %}{% include 'core/form_fields.html' %}{% endwith %}
+      <button class="button full">Save subscription settings</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Operational &amp; integration details</h2>
+    <dl class="details">
+      <div><dt>Total people</dt><dd>{{ counts.total_people }} ({{ counts.active_students }} active students, {{ counts.teachers }} teachers, {{ counts.staff }} staff)</dd></div>
+      <div><dt>Batches</dt><dd>{{ counts.batches_active }} active · {{ counts.batches_inactive }} inactive</dd></div>
+      <div><dt>Scheduled sessions</dt><dd>{{ counts.sessions }}</dd></div>
+      <div><dt>Attendance marks</dt><dd>{{ counts.attendance }}</dd></div>
+      <div><dt>Invoices &amp; payments</dt><dd>{{ counts.invoices }} invoices · {{ counts.payments_confirmed }} confirmed · {{ counts.payments_pending }} pending admin</dd></div>
+      <div><dt>Online gateway attempts</dt><dd>{{ counts.online_attempts }}</dd></div>
+      <div><dt>Razorpay test gateway</dt><dd>{% if gateway and gateway.enabled %}Enabled ({{ gateway.key_id }}){% else %}Not enabled{% endif %}</dd></div>
+      <div><dt>Admin payment confirmation</dt><dd>{% if inst.require_admin_payment_confirmation %}Required for staff{% else %}Direct receipts{% endif %}</dd></div>
+      <div><dt>WhatsApp manual links</dt><dd>{% if whatsapp and whatsapp.enabled %}Enabled ({{ whatsapp.phone }}) · {{ counts.whatsapp_opt_in }} opt-ins{% else %}Disabled · {{ counts.whatsapp_opt_in }} opt-ins{% endif %}</dd></div>
+      <div><dt>Audit events</dt><dd>{{ counts.audit_events }}</dd></div>
+    </dl>
+  </section>
+</div>
+
+<section class="panel spaced">
+  <h2>Team logins &amp; password management ({{ memberships|length }})</h2>
+  <p class="muted">Passwords are stored as one-way cryptographic hashes and cannot be read back; use Reset password to set a new preferred password.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Username</th><th>Role</th><th>Email</th><th>Last login</th><th>Status</th><th>Set / Reset password</th></tr></thead>
+      <tbody>
+        {% for m in memberships %}
+        <tr>
+          <td><strong>{{ m.user.username }}</strong><small>Joined {{ m.user.date_joined|date:'d M Y' }}</small></td>
+          <td><span class="badge">{{ m.get_role_display }}</span></td>
+          <td>{{ m.user.email|default:'—' }}</td>
+          <td>{% if m.user.last_login %}{{ m.user.last_login|date:'d M Y, H:i' }}{% else %}Never{% endif %}</td>
+          <td>{% if m.user.is_active %}Active{% else %}Disabled{% endif %}</td>
+          <td>
+            <form method="post" class="actions">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="reset_member_password">
+              <input type="hidden" name="user_id" value="{{ m.user_id }}">
+              <input type="text" name="new_password" minlength="8" placeholder="New password (min 8)" required aria-label="New password for {{ m.user.username }}">
+              <button class="button secondary">Set password</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="empty">No team accounts assigned.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel spaced">
+  <h2>Recent activity log</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Object</th></tr></thead>
+      <tbody>
+        {% for ev in recent_audits %}
+        <tr><td>{{ ev.created_at|date:'d M Y, H:i' }}</td><td>{{ ev.actor.username|default:'System' }}</td><td>{{ ev.action }}</td><td>{{ ev.object_type }} #{{ ev.object_id }}</td></tr>
+        {% empty %}
+        <tr><td colspan="4" class="empty">No activity recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

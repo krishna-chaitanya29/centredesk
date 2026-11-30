@@ -1,0 +1,64 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div><h1>Institutes &amp; provisioning</h1>
+    <p class="muted">Provision institutes/branches with preferred passwords (zero-SMTP), manage offered subscriptions, and inspect complete centre usage.</p>
+  </div>
+  <a class="button secondary" href="{% url 'home' %}">Your workspaces</a>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>Provision institute or branch</h2>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="provision">
+      {% with form=provision_form %}{% include 'core/form_fields.html' %}{% endwith %}
+      <button class="button full">Create institute &amp; owner</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Reset user password (no email)</h2>
+    <p class="muted">Set a new password directly when an institute owner or staff member requests a reset. Existing passwords are stored as one-way hashes.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="reset_password">
+      {% with form=reset_form %}{% include 'core/form_fields.html' %}{% endwith %}
+      <button class="button secondary full">Update password</button>
+    </form>
+  </section>
+</div>
+
+<section class="panel spaced">
+  <h2>All institutes ({{ rows|length }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Institute / Slug</th><th>Owner(s)</th><th>People &amp; Storage</th><th>Offered Plan &amp; Expiry</th><th>Extend +30 days</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        {% with inst=row.institute sub=row.institute.subscription %}
+        <tr>
+          <td><strong><a href="{% url 'platform_institute_detail' inst.pk %}">{{ inst.name }}</a></strong><small>/i/{{ inst.slug }}/ · /pay/{{ inst.slug }}/</small></td>
+          <td>{% for u in row.owners %}{{ u }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}<small>{{ row.team_count }} login(s)</small></td>
+          <td>{{ row.active_students }} / {{ sub.student_limit }} active students<small>{{ row.total_people }} total people · {{ row.photo_kb }} KB photos</small></td>
+          <td><span class="badge {% if not sub.writable %}warning{% endif %}">{{ sub.get_status_display }}</span><small>{{ sub.get_plan_display }} · until {{ sub.valid_until|date:'d M Y' }}</small>{% if sub.offered_note %}<small class="muted">{{ sub.offered_note }}</small>{% endif %}</td>
+          <td>
+            <form method="post" class="actions">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="extend_sub">
+              <input type="hidden" name="institute_id" value="{{ inst.pk }}">
+              <select name="plan" aria-label="Plan for {{ inst.name }}">
+                {% for code, label in plans %}<option value="{{ code }}" {% if sub.plan == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              <button class="button secondary">+30d</button>
+            </form>
+          </td>
+          <td><a class="button secondary" href="{% url 'platform_institute_detail' inst.pk %}">Full details →</a></td>
+        </tr>
+        {% endwith %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

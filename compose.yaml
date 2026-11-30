@@ -24,6 +24,7 @@ services:
       POSTGRES_DB: centredesk
       POSTGRES_USER: centredesk
       POSTGRES_PASSWORD: local-demo-only
+      GATEWAY_ENCRYPTION_KEY: "${GATEWAY_ENCRYPTION_KEY:-mSyQew_CHL8XPD3z-Kgua7DeSKZktvPnE1hOD0rnsYU=}"
     depends_on:
       db:
         condition: service_healthy

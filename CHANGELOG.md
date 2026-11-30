@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-11-30 — Cross-page product design refinement
+- Changed fee batch summaries, batch roster and student payment history from repeated standalone cards to quieter row groups; made student search results a contiguous list.
+- Strengthened monetary and table hierarchy, increased button tap targets, and gave the overview's empty schedule a direct action. Preserved existing routes and business logic.
+- Removed the Hallmark and Impeccable skill packs and Impeccable hook. Future interface work uses only UI/UX Pro Max; see `docs/DESIGN_AUDIT.md`.
+
+## 2026-11-29 — Precision UI redesign (Impeccable Operate craft pass) & dedicated super-admin login
+- Rebuilt `static/app.css` into a structured, token-driven design system (`ui-ux-pro-max` Trust Blue `#2563eb`, Slate `#f8fafc`/`#0f172a`, `Plus Jakarta Sans`, `backdrop-filter` sticky topbar, `tabular-nums` for financial/tabular data, `overflow-x: clip`, `prefers-reduced-motion`, `.break-word`, `max-width: 100%` on file inputs, and 16px mobile input sizing).
+- Replaced all Unicode sidebar icons in `templates/base.html` with consistent 1.75px-stroke inline SVG icons; added sticky topbar with subtle backdrop blur and horizontal scrollable pill navigation on tablet/mobile (`<= 1024px`).
+- Removed `.eyebrow` kickers and AI-style filler blocks across `login.html`, `home.html`, `dashboard.html`, and all operational templates.
+- Added dedicated super-admin login route `/platform/login/` (`PlatformLoginView`) so superusers sign in cleanly without colliding with institute owner sessions.
+
+## 2026-11-29 — Student search batch/fee badges, 1-step public portal & full super-admin centre detail
+- Updated `fees.html` `Find a student` results to display each student's assigned batch names, paid/pending totals, and fee status badge (`Paid`, `₹X due`, `No bills`).
+- Simplified `/pay/<slug>/` to a fast 1-step lookup without phone verification so families go straight from student search to their fee account and payment link.
+- Added `Subscription.custom_student_limit` and `Subscription.offered_note` (migration `0011`), displayed on both the super-admin console and the institute's `/i/<slug>/subscription/` page.
+- Added `/platform/institute/<pk>/` (`platform_institute_detail`) showing complete centre details: active/inactive people breakdown, exact photo storage (`KB`/`MB`), DB record counts, revenue totals, gateway/WhatsApp status, team logins (`username`, `email`, `role`, `last_login`, inline password reset), subscription editor, and recent audit log.
+
+## 2026-11-29 — Public policy pages for Razorpay KYC & Safari portal CSRF fix
+- Added public, unauthenticated `/terms/`, `/privacy/`, `/shipping/`, `/refunds/`, and `/contact/` pages (`policy_page`, `templates/core/policy.html`) linked in `base.html` footer and configurable via `SUPPORT_EMAIL`, `SUPPORT_PHONE`, and `BUSINESS_ADDRESS`.
+- Fixed Safari/WebKit `Origin: null` CSRF rejection on `/pay/<slug>/` by switching `_private_portal_response` `Referrer-Policy` from `no-referrer` to `same-origin`.
+- Added regression test for all 5 public policy routes (81 total tests).
+
+## 2026-11-29 — White-label co-branding, zero-SMTP operator provisioning & Docker gateway key
+- Updated `base.html` and `app.css` so tenant pages show `<Institute Name>` as the primary navbar/topbar brand with `powered by CentreDesk` underneath.
+- Added `provision_institute_for_owner`, `manage.py provision_institute`, and a superuser-only `/platform/` operator console to provision institutes/branches with preferred owner passwords, extend subscriptions (+30 days), and reset passwords without SMTP.
+- Added a default local-demo `GATEWAY_ENCRYPTION_KEY` in `compose.yaml` (overridable via environment) so Razorpay test-mode credentials can be saved and tested immediately in Docker.
+- Added regression tests covering co-branded navbar rendering, `/platform/` access control/provisioning/password reset, and `provision_institute` CLI (80 total tests).
+
+## 2026-11-29 — Fee operations hub, batch-wise breakdown, split cash+online & controlled confirmation
+- Redesigned `fees.html` as an institute fee operations hub with KPI summary cards (total billed, confirmed collected by cash/online/other, outstanding/overdue, pending admin confirmation) and a clickable **Batch-wise fee collection** overview with collection progress bars.
+- Added `/i/<slug>/fees/batch/<pk>/` (`batch_fees`) showing student-by-student fee schedules, billed/paid/pending totals, statuses, and direct Collect/Account links.
+- Added **Controlled admin confirmation** (`Institute.require_admin_payment_confirmation`, `Payment.status` `confirmed`/`pending_confirmation`/`rejected`, migration `0010`): owners can toggle centre-wide admin confirmation for staff offline collections or staff can hold individual entries; owners confirm/reject from the Fees hub or Invoice page before an official receipt is issued.
+- Reworked `invoice.html` (`collect_split_payment` + `PaymentForm`) with **Full cash** and **Split: Cash + Online** presets that record the offline portion and immediately generate a Razorpay test checkout link in one flow.
+- Added 3 regression tests (79 total tests: 77 passed on SQLite, 2 PostgreSQL-only).
+
+## 2026-11-29 — Real-time reliability, gateway cancel/reconcile & choice-list search
+- Added office cancellation/unlocking for pending or stuck (`creating`/`reconcile`) online payment attempts (`cancel_online_attempt` + `/i/<slug>/online/<token>/cancel/`), and surfaced `creating`/`reconcile` states on the invoice page so staff are not shown a blocked cash form without context.
+- Separated public payment portal live-search throttling (60/15m) from strict phone-verification throttling (10/15m), deduplicated identical live queries in `static/app.js`, and added proxy-aware `_client_ip` (honoring `X-Forwarded-For` only when `TRUST_PROXY=1`).
+- Hardened person, batch, and waiver integrity in `save_record`: blocked deactivating lead teachers or batches with future sessions, blocked changing `Person.kind` when a `BillingSchedule` or `Attendance` record exists, and blocked moving `joined_on` past an existing `BillingWaiver`.
+- Added live client-side search/find filters (`data-choice-filter`) above the toggle lists for **Batches** (Add/Edit person) and **Other teachers** / **Enrolled students** (Add/Edit batch).
+- Added 5 regression tests and updated throttling coverage (76 total tests: 74 passed, 2 PostgreSQL-only skipped on SQLite).
+
 ## 2026-11-29 — Faster fee collection
 - Student fee accounts now show batch membership, joining date, billing terms, paid/pending history and a direct Collect fee action for unpaid bills.
 - Added a dated, reasoned pre-billing tuition waiver for an agreed joining concession; corrected billing-term locking after a waiver or invoice.

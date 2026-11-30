@@ -11,6 +11,7 @@ class Institute(models.Model):
     name = models.CharField(max_length=120)
     slug = models.SlugField(unique=True)
     person_code_prefix = models.CharField(max_length=8, default='CD')
+    require_admin_payment_confirmation = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.name
 
@@ -28,11 +29,13 @@ class Subscription(models.Model):
     plan = models.CharField(max_length=20, choices=PLANS, default='starter')
     status = models.CharField(max_length=20, choices=[('trial', 'Trial'), ('active', 'Active'), ('past_due', 'Past due'), ('cancelled', 'Cancelled')], default='trial')
     valid_until = models.DateField()
+    custom_student_limit = models.PositiveIntegerField(null=True, blank=True)
+    offered_note = models.CharField(max_length=240, blank=True)
     sandbox = models.BooleanField(default=True)
     @property
     def writable(self): return self.status in ('trial', 'active') and self.valid_until >= timezone.localdate()
     @property
-    def student_limit(self): return {'starter': 100, 'growth': 500, 'scale': 2000}[self.plan]
+    def student_limit(self): return self.custom_student_limit or {'starter': 100, 'growth': 500, 'scale': 2000}[self.plan]
 
 class TenantModel(models.Model):
     institute = models.ForeignKey(Institute, on_delete=models.CASCADE)
@@ -203,12 +206,17 @@ class Invoice(TenantModel):
         if self.billing_schedule_id and (not self.period_start or not self.period_end or self.period_end < self.period_start):
             raise ValidationError('A scheduled invoice needs a valid billing period.')
     @property
-    def paid(self): return sum((p.amount for p in self.payments.all()), Decimal('0'))
+    def paid(self): return sum((p.amount for p in self.payments.all() if p.status == 'confirmed'), Decimal('0'))
+    @property
+    def pending_confirmation_amount(self): return sum((p.amount for p in self.payments.all() if p.status == 'pending_confirmation'), Decimal('0'))
     @property
     def balance(self): return self.amount - self.paid
     @property
+    def available_balance(self): return self.amount - self.paid - self.pending_confirmation_amount
+    @property
     def state(self):
         if self.balance == 0: return 'Paid'
+        if self.pending_confirmation_amount > 0 and self.available_balance == 0: return 'Pending confirmation'
         if self.due_date < timezone.localdate(): return 'Overdue'
         return 'Part paid' if self.paid else 'Open'
     @property
@@ -216,13 +224,17 @@ class Invoice(TenantModel):
 
 class Payment(TenantModel):
     METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway'), ('gateway_test', 'Test gateway')]
+    STATUSES = [('confirmed', 'Confirmed'), ('pending_confirmation', 'Pending admin confirmation'), ('rejected', 'Rejected')]
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     method = models.CharField(max_length=16, choices=METHODS)
+    status = models.CharField(max_length=24, choices=STATUSES, default='confirmed')
     reference = models.CharField(max_length=120, blank=True)
     idempotency_key = models.UUIDField(default=uuid.uuid4, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='confirmed_payments')
+    confirmed_at = models.DateTimeField(null=True, blank=True)
     class Meta:
         ordering = ['-created_at']
         constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='payment_positive')]

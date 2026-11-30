@@ -1,0 +1,74 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div><h1>{{ batch.name }}</h1>
+    <p class="muted">{{ batch.course }} · Lead teacher: {{ batch.teacher.name }} · {{ student_rows|length }} enrolled student(s)</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">Back to fees</a>
+    <a class="button secondary" href="{% url 'batches' tenant.slug %}">View batch roster</a>
+  </div>
+</div>
+
+<section class="stats" aria-label="Batch fee totals">
+  <div class="stat"><span>Total billed</span><strong><em>₹</em>{{ batch_billed|floatformat:0 }}</strong><small>Across enrolled students</small></div>
+  <div class="stat accent"><span>Confirmed collected</span><strong><em>₹</em>{{ batch_collected|floatformat:0 }}</strong><small>{{ collection_pct }}% collection rate</small></div>
+  <div class="stat"><span>Pending balance</span><strong><em>₹</em>{{ batch_pending|floatformat:0 }}</strong><small>Includes overdue &amp; open bills</small></div>
+  <div class="stat"><span>Students enrolled</span><strong>{{ student_rows|length }}</strong><small>{% if batch.active %}Active batch{% else %}Inactive batch{% endif %}</small></div>
+</section>
+
+<section class="panel spaced">
+  <div class="panel-heading"><h2>Student-wise fee breakdown</h2><span class="muted">Amounts reflect each student's overall fee account</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Student</th><th>Schedule</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Pending</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for row in student_rows %}
+        <tr>
+          <td>
+            <a href="{% url 'student_fees' tenant.slug row.student.pk %}"><strong>{{ row.student.name }}</strong></a>
+            <small>{{ row.student.code }}{% if row.student.guardian %} · {{ row.student.guardian }}{% endif %}{% if row.student.phone %} · {{ row.student.phone }}{% endif %}</small>
+          </td>
+          <td>{% if row.schedule %}₹{{ row.schedule.amount|floatformat:0 }} / {{ row.schedule.get_interval_months_display }}{% else %}<span class="muted">Not set</span>{% endif %}</td>
+          <td class="num">₹{{ row.billed|floatformat:2 }}</td>
+          <td class="num">₹{{ row.paid|floatformat:2 }}</td>
+          <td class="num">{% if row.pending > 0 %}<strong>₹{{ row.pending|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}{% if row.pending_conf > 0 %}<small class="muted">₹{{ row.pending_conf|floatformat:2 }} awaiting admin</small>{% endif %}</td>
+          <td><span class="badge {% if row.status == 'Overdue' or row.status == 'Pending confirmation' %}warning{% elif row.status == 'Paid' %}success{% elif row.status == 'No bills' %}neutral{% endif %}">{{ row.status }}</span></td>
+          <td>
+            <div class="actions">
+              {% if row.next_unpaid %}<a class="button" href="{% url 'invoice' tenant.slug row.next_unpaid.pk %}">Collect</a>{% endif %}
+              <a class="button secondary" href="{% url 'student_fees' tenant.slug row.student.pk %}">Account</a>
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="empty">No students enrolled in this batch yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel spaced">
+  <h2>Invoices for students in {{ batch.name }}</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Invoice / Student</th><th>Due date</th><th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for i in invoices %}
+        <tr>
+          <td><a href="{% url 'invoice' tenant.slug i.pk %}"><strong>{{ i.number }}</strong></a><small>{{ i.student.name }} · {{ i.description }}</small></td>
+          <td>{{ i.due_date|date:'d M Y' }}</td>
+          <td class="num">₹{{ i.amount|floatformat:2 }}</td>
+          <td class="num">₹{{ i.paid|floatformat:2 }}</td>
+          <td class="num">{% if i.balance > 0 %}<strong>₹{{ i.balance|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}</td>
+          <td><span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span></td>
+          <td>{% if i.available_balance > 0 %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="subtle-link" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="empty">No invoices recorded for students in this batch yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

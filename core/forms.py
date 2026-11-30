@@ -183,10 +183,19 @@ class BillingWaiverForm(forms.ModelForm):
         labels = {'starts_on': 'Waive fees from', 'ends_on': 'Through', 'reason': 'Reason agreed with the student or guardian'}
 
 class PaymentForm(forms.Form):
-    amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=.01)
-    method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] not in ('sandbox', 'gateway_test')])
+    amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=0, label='Offline / cash amount (INR)')
+    method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] not in ('sandbox', 'gateway_test')], label='Offline method')
     reference = forms.CharField(max_length=120, required=False, help_text='Required for transfers, UPI and cleared cheques.')
+    online_amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, required=False, label='Online gateway balance (INR)', help_text='Optional: leave blank for offline-only, or enter the remaining amount to generate a Razorpay test checkout link.')
+    hold_for_confirmation = forms.BooleanField(required=False, label='Hold offline entry for centre admin confirmation', help_text='Requires the centre owner to confirm before an official receipt is issued.')
     idempotency_key = forms.UUIDField(widget=forms.HiddenInput)
+    def clean(self):
+        data = super().clean()
+        amount = data.get('amount')
+        online = data.get('online_amount')
+        if amount is not None and amount == 0 and not online:
+            self.add_error('amount', 'Enter a positive offline amount or an online gateway amount.')
+        return data
 
 class GatewaySetupForm(forms.Form):
     key_id = forms.CharField(max_length=120, label='Razorpay test key ID')
@@ -236,7 +245,7 @@ class AttendanceDisplayForm(forms.ModelForm):
         labels = {'show_photo': 'Photo', 'show_code': 'Centre code', 'show_kind': 'Person type', 'show_school_roll': 'School / college roll', 'show_guardian': 'Guardian', 'show_phone': 'Phone'}
 
 class PublicFeeSearchForm(forms.Form):
-    query = forms.CharField(min_length=2, max_length=120, label='Student, guardian, centre/school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.')
+    query = forms.CharField(min_length=2, max_length=120, label='Student, guardian, centre/school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.', widget=forms.TextInput(attrs={'type': 'search', 'placeholder': 'Search by student name, roll code, guardian or phone...'}))
 
 class PublicFeeVerifyForm(forms.Form):
     student_id = forms.IntegerField(widget=forms.HiddenInput)
@@ -269,3 +278,26 @@ class AnnouncementDraftForm(forms.Form):
         try: whatsapp_digits(person.phone)
         except forms.ValidationError: raise forms.ValidationError('This person needs a valid phone number before opening WhatsApp.')
         return person
+
+class PlatformProvisionForm(forms.Form):
+    institute_name = forms.CharField(max_length=120, label='Institute / branch name')
+    code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, initial='CD', label='Code prefix')
+    owner_username = forms.CharField(max_length=150, label='Owner username')
+    owner_email = forms.EmailField(required=False, label='Owner email')
+    password = forms.CharField(max_length=128, required=False, widget=forms.PasswordInput(render_value=False), label='Preferred password', help_text='At least 8 characters for a new owner. Leave blank when adding a branch to an existing owner.')
+    add_branch = forms.BooleanField(required=False, label='Add branch to existing owner username')
+    plan = forms.ChoiceField(choices=Subscription.PLANS, initial='starter')
+    custom_student_limit = forms.IntegerField(min_value=1, max_value=100000, required=False, label='Custom student limit (optional)', help_text='Leave blank to use the selected plan limit.')
+    offered_note = forms.CharField(max_length=240, required=False, label='Offered plan terms / price note', help_text='Shown on the institute’s Subscription page, e.g. ₹499/month · Founding centre.')
+    days = forms.IntegerField(min_value=1, max_value=3650, initial=30, label='Validity (days)')
+
+class PlatformSubscriptionForm(forms.ModelForm):
+    class Meta:
+        model = Subscription
+        fields = ['plan', 'status', 'valid_until', 'custom_student_limit', 'offered_note']
+        widgets = {'valid_until': forms.DateInput(attrs={'type': 'date'})}
+        labels = {'custom_student_limit': 'Custom student limit (optional)', 'offered_note': 'Offered plan terms / price note'}
+
+class PlatformPasswordResetForm(forms.Form):
+    username = forms.CharField(max_length=150, label='Username')
+    new_password = forms.CharField(min_length=8, max_length=128, widget=forms.PasswordInput(render_value=False), label='New password')

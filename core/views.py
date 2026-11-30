@@ -26,17 +26,24 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, record_payment, record_prebilling_waiver, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, record_payment, confirm_payment, reject_payment, collect_split_payment, record_prebilling_waiver, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import encrypt_secret, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat
 
+def _client_ip(request):
+    if os.getenv('TRUST_PROXY') == '1':
+        forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+        if forwarded:
+            return forwarded.split(',')[0].strip() or 'unknown'
+    return request.META.get('REMOTE_ADDR', 'unknown')
+
 class ThrottledLoginView(LoginView):
     template_name = 'registration/login.html'
     def post(self, request, *args, **kwargs):
-        self.throttle_key = f'login:{request.META.get("REMOTE_ADDR", "unknown")}'
+        self.throttle_key = f'login:{_client_ip(request)}'
         if cache.get(self.throttle_key, 0) >= 10:
             return HttpResponse('Too many sign-in attempts. Try again in 15 minutes.', status=429)
         return super().post(request, *args, **kwargs)
@@ -47,12 +54,226 @@ class ThrottledLoginView(LoginView):
         cache.delete(self.throttle_key)
         return super().form_valid(form)
 
+class PlatformLoginView(ThrottledLoginView):
+    template_name = 'core/platform_login.html'
+    def get_success_url(self):
+        return reverse('platform')
+    def form_valid(self, form):
+        user = form.get_user()
+        if not user.is_superuser:
+            form.add_error(None, 'This sign-in is reserved for CentreDesk platform operators.')
+            return self.form_invalid(form)
+        return super().form_valid(form)
+
 def health(request): return HttpResponse('ok', content_type='text/plain')
+
+POLICY_CONTENT = {
+    'terms': (
+        'Terms and Conditions',
+        [
+            'CentreDesk provides multi-tenant institute management and fee-ledger software to educational centres.',
+            'Each institute is responsible for the accuracy of student records, fee schedules, receipts, and tax compliance.',
+            'Fees paid through a centre payment portal go directly to that centre’s configured payment gateway account.',
+        ],
+    ),
+    'privacy': (
+        'Privacy Policy',
+        [
+            'CentreDesk collects only the operational records entered by the institute (names, roll codes, guardian contacts, attendance, and fee ledger entries).',
+            'Student photos and contact details are restricted to authenticated institute staff or phone-verified fee lookups.',
+            'Payment card and UPI credentials are processed directly on Razorpay’s hosted checkout; CentreDesk does not store card or UPI PINs.',
+        ],
+    ),
+    'shipping': (
+        'Shipping and Delivery Policy',
+        [
+            'CentreDesk is a digital cloud software and fee-collection platform. No physical goods are shipped.',
+            'Institute workspace access and digital payment receipts are delivered immediately online upon confirmation.',
+        ],
+    ),
+    'refunds': (
+        'Cancellation and Refunds Policy',
+        [
+            'Tuition and coaching fee refunds are governed by the respective institute’s policy. Contact the institute directly for fee disputes or adjustments.',
+            'Approved online payment refunds are processed back to the original payment method within 5–7 business days.',
+            'Software subscription cancellations take effect at the end of the current billing period.',
+        ],
+    ),
+    'contact': (
+        'Contact Us',
+        [
+            'For platform support, institute onboarding, or billing inquiries, contact the CentreDesk operator.',
+        ],
+    ),
+}
+
+def policy_page(request, page):
+    if page not in POLICY_CONTENT:
+        raise Http404
+    title, paragraphs = POLICY_CONTENT[page]
+    return render(request, 'core/policy.html', {
+        'title': title,
+        'page_key': page,
+        'paragraphs': paragraphs,
+        'support_email': os.getenv('SUPPORT_EMAIL', 'support@centredesk.in'),
+        'support_phone': os.getenv('SUPPORT_PHONE', '+91 90000 00000'),
+        'business_address': os.getenv('BUSINESS_ADDRESS', 'Hyderabad, Telangana, India'),
+    })
 
 @login_required
 def home(request):
     memberships = Membership.objects.filter(user=request.user).select_related('institute')
     return render(request, 'core/home.html', {'memberships': memberships, 'title': 'Your workspace'})
+
+@login_required(login_url='/platform/login/')
+def platform(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    provision_form = PlatformProvisionForm(request.POST if request.POST.get('action') == 'provision' else None)
+    reset_form = PlatformPasswordResetForm(request.POST if request.POST.get('action') == 'reset_password' else None)
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'provision' and provision_form.is_valid():
+            cd = provision_form.cleaned_data
+            try:
+                tenant, owner_user = provision_institute_for_owner(
+                    institute_name=cd['institute_name'],
+                    owner_username=cd['owner_username'],
+                    owner_email=cd['owner_email'],
+                    password=cd['password'],
+                    code_prefix=cd['code_prefix'],
+                    plan=cd['plan'],
+                    days=cd['days'],
+                    add_branch=cd['add_branch'],
+                    custom_student_limit=cd.get('custom_student_limit'),
+                    offered_note=cd.get('offered_note') or '',
+                )
+                cred_note = f' Username: {owner_user.username}' + (f' · Password: {cd["password"]}' if cd['password'] else ' (existing owner account)')
+                messages.success(request, f'Provisioned {tenant.name} (/i/{tenant.slug}/).{cred_note}')
+                return redirect('platform_institute_detail', pk=tenant.pk)
+            except ValidationError as error:
+                provision_form.add_error(None, '; '.join(error.messages))
+        elif action == 'reset_password' and reset_form.is_valid():
+            target = User.objects.filter(username=reset_form.cleaned_data['username'].strip()).first()
+            if not target:
+                reset_form.add_error('username', 'No user found with that username.')
+            else:
+                target.set_password(reset_form.cleaned_data['new_password'])
+                target.save(update_fields=['password'])
+                messages.success(request, f'Password updated for {target.username} · New password: {reset_form.cleaned_data["new_password"]}')
+                return redirect('platform')
+        elif action == 'extend_sub':
+            inst = get_object_or_404(Institute, pk=request.POST.get('institute_id'))
+            sub = inst.subscription
+            plan = request.POST.get('plan', sub.plan)
+            if plan in dict(Subscription.PLANS):
+                sub.plan = plan
+            sub.status = 'active'
+            sub.sandbox = False
+            sub.valid_until = max(sub.valid_until, timezone.localdate()) + timedelta(days=30)
+            sub.save()
+            audit(inst, request.user, 'subscription extended by operator', sub)
+            messages.success(request, f'Extended {inst.name} ({sub.get_plan_display()}) through {sub.valid_until}.')
+            return redirect('platform')
+    institutes = list(Institute.objects.select_related('subscription').prefetch_related('membership_set__user').order_by('-created_at'))
+    rows = []
+    for inst in institutes:
+        owners = [m.user.username for m in inst.membership_set.all() if m.role == 'owner']
+        people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_jpeg'))
+        active_students = sum(1 for p in people if p.kind == 'student' and p.active)
+        photo_bytes = sum(len(p.photo_jpeg) for p in people if p.photo_jpeg)
+        rows.append({
+            'institute': inst,
+            'owners': owners,
+            'active_students': active_students,
+            'total_people': len(people),
+            'team_count': inst.membership_set.count(),
+            'photo_kb': round(photo_bytes / 1024, 1),
+        })
+    return render(request, 'core/platform.html', {
+        'title': 'Platform operator',
+        'rows': rows,
+        'provision_form': provision_form,
+        'reset_form': reset_form,
+        'plans': Subscription.PLANS,
+    })
+
+@login_required(login_url='/platform/login/')
+def platform_institute_detail(request, pk):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    inst = get_object_or_404(Institute.objects.select_related('subscription'), pk=pk)
+    sub = inst.subscription
+    sub_form = PlatformSubscriptionForm(request.POST if request.POST.get('action') == 'save_subscription' else None, instance=sub)
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'save_subscription' and sub_form.is_valid():
+            obj = sub_form.save(commit=False)
+            obj.sandbox = False
+            obj.save()
+            audit(inst, request.user, 'subscription updated by operator', obj)
+            messages.success(request, f'Subscription updated for {inst.name}.')
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'reset_member_password':
+            target = get_object_or_404(User, pk=request.POST.get('user_id'), membership__institute=inst)
+            new_pw = (request.POST.get('new_password') or '').strip()
+            if len(new_pw) < 8:
+                messages.error(request, 'Password must be at least 8 characters.')
+            else:
+                target.set_password(new_pw)
+                target.save(update_fields=['password'])
+                messages.success(request, f'Password updated for {target.username} · New password: {new_pw}')
+                return redirect('platform_institute_detail', pk=inst.pk)
+    people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_jpeg', 'whatsapp_opt_in'))
+    photo_bytes = sum(len(p.photo_jpeg) for p in people if p.photo_jpeg)
+    photo_count = sum(1 for p in people if p.photo_jpeg)
+    invoices = list(Invoice.objects.filter(institute=inst).prefetch_related('payments'))
+    total_billed = sum((i.amount for i in invoices), Decimal('0'))
+    total_collected = sum((i.paid for i in invoices), Decimal('0'))
+    total_pending = sum((i.balance for i in invoices), Decimal('0'))
+    memberships = list(Membership.objects.filter(institute=inst).select_related('user').order_by('role', 'user__username'))
+    gateway = PaymentGatewayConnection.objects.filter(institute=inst, provider='razorpay').first()
+    whatsapp = WhatsAppConnection.objects.filter(institute=inst).first()
+    counts = {
+        'active_students': sum(1 for p in people if p.kind == 'student' and p.active),
+        'inactive_students': sum(1 for p in people if p.kind == 'student' and not p.active),
+        'teachers': sum(1 for p in people if p.kind == 'teacher'),
+        'staff': sum(1 for p in people if p.kind == 'staff'),
+        'total_people': len(people),
+        'batches_active': Batch.objects.filter(institute=inst, active=True).count(),
+        'batches_inactive': Batch.objects.filter(institute=inst, active=False).count(),
+        'sessions': ClassSession.objects.filter(institute=inst).count(),
+        'attendance': Attendance.objects.filter(institute=inst).count(),
+        'invoices': len(invoices),
+        'payments_confirmed': Payment.objects.filter(institute=inst, status='confirmed').count(),
+        'payments_pending': Payment.objects.filter(institute=inst, status='pending_confirmation').count(),
+        'online_attempts': OnlinePaymentAttempt.objects.filter(institute=inst).count(),
+        'audit_events': AuditEvent.objects.filter(institute=inst).count(),
+        'whatsapp_opt_in': sum(1 for p in people if p.whatsapp_opt_in),
+    }
+    total_rows = sum(counts[k] for k in ('total_people', 'batches_active', 'batches_inactive', 'sessions', 'attendance', 'invoices', 'payments_confirmed', 'payments_pending', 'online_attempts', 'audit_events')) + len(memberships)
+    return render(request, 'core/platform_institute.html', {
+        'title': f'Platform · {inst.name}',
+        'inst': inst,
+        'sub': sub,
+        'sub_form': sub_form,
+        'counts': counts,
+        'photo_count': photo_count,
+        'photo_kb': round(photo_bytes / 1024, 1),
+        'photo_mb': round(photo_bytes / (1024 * 1024), 2),
+        'total_rows': total_rows,
+        'total_billed': total_billed,
+        'total_collected': total_collected,
+        'total_pending': total_pending,
+        'memberships': memberships,
+        'gateway': gateway,
+        'whatsapp': whatsapp,
+        'recent_audits': AuditEvent.objects.filter(institute=inst).select_related('actor')[:30],
+    })
 
 def signup(request):
     form = (InstituteForm if request.user.is_authenticated else SignupForm)(request.POST or None)
@@ -294,16 +515,191 @@ def attendance_history(request):
 
 @tenant_view('finance')
 def fees(request):
-    invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student').prefetch_related('payments'))
+    all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student').prefetch_related('payments'))
+    total_billed = sum((i.amount for i in all_invoices), Decimal('0'))
+    total_collected = sum((i.paid for i in all_invoices), Decimal('0'))
+    total_pending = sum((i.balance for i in all_invoices), Decimal('0'))
+    overdue_invoices = [i for i in all_invoices if i.state == 'Overdue']
+    overdue_amount = sum((i.balance for i in overdue_invoices), Decimal('0'))
+    cash_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method == 'cash'), Decimal('0'))
+    online_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method in ('gateway_test', 'sandbox')), Decimal('0'))
+    other_collected = total_collected - cash_collected - online_collected
+
+    student_totals = {}
+    for inv in all_invoices:
+        st = student_totals.setdefault(inv.student_id, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0})
+        st['billed'] += inv.amount
+        st['paid'] += inv.paid
+        st['pending'] += inv.balance
+        if inv.state == 'Overdue':
+            st['overdue'] += 1
+
+    batch_overview = []
+    for batch in Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('enrollments__student'):
+        s_ids = [e.student_id for e in batch.enrollments.all()]
+        billed = sum((student_totals.get(sid, {}).get('billed', Decimal('0')) for sid in s_ids), Decimal('0'))
+        collected = sum((student_totals.get(sid, {}).get('paid', Decimal('0')) for sid in s_ids), Decimal('0'))
+        pending = sum((student_totals.get(sid, {}).get('pending', Decimal('0')) for sid in s_ids), Decimal('0'))
+        pending_students = sum(1 for sid in s_ids if student_totals.get(sid, {}).get('pending', Decimal('0')) > 0)
+        paid_students = sum(1 for sid in s_ids if student_totals.get(sid, {}).get('billed', Decimal('0')) > 0 and student_totals.get(sid, {}).get('pending', Decimal('0')) == 0)
+        pct = round(collected * 100 / billed) if billed > 0 else 0
+        batch_overview.append({
+            'batch': batch,
+            'enrolled_count': len(s_ids),
+            'paid_students': paid_students,
+            'pending_students': pending_students,
+            'billed': billed,
+            'collected': collected,
+            'pending': pending,
+            'collection_pct': pct,
+        })
+
+    pending_confirmations = list(Payment.objects.filter(institute=request.tenant, status='pending_confirmation').select_related('invoice__student', 'recorded_by').order_by('-created_at'))
+    pending_conf_total = sum((p.amount for p in pending_confirmations), Decimal('0'))
+
+    invoices = all_invoices
     state = request.GET.get('state', '')
     q = request.GET.get('q', '').strip().lower()
-    if q: invoices = [i for i in invoices if q in i.student.name.lower() or q in i.number.lower()]
+    if q: invoices = [i for i in invoices if q in i.student.name.lower() or q in i.number.lower() or q in i.student.code.lower()]
     if state: invoices = [i for i in invoices if i.state == state]
     student_query = request.GET.get('student', '').strip()
     students = []
     if student_query:
-        students = list(Person.objects.filter(institute=request.tenant, kind='student').filter(Q(name__icontains=student_query) | Q(code__iexact=student_query) | Q(school_roll_number__iexact=student_query) | Q(guardian__icontains=student_query) | Q(father_name__icontains=student_query) | Q(phone__icontains=student_query)).defer('photo_jpeg').annotate(has_photo=Case(When(photo_jpeg__isnull=False, then=Value(True)), default=Value(False), output_field=BooleanField())).order_by('name')[:30])
-    return render(request, 'core/fees.html', {'title': 'Fees & payments', 'rows': invoices, 'q': q, 'state': state, 'states': ['Open', 'Part paid', 'Overdue', 'Paid'], 'student_query': student_query, 'students': students})
+        students = list(Person.objects.filter(institute=request.tenant, kind='student').filter(Q(name__icontains=student_query) | Q(code__iexact=student_query) | Q(school_roll_number__iexact=student_query) | Q(guardian__icontains=student_query) | Q(father_name__icontains=student_query) | Q(phone__icontains=student_query)).prefetch_related('enrollments__batch').defer('photo_jpeg').annotate(has_photo=Case(When(photo_jpeg__isnull=False, then=Value(True)), default=Value(False), output_field=BooleanField())).order_by('name')[:30])
+        for person in students:
+            person.batch_names = [e.batch.name for e in person.enrollments.all()]
+            st = student_totals.get(person.pk, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0})
+            person.fee_billed = st['billed']
+            person.fee_paid = st['paid']
+            person.fee_pending = st['pending']
+            if st['billed'] == 0:
+                person.fee_status = 'No bills'
+            elif st['pending'] == 0:
+                person.fee_status = 'Paid'
+            elif st['overdue'] > 0:
+                person.fee_status = 'Overdue'
+            elif st['paid'] > 0:
+                person.fee_status = 'Part paid'
+            else:
+                person.fee_status = 'Pending'
+    return render(request, 'core/fees.html', {
+        'title': 'Fees & payments',
+        'rows': invoices, 'q': q, 'state': state,
+        'states': ['Open', 'Part paid', 'Pending confirmation', 'Overdue', 'Paid'],
+        'student_query': student_query, 'students': students,
+        'total_billed': total_billed, 'total_collected': total_collected, 'total_pending': total_pending,
+        'overdue_count': len(overdue_invoices), 'overdue_amount': overdue_amount,
+        'cash_collected': cash_collected, 'online_collected': online_collected, 'other_collected': other_collected,
+        'batch_overview': batch_overview,
+        'pending_confirmations': pending_confirmations, 'pending_conf_total': pending_conf_total,
+        'is_owner': request.membership.role == 'owner',
+    })
+
+@tenant_view('finance')
+def batch_fees(request, pk):
+    batch = get_object_or_404(Batch.objects.select_related('teacher'), pk=pk, institute=request.tenant)
+    enrollments = list(Enrollment.objects.filter(institute=request.tenant, batch=batch).select_related('student').order_by('student__name'))
+    student_ids = [e.student_id for e in enrollments]
+    schedules = {s.student_id: s for s in BillingSchedule.objects.filter(institute=request.tenant, student_id__in=student_ids)}
+    invoices = list(Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids).select_related('student').prefetch_related('payments'))
+    by_student = {}
+    for inv in invoices:
+        by_student.setdefault(inv.student_id, []).append(inv)
+    student_rows = []
+    batch_billed = Decimal('0')
+    batch_collected = Decimal('0')
+    batch_pending = Decimal('0')
+    for e in enrollments:
+        s = e.student
+        s_invs = by_student.get(s.pk, [])
+        billed = sum((i.amount for i in s_invs), Decimal('0'))
+        paid = sum((i.paid for i in s_invs), Decimal('0'))
+        pending = sum((i.balance for i in s_invs), Decimal('0'))
+        pending_conf = sum((i.pending_confirmation_amount for i in s_invs), Decimal('0'))
+        overdue_cnt = sum(1 for i in s_invs if i.state == 'Overdue')
+        if not s_invs:
+            status = 'No bills'
+        elif pending == 0:
+            status = 'Paid'
+        elif pending_conf > 0 and pending == pending_conf:
+            status = 'Pending confirmation'
+        elif overdue_cnt > 0:
+            status = 'Overdue'
+        elif paid > 0:
+            status = 'Part paid'
+        else:
+            status = 'Open'
+        batch_billed += billed
+        batch_collected += paid
+        batch_pending += pending
+        next_unpaid = next((i for i in reversed(s_invs) if i.available_balance > 0), None)
+        student_rows.append({
+            'student': s,
+            'schedule': schedules.get(s.pk),
+            'billed': billed, 'paid': paid, 'pending': pending,
+            'pending_conf': pending_conf, 'status': status,
+            'invoice_count': len(s_invs), 'next_unpaid': next_unpaid,
+        })
+    collection_pct = round(batch_collected * 100 / batch_billed) if batch_billed > 0 else 0
+    return render(request, 'core/batch_fees.html', {
+        'title': f'Fees · {batch.name}',
+        'batch': batch,
+        'student_rows': student_rows,
+        'invoices': invoices,
+        'batch_billed': batch_billed,
+        'batch_collected': batch_collected,
+        'batch_pending': batch_pending,
+        'collection_pct': collection_pct,
+    })
+
+@require_POST
+@tenant_view('finance')
+def toggle_admin_confirmation(request):
+    if request.membership.role != 'owner':
+        raise PermissionDenied
+    try:
+        with transaction.atomic():
+            lock_writable(request.tenant)
+            request.tenant.require_admin_payment_confirmation = not request.tenant.require_admin_payment_confirmation
+            request.tenant.save(update_fields=['require_admin_payment_confirmation'])
+            audit(request.tenant, request.user, 'admin payment confirmation toggled', request.tenant)
+        state_label = 'enabled' if request.tenant.require_admin_payment_confirmation else 'disabled'
+        messages.success(request, f'Centre admin confirmation for staff offline collections is now {state_label}.')
+    except ValidationError as error:
+        messages.error(request, '; '.join(error.messages))
+    return redirect('fees', slug=request.tenant.slug)
+
+@require_POST
+@tenant_view('finance')
+def confirm_payment_view(request, pk):
+    if request.membership.role != 'owner':
+        raise PermissionDenied
+    p = get_object_or_404(Payment, pk=pk, institute=request.tenant)
+    try:
+        confirm_payment(request.tenant, request.user, p.pk)
+        messages.success(request, f'Payment {p.number} confirmed. Official receipt is ready.')
+    except ValidationError as error:
+        messages.error(request, '; '.join(error.messages))
+    next_url = request.POST.get('next')
+    if next_url == 'invoice':
+        return redirect('invoice', slug=request.tenant.slug, pk=p.invoice_id)
+    return redirect('fees', slug=request.tenant.slug)
+
+@require_POST
+@tenant_view('finance')
+def reject_payment_view(request, pk):
+    if request.membership.role != 'owner':
+        raise PermissionDenied
+    p = get_object_or_404(Payment, pk=pk, institute=request.tenant)
+    try:
+        reject_payment(request.tenant, request.user, p.pk)
+        messages.info(request, f'Pending entry {p.number} rejected. Invoice balance released.')
+    except ValidationError as error:
+        messages.error(request, '; '.join(error.messages))
+    next_url = request.POST.get('next')
+    if next_url == 'invoice':
+        return redirect('invoice', slug=request.tenant.slug, pk=p.invoice_id)
+    return redirect('fees', slug=request.tenant.slug)
 
 @tenant_view('finance')
 def student_fees(request, pk):
@@ -422,6 +818,9 @@ def office_online_qr(request, token):
 @tenant_view('finance')
 def verify_office_online(request, token):
     attempt = get_object_or_404(OnlinePaymentAttempt, token=token, institute=request.tenant, status__in=['pending', 'paid', 'reconcile'])
+    if not attempt.provider_link_id:
+        messages.warning(request, 'No Razorpay payment link was recorded for this attempt. Cancel it to unlock the invoice.')
+        return redirect('office_online_status', slug=request.tenant.slug, token=token)
     try:
         payment = settle_online_attempt(attempt.connection, attempt, f'manual:{attempt.token.hex}')
         if payment: messages.success(request, 'Provider-confirmed test payment recorded.')
@@ -434,11 +833,26 @@ def verify_office_online(request, token):
     return redirect('office_online_status', slug=request.tenant.slug, token=token)
 
 @require_POST
+@tenant_view('finance')
+def cancel_office_online(request, token):
+    attempt = get_object_or_404(OnlinePaymentAttempt, token=token, institute=request.tenant)
+    try:
+        payment = cancel_online_attempt(request.tenant, request.user, attempt.token)
+        if payment:
+            messages.success(request, 'The provider already captured this payment. Receipt recorded.')
+            return redirect('receipt', slug=request.tenant.slug, pk=payment.pk)
+        messages.info(request, 'Online payment request cancelled. The invoice is available again.')
+        return redirect('invoice', slug=request.tenant.slug, pk=attempt.invoice_id)
+    except ValidationError as error:
+        messages.warning(request, '; '.join(error.messages))
+        return redirect('office_online_status', slug=request.tenant.slug, token=token)
+
+@require_POST
 @never_cache
 def start_public_online(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
-    student = _verified_public_student(request, institute, pk)
-    key = f'public-gateway-start:{institute.pk}:{student.pk}:{request.META.get("REMOTE_ADDR", "unknown")}'
+    student = _public_student(institute, pk)
+    key = f'public-gateway-start:{institute.pk}:{student.pk}:{_client_ip(request)}'
     if cache.get(key, 0) >= 5: return HttpResponse('Too many payment requests. Try again later.', status=429)
     try: invoice_id = int(request.POST.get('invoice_id', ''))
     except ValueError: raise Http404
@@ -456,7 +870,7 @@ def start_public_online(request, slug, pk):
 @never_cache
 def public_online_status(request, slug, pk, token):
     institute = get_object_or_404(Institute, slug=slug)
-    student = _verified_public_student(request, institute, pk)
+    student = _public_student(institute, pk)
     attempt = get_object_or_404(OnlinePaymentAttempt.objects.select_related('invoice__student', 'payment'), token=token, institute=institute, invoice__student=student, source='public')
     return _private_portal_response(request, 'core/online_status.html', {'title': 'Online payment status', 'attempt': attempt, 'public': True, 'institute': institute})
 
@@ -464,11 +878,14 @@ def public_online_status(request, slug, pk, token):
 @never_cache
 def verify_public_online(request, slug, pk, token):
     institute = get_object_or_404(Institute, slug=slug)
-    student = _verified_public_student(request, institute, pk)
+    student = _public_student(institute, pk)
     attempt = get_object_or_404(OnlinePaymentAttempt, token=token, institute=institute, invoice__student=student, source='public', status__in=['pending', 'paid', 'reconcile'])
-    key = f'public-gateway-check:{institute.pk}:{attempt.pk}:{request.META.get("REMOTE_ADDR", "unknown")}'
+    key = f'public-gateway-check:{institute.pk}:{attempt.pk}:{_client_ip(request)}'
     if cache.get(key, 0) >= 5: return HttpResponse('Too many status checks. Try again later.', status=429)
     cache.set(key, cache.get(key, 0) + 1, 300)
+    if not attempt.provider_link_id:
+        messages.warning(request, 'This payment request could not be completed. Ask the centre to clear it.')
+        return redirect('public_online_status', slug=slug, pk=student.pk, token=token)
     try:
         payment = settle_online_attempt(attempt.connection, attempt, f'manual:{attempt.token.hex}')
         if payment: messages.success(request, 'Provider-confirmed test payment recorded.')
@@ -521,26 +938,19 @@ def payment_qr(request):
 def payment_portal(request, slug):
     institute = get_object_or_404(Institute, slug=slug)
     connection = WhatsAppConnection.objects.filter(institute=institute, enabled=True).first()
-    form = PublicFeeSearchForm(request.POST or None) if request.POST.get('action') != 'verify' else PublicFeeSearchForm({'query': request.POST.get('query', '')})
+    form = PublicFeeSearchForm(request.POST or None)
     results = None
     error = None
     if request.method == 'POST':
-        key = f'public-fees:{institute.pk}:{request.META.get("REMOTE_ADDR", "unknown")}'
-        attempts = cache.get(key, 0)
-        if attempts >= 10:
+        ip = _client_ip(request)
+        search_key = f'public-fee-search:{institute.pk}:{ip}'
+        search_attempts = cache.get(search_key, 0)
+        if search_attempts >= 60:
             return HttpResponse('Too many lookups. Try again in 15 minutes.', status=429)
-        cache.set(key, attempts + 1, 900)
-        if request.POST.get('action') == 'verify':
-            verify = PublicFeeVerifyForm(request.POST)
-            if verify.is_valid():
-                student = Person.objects.filter(pk=verify.cleaned_data['student_id'], institute=institute, kind='student', active=True).only('id', 'phone').first()
-                if student and _indian_phone(verify.cleaned_data['phone']) and _indian_phone(verify.cleaned_data['phone']) == _indian_phone(student.phone):
-                    request.session['public_fee_access'] = {'institute_id': institute.pk, 'student_id': student.pk, 'until': int(timezone.now().timestamp()) + 900}
-                    return redirect('public_fee_profile', slug=slug, pk=student.pk)
-            error = 'The registered phone did not match this student. Check the details with the centre.'
+        cache.set(search_key, search_attempts + 1, 900)
         if form.is_valid():
             results = _public_student_matches(institute, form.cleaned_data['query'])
-    return _private_portal_response(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'results': results, 'error': error, 'searched_phone': form.cleaned_data['query'] if form.is_valid() and _indian_phone(form.cleaned_data['query']) else '', 'whatsapp_contact_url': click_to_chat(connection.phone) if connection else None})
+    return _private_portal_response(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'results': results, 'error': error, 'whatsapp_contact_url': click_to_chat(connection.phone) if connection else None})
 
 def _indian_phone(value):
     digits = ''.join(c for c in value if c.isdigit())
@@ -562,19 +972,16 @@ def _public_student_matches(institute, query):
 def _private_portal_response(request, template, context):
     response = render(request, template, context)
     response['X-Robots-Tag'] = 'noindex, nofollow'
-    response['Referrer-Policy'] = 'no-referrer'
+    response['Referrer-Policy'] = 'same-origin'
     return response
 
-def _verified_public_student(request, institute, pk):
-    access = request.session.get('public_fee_access', {})
-    if access.get('institute_id') != institute.pk or access.get('student_id') != pk or access.get('until', 0) < int(timezone.now().timestamp()):
-        raise Http404
+def _public_student(institute, pk):
     return get_object_or_404(Person, pk=pk, institute=institute, kind='student', active=True)
 
 @never_cache
 def public_fee_profile(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
-    student = _verified_public_student(request, institute, pk)
+    student = _public_student(institute, pk)
     invoices = list(Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments'))
     outstanding = sum((item.balance for item in invoices), Decimal('0'))
     paid = sum((item.paid for item in invoices), Decimal('0'))
@@ -586,7 +993,7 @@ def public_fee_profile(request, slug, pk):
 @never_cache
 def public_student_photo(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
-    student = _verified_public_student(request, institute, pk)
+    student = _public_student(institute, pk)
     if not student.photo_jpeg: raise Http404
     response = FileResponse(BytesIO(student.photo_jpeg), content_type='image/jpeg')
     response['X-Content-Type-Options'] = 'nosniff'
@@ -596,18 +1003,44 @@ def public_student_photo(request, slug, pk):
 
 @tenant_view('finance')
 def invoice(request, pk):
-    obj = get_object_or_404(Invoice, pk=pk, institute=request.tenant)
-    form = PaymentForm(request.POST or None, initial={'amount': obj.balance, 'method': 'cash', 'idempotency_key': uuid.uuid4()})
+    obj = get_object_or_404(Invoice.objects.select_related('student').prefetch_related('payments__recorded_by', 'payments__confirmed_by'), pk=pk, institute=request.tenant)
+    is_owner = request.membership.role == 'owner'
+    require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
+    form = PaymentForm(request.POST or None, initial={'amount': obj.available_balance, 'method': 'cash', 'idempotency_key': uuid.uuid4()})
     if request.method == 'POST' and form.is_valid():
         try:
-            p = record_payment(request.tenant, request.user, obj.pk, form.cleaned_data['amount'], form.cleaned_data['method'], form.cleaned_data['reference'], form.cleaned_data['idempotency_key'])
-        except ValidationError as e: form.add_error(None, '; '.join(e.messages))
+            hold = bool(form.cleaned_data.get('hold_for_confirmation')) or require_admin_conf
+            online_amt = form.cleaned_data.get('online_amount') or Decimal('0')
+            p, attempt = collect_split_payment(
+                request.tenant, request.user, obj.pk,
+                form.cleaned_data['amount'], online_amt,
+                form.cleaned_data['method'], form.cleaned_data['reference'],
+                form.cleaned_data['idempotency_key'], require_confirmation=hold,
+            )
+        except ValidationError as e:
+            form.add_error(None, '; '.join(e.messages))
         else:
-            messages.success(request, 'Payment recorded. Receipt is ready.')
+            if attempt:
+                msg = 'Offline portion recorded' + (' (pending admin confirmation)' if p and p.status == 'pending_confirmation' else '') + '; online checkout link created.' if p else 'Online checkout link created.'
+                messages.success(request, msg)
+                return redirect('office_online_status', slug=request.tenant.slug, token=attempt.token)
+            if p.status == 'pending_confirmation':
+                messages.info(request, 'Offline collection submitted for centre admin confirmation.')
+            else:
+                messages.success(request, 'Payment recorded. Receipt is ready.')
             return redirect('receipt', slug=request.tenant.slug, pk=p.pk)
     connection = PaymentGatewayConnection.objects.filter(institute=request.tenant, provider='razorpay', enabled=True).first()
-    pending = OnlinePaymentAttempt.objects.filter(institute=request.tenant, invoice=obj, status='pending').first()
-    return render(request, 'core/invoice.html', {'title': obj.number, 'invoice': obj, 'form': form, 'sandbox_key': uuid.uuid4(), 'gateway_available': bool(settings.SANDBOX_ENABLED and gateway_ready(connection)), 'pending_online': pending})
+    pending = OnlinePaymentAttempt.objects.filter(institute=request.tenant, invoice=obj, status__in=['creating', 'pending', 'reconcile']).first()
+    pending_confirmations = [p for p in obj.payments.all() if p.status == 'pending_confirmation']
+    return render(request, 'core/invoice.html', {
+        'title': obj.number, 'invoice': obj, 'form': form,
+        'sandbox_key': uuid.uuid4(),
+        'gateway_available': bool(settings.SANDBOX_ENABLED and gateway_ready(connection)),
+        'pending_online': pending,
+        'pending_confirmations': pending_confirmations,
+        'is_owner': is_owner,
+        'require_admin_conf': require_admin_conf,
+    })
 
 @require_POST
 @tenant_view('finance')

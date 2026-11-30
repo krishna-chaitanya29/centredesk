@@ -1,5 +1,15 @@
 # Architecture decisions
 
+## ADR-020 — Batch-wise fee breakdown, split cash+online & controlled admin confirmation (accepted 2026-11-29)
+- **Batch-wise fee overview**: `fees` aggregates student fee totals per batch and links to `/i/<slug>/fees/batch/<pk>/` for student-by-student billing/collection details. Amounts still reflect each student's overall fee account (no per-batch invoice attribution).
+- **Controlled confirmation**: `Institute.require_admin_payment_confirmation` (owner-toggled) and per-entry `hold_for_confirmation` route offline collections into `Payment.status = 'pending_confirmation'`. Pending entries reserve `Invoice.available_balance` to prevent double-collection, but do not increment `Invoice.paid` or issue an official printable receipt until the centre owner confirms (`confirm_payment`) or releases (`reject_payment`).
+- **Unified split collection**: `collect_split_payment` records the offline cash/bank/UPI portion atomically first, then invokes `create_online_attempt` for the online gateway remainder so staff can handle cash + online in a single submission.
+
+## ADR-019 — Online attempt cancellation, separated public throttling & record invariants (accepted 2026-11-29)
+- **Gateway recovery & cancellation**: When `create_payment_link` fails or a `pending` Razorpay link is abandoned, the invoice stays locked while `creating`, `pending`, or `reconcile` attempts exist. Office finance users can now see any blocking attempt directly on the invoice page and cancel/unlock it via `/i/<slug>/online/<token>/cancel/` (which first checks for captured payment, then calls Razorpay's `/cancel` endpoint when a `provider_link_id` exists, or clears an unlinked `creating`/`reconcile` attempt).
+- **Public portal throttling**: Live search (`action=search`) uses a separate 60/15m per-IP bucket so keystroke-triggered searches do not exhaust the strict 10/15m phone-verification (`action=verify`) brute-force limit. `_client_ip` reads `X-Forwarded-For` only when `TRUST_PROXY=1`.
+- **Person/batch/waiver consistency**: Deactivating a batch or a lead teacher with active future sessions is rejected, changing `Person.kind` is blocked when `BillingSchedule` or `Attendance` exists, and moving `joined_on` past an existing `BillingWaiver` is rejected.
+
 ## ADR-018 — Track joining tuition concessions separately (accepted 2026-11-29)
 The billing schedule starts on the first month the centre agrees to charge. If a student joins earlier and the centre waives tuition for the joining days, finance staff records a dated, reasoned pre-billing waiver against that schedule. This is an immutable UI record, not a zero-amount invoice or a payment. It must fall between the joining date and first billing month, and is limited to one record per schedule. A one-off admission/materials invoice can still exist during those dates; the waiver never cancels it. After any invoice or waiver, the schedule's first month and interval are locked. Amount changes affect only future generated invoices. Mid-period prorating, credit notes and post-billing concessions need a separate ledger design.
 

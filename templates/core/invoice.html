@@ -1,1 +1,85 @@
-{% extends 'base.html' %}{% block content %}<div class="page-heading"><div><p class="eyebrow">FEE INVOICE</p><h1>{{ invoice.number }}</h1><p class="muted"><a href="{% url 'student_fees' tenant.slug invoice.student.pk %}">{{ invoice.student.name }} · {{ invoice.student.code }} — view full fee account</a></p></div><a href="{% url 'fees' tenant.slug %}" class="button secondary">Back to ledger</a></div><div class="dashboard-grid"><section class="panel"><div class="panel-heading"><h2>{{ invoice.description }}</h2><span class="badge">{{ invoice.state }}</span></div><dl class="details"><div><dt>Invoice amount</dt><dd>₹{{ invoice.amount|floatformat:2 }}</dd></div><div><dt>Due date</dt><dd>{{ invoice.due_date|date:'d M Y' }}</dd></div><div><dt>Recorded payments</dt><dd>₹{{ invoice.paid|floatformat:2 }}</dd></div><div class="total"><dt>Outstanding</dt><dd>₹{{ invoice.balance|floatformat:2 }}</dd></div></dl><h3>Payment history</h3>{% for p in invoice.payments.all %}<a class="compact-row" href="{% url 'receipt' tenant.slug p.pk %}"><span>{{ p.number }}<small>{{ p.get_method_display }} · {{ p.created_at|date:'d M Y' }}</small></span><strong>₹{{ p.amount|floatformat:2 }}</strong></a>{% empty %}<p class="muted">No payments recorded yet.</p>{% endfor %}</section><section class="panel"><h2>Collect fee at the centre</h2><p class="muted">For full cash, keep the amount shown and Cash selected. For part cash, enter only the amount received. Record cash first, then create a test online link for the remaining balance. Other manual methods are for funds already received or cleared.</p>{% if invoice.balance > 0 %}{% if pending_online %}<div class="notice warning">An online payment is pending. Confirm or reconcile it before recording more cash.</div><a class="button secondary full" href="{% url 'office_online_status' tenant.slug pending_online.token %}">View online payment status</a>{% else %}<form method="post">{% csrf_token %}{% include 'core/form_fields.html' %}<button class="button full">Record received amount & create receipt</button></form>{% if gateway_available %}<div class="sandbox-box"><strong>Razorpay test checkout</strong><p>For cash plus online, record the received cash first. Then enter the remaining online amount. A test QR/link is not a receipt; wait for signed confirmation.</p><form method="post" action="{% url 'start_office_online' tenant.slug invoice.pk %}">{% csrf_token %}<label for="online-amount">Online amount (INR)</label><input id="online-amount" name="amount" type="number" min="1" max="{{ invoice.balance }}" step="0.01" value="{{ invoice.balance }}" required><button class="button secondary full">Create test checkout QR</button></form></div>{% endif %}{% endif %}{% if sandbox_enabled and not pending_online %}<div class="sandbox-box"><strong>Developer sandbox</strong><p>Simulate full balance payment. No real money moves; this creates a labeled sandbox receipt.</p><form method="post" action="{% url 'sandbox_payment' tenant.slug invoice.pk %}">{% csrf_token %}<input type="hidden" name="key" value="{{ sandbox_key }}"><button class="button secondary full">Simulate gateway success</button></form></div>{% endif %}{% else %}<div class="notice success">This invoice is fully paid.</div>{% if form.errors %}{{ form.errors }}{% endif %}{% endif %}</section></div>{% endblock %}
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div><h1>{{ invoice.number }}</h1>
+    <p class="muted"><a href="{% url 'student_fees' tenant.slug invoice.student.pk %}">{{ invoice.student.name }} · {{ invoice.student.code }} — view full fee account</a></p>
+  </div>
+  <a href="{% url 'fees' tenant.slug %}" class="button secondary">Back to ledger</a>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <div class="panel-heading"><h2>{{ invoice.description }}</h2><span class="badge {% if invoice.state == 'Overdue' or invoice.state == 'Pending confirmation' %}warning{% elif invoice.state == 'Paid' %}success{% endif %}">{{ invoice.state }}</span></div>
+    <dl class="details">
+      <div><dt>Invoice amount</dt><dd>₹{{ invoice.amount|floatformat:2 }}</dd></div>
+      <div><dt>Due date</dt><dd>{{ invoice.due_date|date:'d M Y' }}</dd></div>
+      <div><dt>Confirmed payments</dt><dd>₹{{ invoice.paid|floatformat:2 }}</dd></div>
+      {% if invoice.pending_confirmation_amount > 0 %}<div><dt>Awaiting admin confirmation</dt><dd>₹{{ invoice.pending_confirmation_amount|floatformat:2 }}</dd></div>{% endif %}
+      <div class="total"><dt>Available to collect</dt><dd>₹{{ invoice.available_balance|floatformat:2 }}</dd></div>
+    </dl>
+
+    {% if pending_confirmations %}
+    <div class="notice warning spaced">
+      <strong>{{ pending_confirmations|length }} offline entry awaiting centre admin confirmation.</strong>
+      {% for p in pending_confirmations %}
+      <div class="compact-row">
+        <span><a href="{% url 'receipt' tenant.slug p.pk %}">{{ p.number }}</a> · {{ p.get_method_display }} · ₹{{ p.amount|floatformat:2 }} <small>by {{ p.recorded_by.username|default:'Staff' }}</small></span>
+        {% if is_owner %}
+        <div class="actions">
+          <form method="post" action="{% url 'confirm_payment' tenant.slug p.pk %}"><input type="hidden" name="next" value="invoice">{% csrf_token %}<button class="button">Confirm</button></form>
+          <form method="post" action="{% url 'reject_payment' tenant.slug p.pk %}" data-confirm="Reject this pending entry?"><input type="hidden" name="next" value="invoice">{% csrf_token %}<button class="button secondary">Reject</button></form>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <h3>Payment history</h3>
+    {% for p in invoice.payments.all %}
+    <a class="compact-row" href="{% url 'receipt' tenant.slug p.pk %}">
+      <span>{{ p.number }} <span class="badge {% if p.status == 'pending_confirmation' %}warning{% elif p.status == 'rejected' %}neutral{% endif %}">{{ p.get_status_display }}</span><small>{{ p.get_method_display }} · {{ p.created_at|date:'d M Y' }}{% if p.confirmed_by %} · confirmed by {{ p.confirmed_by.username }}{% endif %}</small></span>
+      <strong>₹{{ p.amount|floatformat:2 }}</strong>
+    </a>
+    {% empty %}
+    <p class="muted">No payments recorded yet.</p>
+    {% endfor %}
+  </section>
+
+  <section class="panel">
+    <h2>Collect fee at the centre</h2>
+    {% if invoice.available_balance > 0 %}
+      {% if pending_online %}
+        <div class="notice warning">An online payment request ({{ pending_online.get_status_display }}) is in progress. Confirm, check status, or cancel it before recording more cash.</div>
+        <a class="button secondary full" href="{% url 'office_online_status' tenant.slug pending_online.token %}">View online payment status</a>
+      {% else %}
+        {% if require_admin_conf %}
+        <div class="notice"><strong>Controlled confirmation active:</strong> Offline collections you record will be held for centre owner confirmation before an official receipt is issued.</div>
+        {% endif %}
+        <div class="actions spaced" data-fee-presets data-balance="{{ invoice.available_balance }}">
+          <button type="button" class="button secondary" data-preset="full-cash">Full cash (₹{{ invoice.available_balance|floatformat:2 }})</button>
+          {% if gateway_available %}<button type="button" class="button secondary" data-preset="split">Split: Cash + Online</button>{% endif %}
+        </div>
+        <form method="post" class="spaced" id="invoice-collect-form">
+          {% csrf_token %}
+          {% include 'core/form_fields.html' %}
+          <button class="button full">Record collection &amp; continue</button>
+        </form>
+        {% if gateway_available %}
+        <div class="sandbox-box">
+          <strong>Online-only Razorpay test checkout</strong>
+          <p>Create a Razorpay test link/QR for up to ₹{{ invoice.available_balance|floatformat:2 }} without recording cash first.</p>
+          <form method="post" action="{% url 'start_office_online' tenant.slug invoice.pk %}">{% csrf_token %}<label for="online-amount">Online amount (INR)</label><input id="online-amount" name="amount" type="number" min="1" max="{{ invoice.available_balance }}" step="0.01" value="{{ invoice.available_balance }}" required><button class="button secondary full">Create test checkout QR</button></form>
+        </div>
+        {% endif %}
+      {% endif %}
+      {% if sandbox_enabled and not pending_online %}
+      <div class="sandbox-box"><strong>Developer sandbox</strong><p>Simulate full balance payment. No real money moves; this creates a labeled sandbox receipt.</p><form method="post" action="{% url 'sandbox_payment' tenant.slug invoice.pk %}"><input type="hidden" name="key" value="{{ sandbox_key }}">{% csrf_token %}<button class="button secondary full">Simulate gateway success</button></form></div>
+      {% endif %}
+    {% elif invoice.balance == 0 %}
+      <div class="notice success">This invoice is fully paid.</div>
+    {% else %}
+      <div class="notice warning">Remaining balance is awaiting centre admin confirmation above.</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

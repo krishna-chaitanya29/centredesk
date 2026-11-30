@@ -70,6 +70,38 @@ document.getElementById('copy-payment-link')?.addEventListener('click', async ev
   } catch { event.currentTarget.textContent = 'Select and copy the link above'; }
 });
 document.getElementById('print-receipt')?.addEventListener('click', () => window.print());
+const feePresets = document.querySelector('[data-fee-presets]');
+if (feePresets) {
+  const balance = parseFloat(feePresets.dataset.balance || '0');
+  const collectForm = document.getElementById('invoice-collect-form');
+  const amountInput = collectForm?.querySelector('input[name="amount"]');
+  const onlineInput = collectForm?.querySelector('input[name="online_amount"]');
+  const methodSelect = collectForm?.querySelector('select[name="method"]');
+  let splitMode = false;
+  feePresets.querySelector('[data-preset="full-cash"]')?.addEventListener('click', () => {
+    splitMode = false;
+    if (amountInput) amountInput.value = balance.toFixed(2);
+    if (onlineInput) onlineInput.value = '';
+    if (methodSelect) methodSelect.value = 'cash';
+  });
+  feePresets.querySelector('[data-preset="split"]')?.addEventListener('click', () => {
+    splitMode = true;
+    if (methodSelect) methodSelect.value = 'cash';
+    if (amountInput) {
+      const half = Math.floor(balance * 50) / 100;
+      amountInput.value = half > 0 ? half.toFixed(2) : '0.00';
+      if (onlineInput) onlineInput.value = Math.max(1, balance - parseFloat(amountInput.value || '0')).toFixed(2);
+      amountInput.focus();
+      amountInput.select();
+    }
+  });
+  amountInput?.addEventListener('input', () => {
+    if (!splitMode || !onlineInput) return;
+    const cash = parseFloat(amountInput.value || '0');
+    const rem = balance - (Number.isFinite(cash) ? cash : 0);
+    onlineInput.value = rem >= 1 ? rem.toFixed(2) : '';
+  });
+}
 const personKind = document.getElementById('id_kind');
 const updatePersonFields = () => {
   if (!personKind || !document.querySelector('[data-student-field]')) return;
@@ -81,14 +113,35 @@ const updatePersonFields = () => {
 personKind?.addEventListener('change', updatePersonFields);
 updatePersonFields();
 const leadTeacher = document.getElementById('id_teacher');
+const filterChoiceList = fieldset => {
+  const input = fieldset.querySelector('[data-choice-filter]');
+  const query = (input?.value || '').trim().toLocaleLowerCase();
+  let visible = 0;
+  fieldset.querySelectorAll('.choice-row').forEach(row => {
+    const isLead = row.dataset.leadHidden === 'true';
+    const text = (row.querySelector('.choice-row-text')?.textContent || '').toLocaleLowerCase();
+    const match = !isLead && (!query || text.includes(query));
+    row.hidden = !match;
+    if (match) visible += 1;
+  });
+  const empty = fieldset.querySelector('.choice-filter-empty');
+  if (empty) empty.hidden = visible > 0 || fieldset.querySelectorAll('.choice-row').length === 0;
+};
+document.querySelectorAll('[data-choice-filter]').forEach(input => {
+  const fieldset = input.closest('.choice-field');
+  if (fieldset) input.addEventListener('input', () => filterChoiceList(fieldset));
+});
 const updateAdditionalTeachers = () => {
   if (!leadTeacher) return;
   document.querySelectorAll('input[name="additional_teachers"]').forEach(choice => {
     const isLead = choice.value === leadTeacher.value;
     if (isLead) choice.checked = false;
     choice.disabled = isLead;
-    choice.closest('.choice-row').hidden = isLead;
+    const row = choice.closest('.choice-row');
+    if (row) row.dataset.leadHidden = String(isLead);
   });
+  const fieldset = leadTeacher.form?.querySelector('input[name="additional_teachers"]')?.closest('.choice-field');
+  if (fieldset) filterChoiceList(fieldset);
 };
 leadTeacher?.addEventListener('change', updateAdditionalTeachers);
 updateAdditionalTeachers();
@@ -128,12 +181,17 @@ if (publicSearch && window.fetch) {
   const target = document.getElementById('public-live-results');
   let timer;
   let pending;
-  const refresh = async () => {
-    if (field.value.trim().length < 2) {
+  let lastQuery = '';
+  const refresh = async (force = false) => {
+    const current = field.value.trim();
+    if (current.length < 2) {
       pending?.abort();
+      lastQuery = '';
       target.textContent = 'Enter at least 2 characters to search.';
       return;
     }
+    if (!force && current === lastQuery) return;
+    lastQuery = current;
     pending?.abort();
     pending = new AbortController();
     target.setAttribute('aria-busy', 'true');
@@ -149,6 +207,6 @@ if (publicSearch && window.fetch) {
       if (error.name !== 'AbortError') target.textContent = error.message;
     } finally { target.removeAttribute('aria-busy'); }
   };
-  publicSearch.addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); refresh(); });
+  publicSearch.addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); refresh(true); });
   field?.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 450); });
 }

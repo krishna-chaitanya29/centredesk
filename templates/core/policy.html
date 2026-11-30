@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div><h1>{{ title }}</h1>
+  </div>
+  <a class="button secondary" href="{% url 'home' %}">Back</a>
+</div>
+<section class="panel">
+  {% for text in paragraphs %}<p>{{ text }}</p>{% endfor %}
+  {% if page_key == 'contact' %}
+  <dl class="details spaced">
+    <div><dt>Support email</dt><dd>{{ support_email }}</dd></div>
+    <div><dt>Phone / WhatsApp</dt><dd>{{ support_phone }}</dd></div>
+    <div><dt>Address</dt><dd>{{ business_address }}</dd></div>
+  </dl>
+  {% endif %}
+</section>
+{% endblock %}

@@ -87,3 +87,11 @@ def fetch_closed_link(connection, link_id, expected_amount, reference_id):
     result = _request(connection, 'GET', '/' + link_id)
     paise = int(Decimal(expected_amount) * 100)
     return (result.get('id'), result.get('amount'), result.get('amount_paid'), result.get('currency'), result.get('reference_id')) == (link_id, paise, 0, 'INR', reference_id) and result.get('status') in ('expired', 'cancelled')
+
+def cancel_payment_link(connection, link_id, expected_amount, reference_id):
+    if not re.fullmatch(r'plink_[A-Za-z0-9]+', link_id): raise ValidationError('Invalid payment link.')
+    if fetch_closed_link(connection, link_id, expected_amount, reference_id):
+        return True
+    result = _request(connection, 'POST', '/' + link_id + '/cancel', payload={})
+    paise = int(Decimal(expected_amount) * 100)
+    return (result.get('id'), result.get('amount'), result.get('amount_paid'), result.get('currency'), result.get('reference_id')) == (link_id, paise, 0, 'INR', reference_id) and result.get('status') in ('expired', 'cancelled')

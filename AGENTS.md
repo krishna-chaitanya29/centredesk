@@ -5,7 +5,7 @@
 2. Inspect the working tree before edits. Do not overwrite user changes or reset a database.
 3. Keep `PLAN.md` and `docs/HANDOFF.md` current as work proceeds. Record architectural changes in `DECISIONS.md` and meaningful changes in `CHANGELOG.md`.
 4. Distinguish implemented, tested, and planned. Never imply production readiness from local tests.
-5. For interface work, the repository includes `.agents/skills/impeccable/` and `.agents/skills/hallmark/`. Read their `SKILL.md` files when relevant, use their review guidance, and keep CentreDesk's product facts and security invariants in this file authoritative.
+5. For interface work, use only `.agents/skills/ui-ux-pro-max/SKILL.md`. Keep the existing CentreDesk UI and product facts as the source of truth; refine pages instead of generating a replacement design system. See `docs/DESIGN_AUDIT.md` for the page inventory and open design issues.
 
 ## Scope and architecture
 CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django templates provide responsive UI; Django ORM supports SQLite locally and PostgreSQL for deployment. The source of truth for permissions is `core/access.py`; transactional business writes are in `core/services.py`.

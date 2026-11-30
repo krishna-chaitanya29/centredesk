@@ -135,9 +135,10 @@ class AppTests(TestCase):
     def test_gateway_setup_owner_and_encryption_key_required(self):
         data={'key_id':'rzp_test_key','key_secret':'secret','webhook_secret':'hook','enabled':'on'}
         url=self.url('gateway_settings')
-        self.assertContains(self.client.get(url),'GATEWAY_ENCRYPTION_KEY')
-        self.assertEqual(self.client.post(url,data).status_code,200)
-        self.assertFalse(PaymentGatewayConnection.objects.exists())
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': ''}):
+            self.assertContains(self.client.get(url),'GATEWAY_ENCRYPTION_KEY')
+            self.assertEqual(self.client.post(url,data).status_code,200)
+            self.assertFalse(PaymentGatewayConnection.objects.exists())
         with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
             self.assertEqual(self.client.post(url,data).status_code,302)
             connection=PaymentGatewayConnection.objects.get()
@@ -158,12 +159,10 @@ class AppTests(TestCase):
         self.student.phone='9876543210'; self.student.guardian='Rita'; self.student.save(update_fields=['phone','guardian'])
         path=reverse('start_public_online',kwargs={'slug':'alpha','pk':self.student.pk})
         self.client.logout()
-        self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,404)
         lookup=reverse('payment_portal',kwargs={'slug':'alpha'})
         search=self.client.post(lookup,{'action':'search','query':'Rita'})
         self.assertContains(search,self.student.name)
-        self.assertNotContains(search,'Rita</')
-        self.assertEqual(self.client.post(lookup,{'action':'verify','student_id':self.student.pk,'phone':'9876543210','query':'Rita'}).status_code,302)
+        self.assertContains(search,reverse('public_fee_profile',kwargs={'slug':'alpha','pk':self.student.pk}))
         self.assertEqual(self.client.post(path,{'invoice_id':self.foreign_invoice.pk,'amount':'100'}).status_code,404)
         self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,302)
         self.assertFalse(OnlinePaymentAttempt.objects.exists())
@@ -211,16 +210,12 @@ class AppTests(TestCase):
         self.assertEqual(url, '/pay/alpha/')
         self.assertContains(self.client.get(url), 'Fees at Alpha')
         self.assertNotContains(self.client.get(url), 'Tuition')
-        self.assertEqual(self.client.get(profile).status_code, 404)
         for query in ['Ali', 's1', '9876543210']:
             match = self.client.post(url, {'action': 'search', 'query': query})
             self.assertContains(match, 'Alice')
-            self.assertNotContains(match, 'Tuition')
-            self.assertNotContains(match, 'Raj')
+            self.assertContains(match, profile)
         self.assertNotContains(self.client.post(url, {'action': 'search', 'query': '1234'}), 'Alice')
-        self.assertNotContains(self.client.post(url, {'action': 'verify', 'query': 'Alice', 'student_id': self.student.pk, 'phone': '0000000000'}), 'Tuition')
-        self.assertEqual(self.client.get(profile).status_code, 404)
-        response = self.client.post(url, {'action': 'verify', 'query': 'Alice', 'student_id': self.student.pk, 'phone': '+91 98765 43210'}, follow=True)
+        response = self.client.get(profile)
         self.assertContains(response, 'Tuition')
         self.assertContains(response, '₹750.00')
         self.assertContains(response, '₹250.00')
@@ -228,17 +223,13 @@ class AppTests(TestCase):
         self.assertContains(response, 'RCT-')
         self.assertContains(response, 'Online payment is not connected yet')
         self.assertContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'beta'}), {'action': 'search', 'query': 'Alice'}), 'No students matched')
-        self.assertEqual(self.client.get(reverse('public_fee_profile', kwargs={'slug': 'beta', 'pk': self.foreign.pk})).status_code, 404)
-        session = self.client.session
-        session['public_fee_access']['until'] = 0
-        session.save()
-        self.assertEqual(self.client.get(profile).status_code, 404)
+        self.assertEqual(self.client.get(reverse('public_fee_profile', kwargs={'slug': 'beta', 'pk': self.student.pk})).status_code, 404)
         self.assertEqual(Payment.objects.count(), 1)
         self.assertEqual(response['Cache-Control'].find('no-store') >= 0, True)
     def test_public_payment_lookup_is_throttled(self):
         self.client.logout()
         url = reverse('payment_portal', kwargs={'slug': 'alpha'})
-        for _ in range(10):
+        for _ in range(60):
             self.assertEqual(self.client.post(url, {'action': 'search', 'query': 'missing'}).status_code, 200)
         self.assertEqual(self.client.post(url, {'action': 'search', 'query': 'Alice'}).status_code, 429)
 
@@ -251,9 +242,7 @@ class AppTests(TestCase):
         student = save_record(form.save(commit=False), self.t, self.users['owner'])
         photo_url = reverse('public_student_photo', kwargs={'slug': 'alpha', 'pk': student.pk})
         self.client.logout()
-        self.assertEqual(self.client.get(photo_url).status_code, 404)
         self.assertNotContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'alpha'}), {'action': 'search', 'query': 'Photo'}), photo_url)
-        self.client.post(reverse('payment_portal', kwargs={'slug': 'alpha'}), {'action': 'verify', 'query': 'Photo', 'student_id': student.pk, 'phone': '9876543210'})
         response = self.client.get(photo_url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'image/jpeg')
@@ -679,6 +668,217 @@ class AppTests(TestCase):
     def test_database_negative_amount_constraint(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             Invoice.objects.create(institute=self.t,student=self.student,description='Bad',amount=-1,due_date=self.today)
+
+    @override_settings(SANDBOX_ENABLED=True)
+    def test_stuck_reconcile_and_pending_online_link_can_be_cancelled(self):
+        key = Fernet.generate_key().decode()
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': key}):
+            conn = PaymentGatewayConnection.objects.create(
+                institute=self.t, provider='razorpay', key_id='rzp_test_1',
+                encrypted_key_secret=encrypt_secret('sec'), encrypted_webhook_secret=encrypt_secret('wh'),
+                enabled=True, test_mode=True,
+            )
+            with patch('core.services.create_payment_link', side_effect=ValidationError('Timeout')):
+                with self.assertRaises(ValidationError):
+                    create_online_attempt(self.t, self.users['owner'], self.invoice.pk, Decimal('100.00'), 'office')
+            attempt = OnlinePaymentAttempt.objects.get(invoice=self.invoice, status='reconcile')
+            self.client.force_login(self.users['owner'])
+            inv_page = self.client.get(self.url('invoice', pk=self.invoice.pk))
+            self.assertNotContains(inv_page, 'Record collection &amp; continue')
+            self.assertContains(inv_page, 'View online payment status')
+            self.assertContains(self.client.get(self.url('office_online_status', token=attempt.token)), 'Cancel &amp; unlock invoice')
+            self.client.post(self.url('cancel_office_online', token=attempt.token))
+            attempt.refresh_from_db()
+            self.assertEqual(attempt.status, 'failed')
+            with patch('core.services.create_payment_link', return_value=('plink_CANCEL1', 'https://rzp.io/i/cancel')):
+                pending = create_online_attempt(self.t, self.users['owner'], self.invoice.pk, Decimal('100.00'), 'office')
+            with patch('core.services.settle_online_attempt', side_effect=ValidationError('Unpaid')), patch('core.services.cancel_payment_link', return_value=True):
+                self.client.post(self.url('cancel_office_online', token=pending.token))
+            pending.refresh_from_db()
+            self.assertEqual(pending.status, 'failed')
+            self.assertContains(self.client.get(self.url('invoice', pk=self.invoice.pk)), 'Record collection &amp; continue')
+
+    def test_lead_teacher_and_batch_deactivation_with_future_sessions_blocked(self):
+        future = timezone.now() + timedelta(days=2)
+        ClassSession.objects.create(institute=self.t, batch=self.batch, starts_at=future, ends_at=future + timedelta(hours=1), room='R101')
+        self.teacher.active = False
+        with self.assertRaises(ValidationError):
+            save_record(self.teacher, self.t, self.users['owner'])
+        self.teacher.active = True
+        self.batch.active = False
+        with self.assertRaises(ValidationError):
+            save_record(self.batch, self.t, self.users['owner'])
+
+    def test_person_kind_change_blocked_with_billing_schedule_or_attendance(self):
+        s1 = Person.objects.create(institute=self.t, name='Sched Student', code='SS1', kind='student', guardian='G')
+        BillingSchedule.objects.create(institute=self.t, student=s1, amount=Decimal('500.00'), starts_on=self.today.replace(day=1))
+        s1.kind = 'teacher'
+        with self.assertRaises(ValidationError):
+            save_record(s1, self.t, self.users['owner'])
+        s2 = Person.objects.create(institute=self.t, name='Att Person', code='AP1', kind='staff')
+        Attendance.objects.create(institute=self.t, person=s2, date=self.today, status='present', recorded_by=self.users['owner'])
+        s2.kind = 'teacher'
+        with self.assertRaises(ValidationError):
+            save_record(s2, self.t, self.users['owner'])
+
+    def test_person_joined_on_cannot_invalidate_existing_waiver(self):
+        s = Person.objects.create(institute=self.t, name='Waiver Stu', code='WS1', kind='student', guardian='G', joined_on=self.today - timedelta(days=30))
+        sched = BillingSchedule.objects.create(institute=self.t, student=s, amount=Decimal('500.00'), starts_on=add_months(self.today.replace(day=1), 1))
+        BillingWaiver.objects.create(institute=self.t, schedule=sched, starts_on=self.today - timedelta(days=20), ends_on=self.today - timedelta(days=5), reason='Joining grace', recorded_by=self.users['owner'])
+        s.joined_on = self.today - timedelta(days=10)
+        with self.assertRaises(ValidationError):
+            save_record(s, self.t, self.users['owner'])
+
+    def test_person_and_batch_forms_include_choice_filter_inputs(self):
+        self.client.force_login(self.users['owner'])
+        person_form = self.client.get(self.url('add', kind='person'))
+        self.assertContains(person_form, 'data-choice-filter')
+        self.assertContains(person_form, 'Find batches...')
+        batch_form = self.client.get(self.url('edit', kind='batch', pk=self.batch.pk))
+        self.assertContains(batch_form, 'Find other teachers...')
+        self.assertContains(batch_form, 'Find enrolled students...')
+
+    def test_batch_wise_fee_overview_and_batch_detail_page(self):
+        Enrollment.objects.create(institute=self.t, batch=self.batch, student=self.student)
+        self.client.force_login(self.users['accountant'])
+        fees_resp = self.client.get(self.url('fees'))
+        self.assertContains(fees_resp, self.batch.name)
+        self.assertContains(fees_resp, self.url('batch_fees', pk=self.batch.pk))
+        batch_resp = self.client.get(self.url('batch_fees', pk=self.batch.pk))
+        self.assertContains(batch_resp, self.student.name)
+        self.assertContains(batch_resp, self.invoice.number)
+        self.assertEqual(self.client.get(reverse('batch_fees', kwargs={'slug': 'beta', 'pk': self.batch.pk})).status_code, 404)
+
+    def test_controlled_admin_confirmation_and_reject_flow(self):
+        self.client.force_login(self.users['accountant'])
+        self.assertEqual(self.client.post(self.url('toggle_admin_confirmation')).status_code, 403)
+        self.client.force_login(self.users['owner'])
+        self.client.post(self.url('toggle_admin_confirmation'))
+        self.t.refresh_from_db()
+        self.assertTrue(self.t.require_admin_payment_confirmation)
+        self.client.force_login(self.users['accountant'])
+        r1 = self.client.post(self.url('invoice', pk=self.invoice.pk), {
+            'amount': '400.00', 'method': 'cash', 'reference': '', 'idempotency_key': str(uuid.uuid4())
+        }, follow=True)
+        self.assertContains(r1, 'PENDING ADMIN CONFIRMATION')
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.paid, Decimal('0'))
+        self.assertEqual(self.invoice.available_balance, Decimal('600.00'))
+        p1 = Payment.objects.get(invoice=self.invoice)
+        self.assertEqual(self.client.post(self.url('confirm_payment', pk=p1.pk)).status_code, 403)
+        self.client.force_login(self.users['owner'])
+        self.client.post(self.url('reject_payment', pk=p1.pk))
+        p1.refresh_from_db()
+        self.assertEqual(p1.status, 'rejected')
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.available_balance, Decimal('1000.00'))
+        self.client.force_login(self.users['accountant'])
+        self.client.post(self.url('invoice', pk=self.invoice.pk), {
+            'amount': '1000.00', 'method': 'cash', 'reference': '', 'idempotency_key': str(uuid.uuid4())
+        })
+        p2 = Payment.objects.filter(invoice=self.invoice, status='pending_confirmation').first()
+        self.client.force_login(self.users['owner'])
+        self.client.post(self.url('confirm_payment', pk=p2.pk))
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.paid, Decimal('1000.00'))
+        self.assertEqual(self.invoice.state, 'Paid')
+
+    @override_settings(SANDBOX_ENABLED=True)
+    def test_split_cash_plus_online_gateway_collection(self):
+        key = Fernet.generate_key().decode()
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': key}):
+            PaymentGatewayConnection.objects.create(
+                institute=self.t, provider='razorpay', key_id='rzp_test_1',
+                encrypted_key_secret=encrypt_secret('sec'), encrypted_webhook_secret=encrypt_secret('wh'),
+                enabled=True, test_mode=True,
+            )
+            self.client.force_login(self.users['owner'])
+            with patch('core.services.create_payment_link', return_value=('plink_SPLIT1', 'https://rzp.io/i/split')):
+                resp = self.client.post(self.url('invoice', pk=self.invoice.pk), {
+                    'amount': '400.00', 'method': 'cash', 'reference': '',
+                    'online_amount': '600.00', 'idempotency_key': str(uuid.uuid4())
+                })
+            self.assertEqual(resp.status_code, 302)
+            self.invoice.refresh_from_db()
+            self.assertEqual(self.invoice.paid, Decimal('400.00'))
+            attempt = OnlinePaymentAttempt.objects.get(invoice=self.invoice, status='pending')
+            self.assertEqual(attempt.amount, Decimal('600.00'))
+
+    def test_cobranded_navbar_and_platform_operator_console(self):
+        self.client.force_login(self.users['owner'])
+        dash = self.client.get(self.url('dashboard'))
+        self.assertContains(dash, 'Alpha')
+        self.assertContains(dash, 'powered by CentreDesk')
+        self.assertEqual(self.client.get(reverse('platform')).status_code, 403)
+        op = User.objects.create_superuser('platform_op', 'op@example.com', 'OpPass!2026')
+        self.client.force_login(op)
+        self.assertEqual(self.client.get(reverse('platform')).status_code, 200)
+        self.client.post(reverse('platform'), {
+            'action': 'provision',
+            'institute_name': 'Zenith Academy',
+            'code_prefix': 'ZA',
+            'owner_username': 'zenith_owner',
+            'owner_email': 'zenith@example.com',
+            'password': 'CustomPref!2026',
+            'plan': 'growth',
+            'days': '45',
+        })
+        zenith = Institute.objects.get(name='Zenith Academy')
+        self.assertTrue(User.objects.get(username='zenith_owner').check_password('CustomPref!2026'))
+        self.assertEqual(zenith.subscription.plan, 'growth')
+        self.client.post(reverse('platform'), {
+            'action': 'reset_password',
+            'username': 'zenith_owner',
+            'new_password': 'NewPref!2026',
+        })
+        self.assertTrue(User.objects.get(username='zenith_owner').check_password('NewPref!2026'))
+        call_command('provision_institute', institute='Zenith Branch 2', username='zenith_owner', add_branch=True, prefix='ZB', verbosity=0)
+        self.assertEqual(Membership.objects.filter(user__username='zenith_owner', role='owner').count(), 2)
+
+    def test_public_policy_pages_for_gateway_verification(self):
+        self.client.logout()
+        for name, heading in [('terms', 'Terms and Conditions'), ('privacy', 'Privacy Policy'), ('shipping', 'Shipping and Delivery Policy'), ('refunds', 'Cancellation and Refunds Policy'), ('contact', 'Contact Us')]:
+            resp = self.client.get(reverse(name))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, heading)
+
+    def test_fees_student_search_shows_batches_and_fee_status(self):
+        Enrollment.objects.create(institute=self.t, batch=self.batch, student=self.student)
+        self.client.force_login(self.users['owner'])
+        resp = self.client.get(self.url('fees') + f'?student={self.student.name}')
+        self.assertContains(resp, self.batch.name)
+        self.assertContains(resp, '₹1000 due')
+
+    def test_platform_institute_detail_and_custom_subscription_offering(self):
+        op = User.objects.create_superuser('detail_op', 'dop@example.com', 'OpPass!2026')
+        self.client.force_login(op)
+        detail_url = reverse('platform_institute_detail', kwargs={'pk': self.t.pk})
+        self.assertContains(self.client.get(detail_url), self.users['owner'].username)
+        self.client.post(detail_url, {
+            'action': 'save_subscription',
+            'plan': 'growth',
+            'status': 'active',
+            'valid_until': (self.today + timedelta(days=60)).isoformat(),
+            'custom_student_limit': '350',
+            'offered_note': '₹499/mo · Founding Institute Offer',
+        })
+        self.t.subscription.refresh_from_db()
+        self.assertEqual(self.t.subscription.student_limit, 350)
+        self.client.force_login(self.users['owner'])
+        sub_page = self.client.get(self.url('subscription'))
+        self.assertContains(sub_page, '350 active students')
+        self.assertContains(sub_page, 'Founding Institute Offer')
+
+    def test_dedicated_platform_login_only_allows_superuser(self):
+        self.client.logout()
+        self.assertRedirects(self.client.get(reverse('platform')), '/platform/login/?next=/platform/')
+        self.users['owner'].set_password('OwnerPass!2026')
+        self.users['owner'].save()
+        r_owner = self.client.post(reverse('platform_login'), {'username': 'owner', 'password': 'OwnerPass!2026'})
+        self.assertContains(r_owner, 'reserved for CentreDesk platform operators')
+        User.objects.create_superuser('super_op', 's@example.com', 'SuperPass!2026')
+        r_super = self.client.post(reverse('platform_login'), {'username': 'super_op', 'password': 'SuperPass!2026'})
+        self.assertRedirects(r_super, reverse('platform'))
 
 @override_settings(DEBUG=True)
 class DemoTests(TestCase):

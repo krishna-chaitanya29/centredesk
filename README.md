@@ -111,7 +111,7 @@ Nothing external is required after installing dependencies for basic local opera
 - `docs/ARCHITECTURE.md`: data flow and extension points.
 - `docs/WHATSAPP.md`: optional manual setup, cost tradeoffs and automation backlog.
 - `docs/PAYMENT_GATEWAYS.md`: office/public fee collection flow, test connection, provider research and limits.
-- `.agents/skills/impeccable/` and `.agents/skills/hallmark/`: third-party interface review skills for future coding agents; each has its own instructions and licence.
+- `.agents/skills/ui-ux-pro-max/`: the interface review skill for future coding agents. Use it to refine existing screens without replacing CentreDesk's established UI.
 - `config/`: settings, routes and WSGI entry point.
 - `core/`: models, forms, permissions, services, views, tests and migrations.
 - `templates/`, `static/`: responsive UI and print styles.

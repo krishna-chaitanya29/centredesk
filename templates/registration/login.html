@@ -1,1 +1,13 @@
-{% extends 'base.html' %}{% block content %}<div class="auth-layout"><section class="auth-intro"><p class="eyebrow">LESS ADMIN. MORE LEARNING.</p><h1>A clear view of<br>your institute.</h1><p>People, classes, attendance and fees.<br>One calm space to manage every day.</p><div class="intro-grid"><span>01<br><strong>Stay organized</strong></span><span>02<br><strong>Keep track</strong></span><span>03<br><strong>Grow together</strong></span></div></section><section class="panel auth-card"><h2>Welcome back</h2><p class="muted">Sign in to your CentreDesk workspace.</p><form method="post">{% csrf_token %}{% include 'core/form_fields.html' %}<input type="hidden" name="next" value="{{ next }}"><button class="button full">Sign in</button></form><p><a href="{% url 'password_reset' %}">Forgot password?</a></p><p class="muted">New institute? <a href="{% url 'signup' %}">Create a workspace</a></p></section></div>{% endblock %}
+{% extends 'base.html' %}{% block content %}
+<div class="auth-card panel">
+  <h1>Sign in to CentreDesk</h1>
+  <p class="muted">Enter your workspace credentials to continue.</p>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'core/form_fields.html' %}
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="button full">Sign in</button>
+  </form>
+  <p class="spaced muted">New institute? <a href="{% url 'signup' %}">Create a workspace</a> · <a href="{% url 'password_reset' %}">Forgot password?</a></p>
+</div>
+{% endblock %}

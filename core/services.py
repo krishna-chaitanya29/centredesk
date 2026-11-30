@@ -2,11 +2,14 @@
 from decimal import Decimal
 from datetime import date, timedelta
 import re
+import uuid
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from .models import Institute, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
-from .online_gateway import create_payment_link, fetch_paid_link, fetch_closed_link, gateway_ready
+from django.utils.text import slugify
+from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
+from .online_gateway import create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready
 
 def add_months(first, count):
     month = first.year * 12 + first.month - 1 + count
@@ -81,10 +84,18 @@ def save_record(obj, tenant, user, *, code_prefix=None):
         old = Batch.objects.get(pk=obj.pk, institute=tenant)
         if old.teacher_id != obj.teacher_id and old.sessions.filter(ends_at__gt=timezone.now()).exists():
             raise ValidationError('Remove future sessions before changing the batch teacher.')
+        if not obj.active and old.sessions.filter(ends_at__gt=timezone.now()).exists():
+            raise ValidationError('Remove future sessions before marking this batch inactive.')
     if isinstance(obj, Person) and not is_new:
         old = Person.objects.get(pk=obj.pk, institute=tenant)
-        if old.kind != obj.kind and (obj.enrollments.exists() or obj.teaching_batches.exists() or obj.additional_teaching_batches.exists() or obj.staff_batches.exists() or obj.invoices.exists()):
+        if old.kind != obj.kind and (obj.enrollments.exists() or obj.teaching_batches.exists() or obj.additional_teaching_batches.exists() or obj.staff_batches.exists() or obj.invoices.exists() or BillingSchedule.objects.filter(student=obj).exists() or Attendance.objects.filter(person=obj).exists()):
             raise ValidationError('A person with linked records cannot change type.')
+        if not obj.active and obj.teaching_batches.filter(active=True, sessions__ends_at__gt=timezone.now()).exists():
+            raise ValidationError('Reassign or remove future sessions on active batches before marking this lead teacher inactive.')
+        if obj.kind == 'student':
+            waiver = BillingWaiver.objects.filter(institute=tenant, schedule__student=obj).first()
+            if waiver and obj.joined_on and waiver.starts_on < obj.joined_on:
+                raise ValidationError('Joining date cannot be later than an existing pre-billing tuition waiver.')
     if isinstance(obj, Enrollment):
         if not obj.student.active or not obj.batch.active: raise ValidationError('Student and batch must be active.')
     obj.full_clean()
@@ -152,7 +163,7 @@ def sync_batch_students(batch, students, tenant, user):
         existing[student_id].delete()
 
 @transaction.atomic
-def record_payment(tenant, user, invoice_id, amount, method, reference, key):
+def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, require_confirmation=False):
     lock_writable(tenant)
     invoice = Invoice.objects.select_for_update().get(pk=invoice_id, institute=tenant)
     amount = Decimal(amount)
@@ -161,17 +172,64 @@ def record_payment(tenant, user, invoice_id, amount, method, reference, key):
         if (existing.institute_id, existing.invoice_id, existing.amount, existing.method, existing.reference) != (tenant.pk, invoice.pk, amount, method, reference):
             raise ValidationError('Payment submission key already used with different details.')
         return existing
-    if not amount.is_finite() or amount <= 0 or amount > invoice.balance:
-        raise ValidationError('Payment must be positive and cannot exceed the outstanding balance.')
+    if not amount.is_finite() or amount <= 0 or amount > invoice.available_balance:
+        raise ValidationError('Payment must be positive and cannot exceed the available outstanding balance.')
     if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
         raise ValidationError('An online payment is in progress. Confirm or reconcile it before recording another payment.')
     if method not in dict(Payment.METHODS): raise ValidationError('Invalid payment method.')
     if method != 'cash' and not reference.strip(): raise ValidationError('A transaction reference is required.')
-    payment = Payment(institute=tenant, invoice=invoice, amount=amount, method=method, reference=reference, idempotency_key=key, recorded_by=user)
+    status = 'pending_confirmation' if require_confirmation else 'confirmed'
+    confirmed_by = None if require_confirmation else user
+    confirmed_at = None if require_confirmation else timezone.now()
+    payment = Payment(institute=tenant, invoice=invoice, amount=amount, method=method, status=status, reference=reference, idempotency_key=key, recorded_by=user, confirmed_by=confirmed_by, confirmed_at=confirmed_at)
     payment.full_clean()
     payment.save()
-    audit(tenant, user, 'payment recorded', payment)
+    audit(tenant, user, 'payment submitted for admin confirmation' if require_confirmation else 'payment recorded', payment)
     return payment
+
+@transaction.atomic
+def confirm_payment(tenant, admin_user, payment_id):
+    lock_writable(tenant)
+    payment = Payment.objects.select_for_update().select_related('invoice').get(pk=payment_id, institute=tenant)
+    if payment.status == 'confirmed':
+        return payment
+    if payment.status != 'pending_confirmation':
+        raise ValidationError('Only pending payments can be confirmed.')
+    invoice = Invoice.objects.select_for_update().get(pk=payment.invoice_id, institute=tenant)
+    if payment.amount > invoice.balance:
+        raise ValidationError('Payment exceeds the remaining invoice balance.')
+    payment.status = 'confirmed'
+    payment.confirmed_by = admin_user
+    payment.confirmed_at = timezone.now()
+    payment.save(update_fields=['status', 'confirmed_by', 'confirmed_at'])
+    audit(tenant, admin_user, 'payment confirmed by admin', payment)
+    return payment
+
+@transaction.atomic
+def reject_payment(tenant, admin_user, payment_id):
+    lock_writable(tenant)
+    payment = Payment.objects.select_for_update().get(pk=payment_id, institute=tenant)
+    if payment.status != 'pending_confirmation':
+        raise ValidationError('Only pending payments can be rejected.')
+    payment.status = 'rejected'
+    payment.confirmed_by = admin_user
+    payment.confirmed_at = timezone.now()
+    payment.save(update_fields=['status', 'confirmed_by', 'confirmed_at'])
+    audit(tenant, admin_user, 'payment rejected by admin', payment)
+    return payment
+
+def collect_split_payment(tenant, user, invoice_id, cash_amount, online_amount, method, reference, key, *, require_confirmation=False):
+    cash_amount = Decimal(cash_amount or '0')
+    online_amount = Decimal(online_amount or '0')
+    if cash_amount <= 0 and online_amount <= 0:
+        raise ValidationError('Enter a cash amount, an online amount, or both.')
+    payment = None
+    if cash_amount > 0:
+        payment = record_payment(tenant, user, invoice_id, cash_amount, method, reference, key, require_confirmation=require_confirmation)
+    attempt = None
+    if online_amount > 0:
+        attempt = create_online_attempt(tenant, user, invoice_id, online_amount, 'office')
+    return payment, attempt
 
 def create_online_attempt(tenant, user, invoice_id, amount, source):
     from django.conf import settings
@@ -181,8 +239,8 @@ def create_online_attempt(tenant, user, invoice_id, amount, source):
         lock_writable(tenant)
         invoice = Invoice.objects.select_for_update().select_related('student').get(pk=invoice_id, institute=tenant)
         amount = Decimal(amount)
-        if not amount.is_finite() or amount < 1 or amount > invoice.balance:
-            raise ValidationError('Choose an amount from ₹1 up to the outstanding balance.')
+        if not amount.is_finite() or amount < 1 or amount > invoice.available_balance:
+            raise ValidationError('Choose an amount from ₹1 up to the available outstanding balance.')
         if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
             raise ValidationError('An online payment is already pending for this invoice.')
         connection = PaymentGatewayConnection.objects.filter(institute=tenant, provider='razorpay', enabled=True).first()
@@ -224,6 +282,7 @@ def settle_online_attempt(connection, attempt, event_id):
         return payment
 
 def close_inactive_online_attempt(connection, attempt):
+    if not attempt.provider_link_id: return False
     if not fetch_closed_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex): return False
     with transaction.atomic():
         Institute.objects.select_for_update().get(pk=attempt.institute_id)
@@ -234,3 +293,66 @@ def close_inactive_online_attempt(connection, attempt):
             audit(attempt.institute, None, 'gateway link closed without payment', attempt)
             return True
     return False
+
+def cancel_online_attempt(tenant, user, token):
+    with transaction.atomic():
+        lock_writable(tenant)
+        attempt = OnlinePaymentAttempt.objects.select_for_update().select_related('connection').get(token=token, institute=tenant)
+        if attempt.status not in ('creating', 'pending', 'reconcile'):
+            raise ValidationError('This payment request is already closed.')
+        link_id = attempt.provider_link_id
+        connection = attempt.connection
+        amount = attempt.amount
+        ref = attempt.token.hex
+    if link_id:
+        try:
+            payment = settle_online_attempt(connection, attempt, f'cancel-check:{ref}')
+            if payment:
+                return payment
+        except ValidationError:
+            pass
+        if not cancel_payment_link(connection, link_id, amount, ref):
+            raise ValidationError('The provider link could not be cancelled. Check Razorpay before unlocking this invoice.')
+    with transaction.atomic():
+        lock_writable(tenant)
+        attempt = OnlinePaymentAttempt.objects.select_for_update().get(token=token, institute=tenant)
+        if attempt.status == 'paid':
+            return attempt.payment
+        if attempt.status in ('creating', 'pending', 'reconcile'):
+            attempt.status = 'failed'
+            attempt.save(update_fields=['status'])
+            audit(tenant, user, 'online payment attempt cancelled', attempt)
+    return None
+
+@transaction.atomic
+def provision_institute_for_owner(*, institute_name, owner_username, owner_email='', password='', code_prefix='CD', plan='starter', days=30, status='active', add_branch=False, custom_student_limit=None, offered_note=''):
+    User = get_user_model()
+    institute_name = institute_name.strip()
+    owner_username = owner_username.strip()
+    prefix = (code_prefix or 'CD').strip().upper()
+    if not institute_name:
+        raise ValidationError('Institute name is required.')
+    if not owner_username:
+        raise ValidationError('Owner username is required.')
+    if not re.fullmatch(r'[A-Z]{1,8}', prefix):
+        raise ValidationError('Use 1–8 letters for the centre code prefix.')
+    if plan not in dict(Subscription.PLANS):
+        raise ValidationError('Invalid subscription plan.')
+    if status not in ('trial', 'active', 'past_due', 'cancelled'):
+        raise ValidationError('Invalid subscription status.')
+    if days < 1:
+        raise ValidationError('Validity days must be at least 1.')
+    user = User.objects.filter(username=owner_username).first()
+    if user:
+        if not add_branch:
+            raise ValidationError('This username already exists. Enable "Add branch to existing owner" to attach another institute.')
+    else:
+        if not password or len(password) < 8:
+            raise ValidationError('Provide a password of at least 8 characters for a new owner.')
+        user = User.objects.create_user(username=owner_username, email=owner_email.strip(), password=password)
+    slug = f'{slugify(institute_name)[:40] or "institute"}-{uuid.uuid4().hex[:8]}'
+    tenant = Institute.objects.create(name=institute_name, slug=slug, person_code_prefix=prefix)
+    Membership.objects.create(user=user, institute=tenant, role='owner')
+    Subscription.objects.create(institute=tenant, plan=plan, status=status, valid_until=timezone.localdate() + timedelta(days=days), custom_student_limit=custom_student_limit or None, offered_note=(offered_note or '').strip(), sandbox=False)
+    audit(tenant, user, 'institute provisioned by operator', tenant)
+    return tenant, user

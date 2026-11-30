@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Product design refinement — 2026-11-30
+
+- Audited the updated Desktop checkout's owner navigation, finance detail and public/platform templates before shared edits; observations and remaining issues are in `docs/DESIGN_AUDIT.md`.
+- Applied a focused data-density pass to fees, batches, student fee history, shared tables/search rows and dashboard empty actions. Preserve all form, permission and payment semantics.
+- Verify refreshed templates at desktop and phone widths, then run Django checks, tests and static collection. Do not treat local visual QA as production accessibility certification.
+
 Updated: 2026-11-29. Local MVP implementation continues; production backlog remains open. Status meanings: `[x]` implemented; `[ ]` unfinished. Test results are tracked separately in `docs/TESTING.md`.
 
 ## Current objective
@@ -15,10 +21,11 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 ## Student fees and centre-owned gateway
 - [x] Search finance records by student name, centre/school roll, guardian or phone; show photo when available, paid/pending periods and receipts in a student account.
 - [x] Store a student-specific monthly, two-month or quarterly schedule; generate idempotent period invoices through today from the page or a management command.
-- [x] Support office cash first, then a test online request for the remainder of one invoice; block other writes while a link is pending.
+- [x] Support office cash first, then a test online request for the remainder of one invoice; block other writes while a link is pending, and allow office staff to cancel/unlock abandoned or stuck (`reconcile`) attempts.
 - [x] Support public test checkout only after the selected student's registered-phone check; verify exact link/payment server-side before recording a receipt.
 - [x] Store each centre's Razorpay test secrets encrypted with a server-held key; use signed webhooks with event deduplication and a local status-check fallback.
-- [x] Show each batch's enrolled students' overall paid and pending fee accounts without claiming batch-attributed revenue.
+- [x] Show each batch's enrolled students' overall paid and pending fee accounts without claiming batch-attributed revenue, with clickable batch-wise fee collection overview and detail pages.
+- [x] Support full cash, split cash+online gateway collection in one flow, and optional owner-controlled admin confirmation for offline collections (migration `0010`).
 - [ ] Add provider adapters for Cashfree, PhonePe PG and PayU after separate contract/security tests; Razorpay is the only implemented test adapter.
 - [ ] Add an operator reconciliation screen for uncertain provider responses, refunds, chargebacks and settlement matching before live money.
 - [ ] Configure a durable daily scheduler, shared rate limiter and stronger guardian verification before a public production launch.
@@ -31,7 +38,8 @@ Deliver an executable local SaaS MVP for multiple education centers, with workin
 - [ ] Add pagination or virtualized rosters and measured load testing before large-centre rollout.
 
 ## Person, batch and attendance extension
-- [x] Replace native multi-select boxes in person and batch forms with individually labeled toggle rows for batches, additional teachers and enrolled students.
+- [x] Replace native multi-select boxes in person and batch forms with individually labeled toggle rows and live find/search filters for batches, additional teachers and enrolled students.
+- [x] Enforce person/batch/waiver integrity on edits (block deactivating lead teachers or batches with future sessions, block kind changes with schedules/attendance, and protect waiver dates against `joined_on` edits).
 - [x] Centre-selected prefix generates unique sequential person codes under the institute lock.
 - [x] Optional student/teacher/staff batch assignments in the person form; edit batch supports additional teachers and enrolled students. Remove seat capacity.
 - [x] Student-only agreed fee reference, required guardian, optional school roll and optional Aadhaar last four digits. Remove WhatsApp permission from registration; manage it on the WhatsApp page.
