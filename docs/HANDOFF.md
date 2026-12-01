@@ -161,3 +161,7 @@ The active checkout remains `/Users/krishnachaitanya/Desktop/centredesk-v2`; loc
 ## Batches visual follow-up — 2026-12-01
 
 The active checkout is `/Users/krishnachaitanya/Desktop/centredesk-v2`. The Batches page now presents each batch in an independent bordered panel rather than one shared list surface. Colored SVG cues identify teacher status, enrolled students, fee status and attendance history; active/teacher statuses use semantic badges. The existing batch, enrollment, fee and attendance links remain. Local checks, migration drift, 90 SQLite tests (2 expected skips), static collection and phone/desktop browser checks passed. Port 8002 preview was restarted with `--noreload`; verify the process before reuse. Unrelated untracked skill directories remain untouched.
+
+## Complete GitHub publication check — 2026-12-01
+
+The active `/Users/krishnachaitanya/Desktop/centredesk-v2` checkout was compared with `origin/main`; application files and documentation were already at the same commit before this cleanup. The orphaned tracked `.impeccable/config.json` was removed because the Impeccable skill and hook had already been removed under the user’s UI/UX Pro Max-only instruction. Six untracked design/slide skill packs under `.agents/skills/` are outside the CentreDesk application and remain local, untouched and unpublished. Ignored SQLite data, `.local/` Oracle backup material, `.venv/`, collected static files and the unrelated instrument CSV remain excluded from GitHub.

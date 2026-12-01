@@ -203,3 +203,7 @@ GitHub Actions run 46687219078 passed both SQLite and PostgreSQL jobs for applic
 ## Batches visual follow-up — 2026-12-01
 
 `manage.py check`, `makemigrations --check --dry-run`, `manage.py test`, `collectstatic --noinput` and `git diff --check` passed. The SQLite suite ran 90 tests with 2 PostgreSQL-only skips. Browser QA inspected four separate batch cards at 596px and 390px in dark mode and at 1280px in a two-column grid. The 390px page had no document-level overflow, and the first enrolled-students disclosure opened with its links and remove controls intact. A 596px light-mode check showed the expanded list and icon colors. No backend or payment behavior changed.
+
+## Complete GitHub publication check — 2026-12-01
+
+Before publication, `manage.py check`, `makemigrations --check --dry-run`, `manage.py test`, `git diff --check` and `git diff --cached --check` passed. SQLite ran 90 tests with 2 PostgreSQL-only skips. The sole tracked cleanup was removal of an orphaned Impeccable hook config; no application runtime file changed. The untracked design/slide skill packs and ignored local data were not staged.

@@ -113,3 +113,5 @@
 - Refined shared text color hierarchy across institute pages: section headings, form labels, table headings, supporting copy and attendance review states now have distinct, readable emphasis in both themes.
 
 - Separated each batch into its own responsive panel and added task-specific SVG icon colors and teacher attendance status colors on the Batches page.
+
+- Removed the obsolete tracked Impeccable hook configuration; UI/UX Pro Max remains the sole project design skill.
