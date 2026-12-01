@@ -1,5 +1,13 @@
 # Implementation plan
 
+## Mobile record and batch safety pass — 2026-12-01
+
+- [x] Show batch assignment and a distinct active state in compact People records; refine schedule detail hierarchy and separators.
+- [x] Replace the mobile invoice table with a task-focused bill list; show student first on desktop and mobile.
+- [x] Give attendance controls and fee-batch rows clearer boundaries and restrained color feedback across light/dark themes.
+- [x] Add a Delete batch action on Edit batch, restricted to batches with no enrollments or class sessions and guarded by centre permissions.
+- [x] Complete final regression and visual checks, then record results in `docs/TESTING.md`.
+
 ## Grindgram-inspired visual refinement — 2026-12-01
 
 - [x] Inspect the reference site's home, track catalogue/detail, articles, assessments, supporting pages, and mobile layouts; keep CentreDesk's operational workflows.

@@ -1,3 +1,8 @@
+## 2026-12-01 — Clearer records, fee ledger and batch deletion
+- Added batch names and colored active status to compact People rows; refined schedule metadata, attendance controls, table separators and fee-batch interaction states.
+- Made invoice ledger mobile-first with student, balance, due date, state and collection action visible without horizontal scrolling; moved the student name ahead of invoice number in the desktop table.
+- Added a guarded Delete batch action on Edit batch. Batches with enrollments or class sessions remain protected.
+
 ## 2026-12-01 — Grindgram-inspired visual polish
 - Refined the existing application with a dark navigation frame, blue/violet emphasis, a distinct overview hero, clearer headings, and restrained interaction feedback. Kept all current workflows and routes.
 - Checked owner navigation, forms, finance and public payment layouts on phone and desktop; widened the Fees heading at medium desktop widths.

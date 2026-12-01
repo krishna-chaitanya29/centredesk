@@ -28,7 +28,7 @@ from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt
 from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, record_payment, confirm_payment, reject_payment, collect_split_payment, record_prebilling_waiver, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, collect_split_payment, record_prebilling_waiver, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import encrypt_secret, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat
@@ -347,7 +347,8 @@ def record_form(request, kind, pk=None):
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
             return redirect(target, slug=request.tenant.slug)
-    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person', 'person_code': instance.code if kind == 'person' and instance else None, 'person_form': kind == 'person'})
+    can_delete_batch = kind == 'batch' and instance and not instance.enrollments.exists() and not instance.sessions.exists()
+    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person', 'person_code': instance.code if kind == 'person' and instance else None, 'person_form': kind == 'person', 'editing_batch': kind == 'batch' and instance, 'can_delete_batch': can_delete_batch})
 
 @tenant_view()
 def batches(request):
@@ -384,14 +385,16 @@ def schedule(request):
 @require_POST
 @tenant_view('records')
 def remove_record(request, kind, pk):
-    model = {'session': ClassSession, 'enrollment': Enrollment}.get(kind)
+    model = {'session': ClassSession, 'enrollment': Enrollment, 'batch': Batch}.get(kind)
     if model is None: raise Http404
     obj = get_object_or_404(model, institute=request.tenant, pk=pk)
     try:
-        with transaction.atomic():
-            lock_writable(request.tenant)
-            audit(request.tenant, request.user, 'removed', obj)
-            obj.delete()
+        if kind == 'batch': delete_empty_batch(request.tenant, request.user, obj.pk)
+        else:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                audit(request.tenant, request.user, 'removed', obj)
+                obj.delete()
     except ValidationError as e: messages.error(request, '; '.join(e.messages))
     else: messages.success(request, 'Record removed.')
     return redirect('schedule' if kind == 'session' else 'batches', slug=request.tenant.slug)

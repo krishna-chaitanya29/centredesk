@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-025 — Delete only empty batches (accepted 2026-12-01)
+Batch deletion is a POST from Edit batch, protected by the existing records permission, tenant lookup, subscription write lock and confirmation prompt. It is permitted only when the batch has no enrollments or class sessions; the edit page explains the restriction. This avoids cascading away student enrollment history or deleting a schedule through a batch action. Teacher/staff assignments on an otherwise empty batch are removed with that batch. An audit event retains the batch ID and deletion action without storing student data.
+
 ## ADR-024 — Dark navigation frame and calm work surface (accepted 2026-12-01)
 The Grindgram reference uses a dark navigation frame and vivid blue/violet emphasis. CentreDesk adopts those visual cues in its existing Django templates, while keeping a light work surface for records, attendance and financial scanning and retaining the saved dark mode. The overview alone gets a hero treatment; data pages keep dense lists and tables. Shared CSS tokens and the existing navigation/form markup implement this without new endpoints, gamification, data changes or external assets.
 

@@ -163,6 +163,16 @@ def sync_batch_students(batch, students, tenant, user):
         existing[student_id].delete()
 
 @transaction.atomic
+def delete_empty_batch(tenant, user, batch_id):
+    """Delete only a batch that has no enrollment or class history."""
+    lock_writable(tenant)
+    batch = Batch.objects.select_for_update().get(pk=batch_id, institute=tenant)
+    if batch.enrollments.exists() or batch.sessions.exists():
+        raise ValidationError('Remove all enrollments and class sessions before deleting this batch.')
+    audit(tenant, user, 'deleted', batch)
+    batch.delete()
+
+@transaction.atomic
 def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, require_confirmation=False):
     lock_writable(tenant)
     invoice = Invoice.objects.select_for_update().get(pk=invoice_id, institute=tenant)

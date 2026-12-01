@@ -1,5 +1,11 @@
 # Verification record
 
+## Mobile records, ledger and batch deletion — 2026-12-01
+- `.venv/bin/python manage.py check` passed, `makemigrations --check --dry-run` found no drift, both shipped JavaScript files passed `node --check`, `collectstatic --noinput` succeeded, and `git diff --check` found no whitespace errors.
+- `.venv/bin/python manage.py test` ran 90 tests: 88 passed, 2 PostgreSQL-only concurrency tests skipped on SQLite. New tests cover deletion only when a batch has no enrollment/session, role and tenant boundaries, POST-only behavior, subscription read-only behavior, and an audit event.
+- Restarted the current checkout's `--noreload` preview on port 8002 before browser QA. At 596px, People shows names, codes, type, batch and colored Active state; Schedule uses distinct course/date/time metadata; Attendance has clearer filter/display regions; Fees shows stronger row boundaries and a phone ledger with immediate balance and action. At 390px, all ten owner navigation pages plus Edit batch and Add person had no document overflow. At 1280px, the ledger table displayed student before invoice number. The final phone ledger showed no duplicate period label and no horizontal document overflow.
+- Browser QA did not submit a deletion or financial action against the user's local data. The delete flow was exercised against isolated Django test databases. Real-device, assistive-technology, large-record and PostgreSQL local tests remain separate release gates.
+
 ## Grindgram-inspired visual pass — 2026-12-01
 - `.venv/bin/python manage.py check`, `makemigrations --check --dry-run`, `node --check` for both shipped scripts, `git diff --check`, and `collectstatic --noinput` passed. The SQLite suite ran 88 tests: 86 passed, 2 PostgreSQL-only tests skipped.
 - Inspected the reference's public home, catalogue/detail, articles, assessments, support pages and phone layouts. Rendered CentreDesk at 390px on all owner navigation destinations plus gateway/share and person/invoice forms; reviewed overview, Fees and public payment entry with the new chrome. Fees was also checked at 768px and 1280px, in light and dark appearances. The inspected 390px routes and the 768px Fees page had no document overflow.

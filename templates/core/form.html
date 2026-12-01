@@ -1,1 +1,26 @@
-{% extends 'base.html' %}{% block content %}<div class="page-heading"><div><h1>{{ title }}</h1><p class="muted">{{ subtitle }}</p></div></div><section class="panel form-panel"><form method="post"{% if multipart %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}{% if person_code %}<div class="notice">Centre code: <strong>{{ person_code }}</strong>. The code stays with this person.</div>{% endif %}{% include 'core/form_fields.html' %}<div class="actions"><button class="button" type="submit">{{ submit_label|default:'Save record' }}</button>{% if cancel_url %}<a class="button secondary" href="{{ cancel_url }}">Cancel</a>{% endif %}</div></form></section>{% endblock %}
+{% extends 'base.html' %}
+{% block content %}
+<div class="page-heading"><div><h1>{{ title }}</h1><p class="muted">{{ subtitle }}</p></div></div>
+<section class="panel form-panel">
+  <form method="post"{% if multipart %} enctype="multipart/form-data"{% endif %}>
+    {% csrf_token %}
+    {% if person_code %}<div class="notice">Centre code: <strong>{{ person_code }}</strong>. The code stays with this person.</div>{% endif %}
+    {% include 'core/form_fields.html' %}
+    <div class="actions"><button class="button" type="submit">{{ submit_label|default:'Save record' }}</button>{% if cancel_url %}<a class="button secondary" href="{{ cancel_url }}">Cancel</a>{% endif %}</div>
+  </form>
+</section>
+{% if editing_batch %}
+<section class="panel batch-delete-panel spaced" aria-labelledby="delete-batch-heading">
+  <h2 id="delete-batch-heading">Delete batch</h2>
+  {% if can_delete_batch %}
+  <p class="muted">This batch has no enrolled students or class sessions. Deleting it removes its teacher and staff assignments.</p>
+  <form method="post" action="{% url 'remove' tenant.slug 'batch' editing_batch.pk %}" data-confirm="Permanently delete this empty batch? This cannot be undone.">
+    {% csrf_token %}<button class="button danger" type="submit">Delete batch</button>
+  </form>
+  {% else %}
+  <p class="muted">This batch has enrollments or class sessions. Remove those records first to keep their history from being erased by a batch deletion.</p>
+  <button class="button danger" type="button" disabled aria-describedby="delete-batch-heading">Delete batch unavailable</button>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}
