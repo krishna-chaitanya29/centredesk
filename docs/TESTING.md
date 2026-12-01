@@ -6,7 +6,8 @@
 - `.venv/bin/python manage.py check`: no issues. `makemigrations --check --dry-run`: no drift. `node --check static/app.js`: passed. `check --deploy` under local DEBUG settings emitted six expected security warnings.
 - `preproduction_check` connected to the local database and reported 0 photos, then exited nonzero with 10 expected local-demo blockers; this is the intended result, not evidence of a configured public environment.
 - Browser on the restarted workspace preview checked public student search and the new phone-confirmation form at 596px in dark theme. It did not submit a real payment or use production data. Broader device, accessibility, performance and PostgreSQL restore checks remain open.
-- Initial GitHub PostgreSQL run `46702873927` exposed a test assumption that every environment uses SQLite. The test was corrected to assert the configured backend's expected result; the application code was unaffected. Rerun the CI matrix before closing this pass.
+- Initial GitHub PostgreSQL run `46702873927` exposed a test assumption that every environment uses SQLite. The test was corrected to assert the configured backend's expected result; the application code was unaffected.
+- The corrected [GitHub Actions run 46703151089](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46703151089) passed both SQLite and PostgreSQL jobs. The Desktop checkout was fast-forwarded; `/health/ready/` and `/pay/brightpath/` returned HTTP 200 after restart.
 
 
 ## Operator-managed public pages — 2026-12-01
