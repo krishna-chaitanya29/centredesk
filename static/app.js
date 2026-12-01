@@ -187,29 +187,65 @@ const updateAdditionalTeachers = () => {
 leadTeacher?.addEventListener('change', updateAdditionalTeachers);
 updateAdditionalTeachers();
 
+// A short delay keeps fast local searches quiet while giving slower requests clear feedback.
+const loadingState = target => {
+  let current;
+  let timer;
+  let indicator;
+  const clear = () => {
+    clearTimeout(timer);
+    indicator?.remove();
+    indicator = null;
+    target.removeAttribute('aria-busy');
+  };
+  return {
+    begin(token) {
+      clear();
+      current = token;
+      target.setAttribute('aria-busy', 'true');
+      timer = setTimeout(() => {
+        if (current !== token) return;
+        indicator = document.createElement('div');
+        indicator.className = 'loading-indicator';
+        indicator.setAttribute('role', 'status');
+        indicator.textContent = 'Updating results…';
+        target.prepend(indicator);
+      }, 180);
+    },
+    end(token) {
+      if (token !== undefined && current !== token) return;
+      current = null;
+      clear();
+    }
+  };
+};
+
 // Keep the field focused while refreshed server results appear below it.
 document.querySelectorAll('form[data-live-get]').forEach(form => {
   const target = document.getElementById(form.dataset.liveGet);
   if (!target || !window.fetch) return;
   let timer;
   let pending;
+  const loading = loadingState(target);
   const refresh = async () => {
     pending?.abort();
-    pending = new AbortController();
+    const controller = new AbortController();
+    pending = controller;
     const url = new URL(form.action || location.href);
     url.search = new URLSearchParams(new FormData(form)).toString();
-    target.setAttribute('aria-busy', 'true');
+    loading.begin(controller);
     try {
-      const response = await fetch(url, {signal: pending.signal, headers: {'X-Requested-With': 'XMLHttpRequest'}});
+      const response = await fetch(url, {signal: controller.signal, headers: {'X-Requested-With': 'XMLHttpRequest'}});
       if (!response.ok) throw new Error('Search is unavailable. Use the Search button to retry.');
       const page = new DOMParser().parseFromString(await response.text(), 'text/html');
       const updated = page.getElementById(target.id);
       if (!updated) throw new Error('Search results could not be read.');
+      if (pending !== controller) return;
       target.innerHTML = updated.innerHTML;
       history.replaceState(null, '', url);
     } catch (error) {
-      if (error.name !== 'AbortError') target.textContent = error.message;
-    } finally { target.removeAttribute('aria-busy'); }
+      if (error.name !== 'AbortError' && pending === controller) target.textContent = error.message;
+    } finally { if (pending === controller) { loading.end(controller); pending = null; } }
   };
   form.addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); refresh(); });
   form.querySelectorAll('input[type="text"], input:not([type]), input[type="search"]').forEach(input => input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 300); }));
@@ -223,10 +259,13 @@ if (publicSearch && window.fetch) {
   let timer;
   let pending;
   let lastQuery = '';
+  const loading = loadingState(target);
   const refresh = async (force = false) => {
     const current = field.value.trim();
     if (current.length < 2) {
       pending?.abort();
+      pending = null;
+      loading.end();
       lastQuery = '';
       target.textContent = 'Enter at least 2 characters to search.';
       return;
@@ -234,19 +273,21 @@ if (publicSearch && window.fetch) {
     if (!force && current === lastQuery) return;
     lastQuery = current;
     pending?.abort();
-    pending = new AbortController();
-    target.setAttribute('aria-busy', 'true');
+    const controller = new AbortController();
+    pending = controller;
+    loading.begin(controller);
     try {
-      const response = await fetch(publicSearch.getAttribute('action') || location.href, {method: 'POST', body: new FormData(publicSearch), signal: pending.signal, headers: {'X-Requested-With': 'XMLHttpRequest'}});
+      const response = await fetch(publicSearch.getAttribute('action') || location.href, {method: 'POST', body: new FormData(publicSearch), signal: controller.signal, headers: {'X-Requested-With': 'XMLHttpRequest'}});
       if (response.status === 429) throw new Error('Too many lookups. Try again in 15 minutes.');
       if (!response.ok) throw new Error('Search is unavailable. Use the Find student button to retry.');
       const page = new DOMParser().parseFromString(await response.text(), 'text/html');
       const updated = page.getElementById('public-live-results');
       if (!updated) throw new Error('Search results could not be read.');
+      if (pending !== controller) return;
       target.innerHTML = updated.innerHTML;
     } catch (error) {
-      if (error.name !== 'AbortError') target.textContent = error.message;
-    } finally { target.removeAttribute('aria-busy'); }
+      if (error.name !== 'AbortError' && pending === controller) target.textContent = error.message;
+    } finally { if (pending === controller) { loading.end(controller); pending = null; } }
   };
   publicSearch.addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); refresh(true); });
   field?.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 450); });

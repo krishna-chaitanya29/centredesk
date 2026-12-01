@@ -106,3 +106,6 @@
 - Added sequential centre-prefixed person codes, optional batch assignments for students/teachers/staff, agreed student fee, one required guardian field, optional school roll and Aadhaar last four digits, active/inactive history, and compressed camera/upload photos.
 - Added multiple teachers and student selection in batch editing, removed seat capacity, and added teacher daily status to batch and schedule views.
 - Added centre, batch and person attendance history with weekly/monthly views; moved WhatsApp permission management to the WhatsApp page.
+
+- Reordered batch fee rows so status and collection actions remain visible on mobile, with financial detail under the student.
+- Added semantic dashboard finance accents, shared navigation icon color, and delayed live-search progress feedback without changing server-side search or payment behavior.

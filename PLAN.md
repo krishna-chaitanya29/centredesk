@@ -154,3 +154,10 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [ ] Securely copy the local backup passphrase to a separate password manager or safe location.
 - [ ] Choose a durable, least-privilege CLI credential before scheduling unattended backups.
 - [ ] Configure a real domain/sender before using Oracle Email Delivery.
+
+## Current interface refinement — 2026-12-01
+- [x] Reorder batch fee breakdown to Student, Status, Actions on phones; retain schedule and amounts beneath each student.
+- [x] Give collected, outstanding and overdue dashboard amounts distinct semantic treatments in both appearance modes.
+- [x] Apply restrained section color to shared navigation icons and delayed feedback to live result areas.
+- [x] Validate Django checks, migrations, tests, static collection and responsive browser rendering.
+- [ ] Test on physical phones and with assistive technology before production use.

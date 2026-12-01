@@ -2217,3 +2217,65 @@ th:last-child, td:last-child { padding-right: 20px; }
   .dashboard-hero { background: #fff !important; color: #111 !important; box-shadow: none !important; padding: 0 !important; }
   .dashboard-hero h1, .dashboard-hero .muted { color: #111 !important; }
 }
+
+/* Distinct, restrained signals for the three financial questions on Overview. */
+.finance-grid > .panel { position: relative; padding-top: 22px; }
+.finance-grid > .panel::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--finance-line); }
+.finance-collected { --finance-line: #159875; background: linear-gradient(180deg, var(--success-bg), var(--surface) 64%); }
+.finance-outstanding { --finance-line: #cc8b16; background: linear-gradient(180deg, var(--warning-bg), var(--surface) 64%); }
+.finance-overdue { --finance-line: #d24b68; background: linear-gradient(180deg, var(--danger-bg), var(--surface) 64%); }
+.finance-collected .finance-label, .finance-collected.money strong { color: var(--success-ink); }
+.finance-outstanding .finance-label, .finance-outstanding.money strong { color: var(--warning-ink); }
+.finance-overdue .finance-label { color: var(--danger-ink); }
+.finance-label { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.finance-icon { display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 9px; font-size: 1rem; font-weight: 800; background: currentColor; }
+.finance-collected .finance-icon { color: var(--success-ink); background: var(--success-border); }
+.finance-outstanding .finance-icon { color: var(--warning-ink); background: var(--warning-border); }
+.finance-overdue .finance-icon { color: var(--danger-ink); background: var(--danger-border); }
+.finance-grid .compact-row:hover { background: var(--danger-bg); }
+
+/* Section accents carry through the shared navigation on every institute page. */
+.sidebar nav a svg { opacity: 1; color: var(--nav-icon, #a4b4ff); }
+.sidebar nav a[aria-current] svg { color: var(--nav-icon, #a4b4ff); }
+.nav-overview { --nav-icon: #a9b9ff; }
+.nav-people, .nav-team { --nav-icon: #82d7d1; }
+.nav-batches, .nav-schedule { --nav-icon: #c6a6fa; }
+.nav-attendance, .nav-messaging { --nav-icon: #91dcae; }
+.nav-fees, .nav-subscription { --nav-icon: #f1bf78; }
+.nav-audit { --nav-icon: #b6c6df; }
+.sidebar nav a:hover svg, .sidebar nav a[aria-current] svg { filter: drop-shadow(0 0 5px currentColor); }
+
+/* Put identity, status and action in view without horizontal scrolling on phones. */
+.batch-fee-mobile-details { display: none; }
+.student-fees-table th:nth-child(2), .student-fees-table th:nth-child(3) { color: var(--ink); }
+.student-fees-table td:nth-child(3) .actions { flex-wrap: wrap; }
+@media (max-width: 900px) {
+  .student-fees-table table { table-layout: fixed; min-width: 0; }
+  .student-fees-table th:nth-child(n+4), .student-fees-table td:nth-child(n+4) { display: none; }
+  .student-fees-table th:first-child { width: 43%; }
+  .student-fees-table th:nth-child(2) { width: 23%; }
+  .student-fees-table th:nth-child(3) { width: 34%; }
+  .student-fees-table td { padding: 13px 10px; vertical-align: top; }
+  .student-fees-table td:first-child { overflow-wrap: anywhere; }
+  .student-fees-table .badge { padding: 4px 6px; font-size: .72rem; white-space: normal; overflow-wrap: normal; word-break: keep-all; text-align: center; }
+  .student-fees-table td:nth-child(3) .actions { display: grid; gap: 6px; }
+  .student-fees-table td:nth-child(3) .button { min-height: 36px; padding: 7px 9px; font-size: .78rem; text-align: center; }
+  .batch-fee-mobile-details { display: grid; gap: 3px; margin-top: 9px; color: var(--muted); font-size: .72rem; line-height: 1.4; }
+  .batch-fee-mobile-details strong { color: var(--ink); font-weight: 700; }
+}
+@media (max-width: 480px) {
+  .student-fees-table table { font-size: .75rem; }
+  .student-fees-table .badge { font-size: .68rem; }
+  .student-fees-table .badge.warning { max-width: 100%; }
+  .student-fees-table { border-left: 0; border-right: 0; border-radius: 0; }
+  .student-fees-table th, .student-fees-table td { padding-left: 7px; padding-right: 7px; }
+  .student-fees-table th:first-child { width: 42%; }
+  .student-fees-table th:nth-child(2) { width: 25%; }
+  .student-fees-table th:nth-child(3) { width: 33%; }
+}
+
+/* Delayed progress feedback prevents a flash during quick local searches. */
+.loading-indicator { display: flex; align-items: center; gap: 9px; width: fit-content; margin: 12px; padding: 8px 12px; border: 1px solid var(--info-border); border-radius: 9px; background: var(--info-bg); color: var(--info-ink); font-size: .8rem; font-weight: 650; }
+.loading-indicator::before { content: ""; width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: loading-turn .7s linear infinite; }
+@keyframes loading-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .loading-indicator::before { animation: none; border-right-color: currentColor; } }

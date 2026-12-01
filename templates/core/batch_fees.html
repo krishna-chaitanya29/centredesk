@@ -18,20 +18,17 @@
 
 <section class="panel spaced">
   <div class="panel-heading"><h2>Student-wise fee breakdown</h2><span class="muted">Amounts reflect each student's overall fee account</span></div>
-  <div class="table-wrap">
+  <div class="table-wrap student-fees-table">
     <table>
-      <thead><tr><th>Student</th><th>Schedule</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Pending</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Student</th><th>Status</th><th>Actions</th><th>Schedule</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Pending</th></tr></thead>
       <tbody>
         {% for row in student_rows %}
         <tr>
           <td>
             <a href="{% url 'student_fees' tenant.slug row.student.pk %}"><strong>{{ row.student.name }}</strong></a>
             <small>{{ row.student.code }}{% if row.student.guardian %} · {{ row.student.guardian }}{% endif %}{% if row.student.phone %} · {{ row.student.phone }}{% endif %}</small>
+            <div class="batch-fee-mobile-details"><span>{% if row.schedule %}₹{{ row.schedule.amount|floatformat:0 }} / {{ row.schedule.get_interval_months_display }}{% else %}Fee plan not set{% endif %}</span><span>Billed ₹{{ row.billed|floatformat:0 }} · Paid ₹{{ row.paid|floatformat:0 }}</span><strong>Pending ₹{{ row.pending|floatformat:0 }}</strong></div>
           </td>
-          <td>{% if row.schedule %}₹{{ row.schedule.amount|floatformat:0 }} / {{ row.schedule.get_interval_months_display }}{% else %}<span class="muted">Not set</span>{% endif %}</td>
-          <td class="num">₹{{ row.billed|floatformat:2 }}</td>
-          <td class="num">₹{{ row.paid|floatformat:2 }}</td>
-          <td class="num">{% if row.pending > 0 %}<strong>₹{{ row.pending|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}{% if row.pending_conf > 0 %}<small class="muted">₹{{ row.pending_conf|floatformat:2 }} awaiting admin</small>{% endif %}</td>
           <td><span class="badge {% if row.status == 'Overdue' or row.status == 'Pending confirmation' %}warning{% elif row.status == 'Paid' %}success{% elif row.status == 'No bills' %}neutral{% endif %}">{{ row.status }}</span></td>
           <td>
             <div class="actions">
@@ -39,6 +36,10 @@
               <a class="button secondary" href="{% url 'student_fees' tenant.slug row.student.pk %}">Account</a>
             </div>
           </td>
+          <td>{% if row.schedule %}₹{{ row.schedule.amount|floatformat:0 }} / {{ row.schedule.get_interval_months_display }}{% else %}<span class="muted">Not set</span>{% endif %}</td>
+          <td class="num">₹{{ row.billed|floatformat:2 }}</td>
+          <td class="num">₹{{ row.paid|floatformat:2 }}</td>
+          <td class="num">{% if row.pending > 0 %}<strong>₹{{ row.pending|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}{% if row.pending_conf > 0 %}<small class="muted">₹{{ row.pending_conf|floatformat:2 }} awaiting admin</small>{% endif %}</td>
         </tr>
         {% empty %}
         <tr><td colspan="7" class="empty">No students enrolled in this batch yet.</td></tr>

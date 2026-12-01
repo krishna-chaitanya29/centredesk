@@ -44,3 +44,7 @@ The shared shell now uses a dark navigation frame in both appearance modes. The 
 ## Browser-comment follow-up — 2026-12-01
 
 The People phone row now carries the assigned batch outside its disclosure, alongside the name, code, type and colored Active badge. Schedule rows give course, date and time/room distinct treatments. Attendance's filter region and saved-view controls have clearer grouping. Fee-batch rows have visible separators and an accent edge with hover/focus feedback. The invoice ledger uses a separate phone list showing student, code, invoice, status, balance, due date and action, with total/paid/period in an optional breakdown; desktop keeps the table with student first. Shared border tokens were strengthened in both themes rather than wrapping every row in another card. Edit batch exposes a guarded Delete batch section only for the appropriate role.
+
+## Batch fees and loading follow-up — 2026-12-01
+
+On narrow screens, the batch student fee table now shows Student, Status, Actions as its three visible columns. Fee plan, billed, paid and pending figures sit inside the student column; desktop retains all seven columns. The dashboard fee overview uses green, amber and rose as supporting signals for collected, outstanding and overdue values, with labels and amounts still supplying the meaning. Navigation icons have section-specific accents throughout institute pages. Live search surfaces show a delayed, accessible progress status and preserve the current result layout while waiting. A 390px check found no document-level horizontal overflow.

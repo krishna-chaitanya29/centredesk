@@ -41,10 +41,10 @@
 {% if 'finance' in permissions %}
 <div class="section-heading"><h2>Fee overview</h2><a href="{% url 'fees' tenant.slug %}">Open fee operations</a></div>
 <div class="finance-grid">
-  <article class="panel money"><span>Confirmed collections</span><strong>₹{{ collected|floatformat:2 }}</strong><small>Includes sandbox entries when used locally</small></article>
-  <article class="panel money"><span>Outstanding fees</span><strong>₹{{ outstanding|floatformat:2 }}</strong><small>Across all issued invoices</small></article>
-  <article class="panel">
-    <h3>Overdue invoices</h3>
+  <article class="panel money finance-collected"><span class="finance-label"><span class="finance-icon" aria-hidden="true">✓</span>Confirmed collections</span><strong>₹{{ collected|floatformat:2 }}</strong><small>Includes sandbox entries when used locally</small></article>
+  <article class="panel money finance-outstanding"><span class="finance-label"><span class="finance-icon" aria-hidden="true">₹</span>Outstanding fees</span><strong>₹{{ outstanding|floatformat:2 }}</strong><small>Across all issued invoices</small></article>
+  <article class="panel finance-overdue">
+    <h3 class="finance-label"><span class="finance-icon" aria-hidden="true">!</span>Overdue invoices</h3>
     {% for i in overdue %}<a class="compact-row" href="{% url 'invoice' tenant.slug i.pk %}"><span>{{ i.student.name }}</span><strong>₹{{ i.balance|floatformat:2 }}</strong></a>{% empty %}<p class="muted">No overdue invoices.</p>{% endfor %}
   </article>
 </div>
