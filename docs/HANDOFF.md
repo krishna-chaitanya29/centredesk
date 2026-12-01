@@ -1,5 +1,12 @@
 # Agent handoff
 
+## Latest update — responsive records and dark mode, 2026-12-01
+- Active checkout: `/Users/krishnachaitanya/Desktop/centredesk-v2`. The UI now supports browser-saved dark/light modes across the existing templates, with system default, early application to avoid a flash, and print colors. Mobile People and Schedule use expandable record lists while desktop tables remain. The Fees tablet header, form choices, WhatsApp checkbox and public family fee header were corrected. Backend APIs, permissions, payments and attendance services were not changed.
+- Tests: 88 Django tests passed with 2 expected PostgreSQL-only skips on local SQLite; system, migration, JavaScript and static checks passed. Browser QA covered 11 workspace routes at 390px, Fees at 768px, People at 1440px, representative forms and the public portal. See `docs/TESTING.md` and `docs/DESIGN_AUDIT.md`.
+- Preview: v2 is running at `http://127.0.0.1:8002/` from this checkout. Port 8001 belongs to an older process and was not used for final QA; port 8000 may be another checkout. Do not assume a port identifies the current source without checking its process. Six pre-existing untracked skill packs remain untouched and should not be added to Git.
+- Next: human accessibility/device review and larger-record performance testing. Live gateway, public deployment and production security gates remain outside this UI pass.
+
+
 ## Latest update — mobile account menu and activity reads, 2026-11-30
 - In `/Users/krishnachaitanya/Desktop/centredesk-v2`, the narrow-screen owner/password/sign-out bar was replaced by a three-line account menu in the institute header. Native `details` keeps the menu usable without JavaScript; script adds outside-click and Escape closing. Desktop account links remain in the top bar.
 - `/i/<slug>/activity/` now shows a quiet landing state. `?show=1` explicitly loads the latest 200 institute-scoped audit rows; “Close activity” returns to the landing state. Audit writes on business mutations remain unchanged. The default Activity log view was tested to issue no audit-table SELECT; other normal membership and template queries still occur.

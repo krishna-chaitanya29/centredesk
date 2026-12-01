@@ -1,5 +1,9 @@
 # Architecture decisions
 
+## ADR-023 — Shared saved theme and compact records (accepted 2026-12-01)
+Use one CSS variable palette across all server-rendered routes, with a dark palette on `html[data-theme="dark"]`. An early small script applies a saved light/dark choice before styles load; absent a choice, follow the system setting. The toggle is local to the browser and never writes institute data. Keep the desktop People/Schedule tables for scanning, while phone and small tablet views expose the same records as expandable lists with immediate identity, status/date and retained actions. Maintain table and list output in the existing templates, avoiding new endpoints or business-rule changes. Print forces neutral light colors.
+
+
 ## ADR-022 — Activity reads on demand (accepted 2026-11-30)
 Opening the institute Activity log route shows an explicit “Show recent activity” action. Only `?show=1` evaluates the tenant-filtered latest-200 audit query. This avoids reading audit rows on routine navigation while retaining the audit page and permission gate. Business mutations continue writing audit events; those writes are necessary for traceability and are not controlled by the page’s display choice. On narrow screens, account actions move into an accessible native disclosure menu in the institute header; the desktop account bar remains.
 

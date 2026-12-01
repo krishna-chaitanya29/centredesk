@@ -1,5 +1,12 @@
 # Verification record
 
+## Cross-page responsive and dark mode pass — 2026-12-01
+- `.venv/bin/python manage.py check` and `makemigrations --check --dry-run` passed with no issues or drift. `node --check` passed for `static/app.js` and `static/theme-init.js`; `collectstatic --noinput` succeeded.
+- `.venv/bin/python manage.py test`: 88 tests ran, 86 passed and 2 PostgreSQL-only tests skipped on SQLite. The suite first failed because the new static script had not yet been collected; after collection, the date-dependent attendance history test exposed an old fixed 30-day expectation. It now uses the selected month length, and the full suite passes.
+- Browser QA used the v2 preview on port 8002. At 390px, all 11 signed-in workspace destinations kept the body within the viewport and retained the active navigation item in dark mode. People and Schedule used compact lists; at 1440px People retained its full table. At 768px the Fees heading and actions had the full content width in light and dark modes. Tested the mobile theme switch and persistence after reload, person choice alignment, WhatsApp checkbox alignment, and the public payment header without signed-in controls. The 390px public header became a single row.
+- Local visual/browser checks do not establish production accessibility, Safari/Android behavior, payment settlement or scale performance. No payment or attendance writes were made during browser QA.
+
+
 ## Mobile account menu and on-demand Activity log — 2026-11-30
 - Focused Django test passed: opening `/activity/` issues no `AuditEvent` table query, while `?show=1` queries and renders only current-institute records. The test also checks the close action and mobile-menu markup.
 - `python manage.py test`: 87 tests ran, 85 passed and 2 PostgreSQL-only tests skipped on local SQLite. `python manage.py check`, `makemigrations --check --dry-run`, `node --check static/app.js`, `git diff --check`, and `collectstatic --noinput` passed; 2 changed static files were copied.

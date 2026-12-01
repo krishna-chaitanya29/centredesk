@@ -1,5 +1,14 @@
 # Implementation plan
 
+## Cross-page responsive and dark mode pass — 2026-12-01
+
+- [x] Audit all owner workspace pages and representative finance, form and public flows in the current v2 preview at phone, tablet and desktop widths.
+- [x] Add a shared light/dark theme with system default, an explicit saved choice, accessible controls and print-safe colors.
+- [x] Replace cramped People and Schedule phone tables with expandable, task-focused lists while retaining the full desktop tables.
+- [x] Restore the full Fees heading width on tablets; align checkbox and multi-choice controls; simplify the family payment header.
+- [x] Validate Django, migrations, JavaScript, static collection, browser layouts and regression tests. Keep production accessibility and device testing as release gates.
+
+
 ## Mobile account menu and on-demand activity — 2026-11-30
 
 - [x] Replace the narrow-screen account bar with a three-line menu in the sticky institute header, while keeping desktop account links.

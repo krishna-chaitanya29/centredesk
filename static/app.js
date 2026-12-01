@@ -1,3 +1,23 @@
+const refreshThemeControls = () => {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  document.querySelectorAll('[data-theme-toggle]').forEach(button => {
+    button.setAttribute('aria-label', `Switch to ${dark ? 'light' : 'dark'} mode`);
+    button.setAttribute('aria-pressed', String(dark));
+    button.querySelector('[data-theme-label]').textContent = dark ? 'Light mode' : 'Dark mode';
+  });
+};
+document.querySelectorAll('[data-theme-toggle]').forEach(button => button.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('centredesk-theme', next); } catch { /* Session-only theme. */ }
+  refreshThemeControls();
+}));
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
+  try { if (localStorage.getItem('centredesk-theme')) return; } catch { return; }
+  document.documentElement.dataset.theme = event.matches ? 'dark' : 'light';
+  refreshThemeControls();
+});
+refreshThemeControls();
 document.querySelectorAll('form[data-confirm]').forEach(form => form.addEventListener('submit', event => {
   if (!window.confirm(form.dataset.confirm)) event.preventDefault();
 }));

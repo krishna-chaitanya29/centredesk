@@ -20,7 +20,17 @@ Scope: the updated `/Users/krishnachaitanya/Desktop/centredesk-v2` checkout. Rev
 ## What still needs design work
 
 - Large ledgers and people lists have no pagination or column customization. This is a product feature requiring view and query changes, outside this visual-only pass.
-- The six-column People table scrolls within its table wrapper on a 390px phone. A future mobile record view could surface name, code and status first, with contact and batch details in an expanded row. Keep the full desktop table for scanning.
-- The fees header has four actions at desktop size and wraps on narrow screens. A tested responsive action menu could reduce that load in a later interaction pass.
+- The six-column People table and Schedule table now switch to expandable lists below 900px. Full desktop tables remain available above that width.
+- Fees actions now sit below the heading at tablet widths. A future task could add a grouped action menu if usage shows the current set is too dense.
 - Attendance history, subscription and platform institute detail need dedicated content hierarchy reviews with representative data and role-specific scenarios.
 - Accessibility, browser and performance testing beyond the local preview remain open. Preserve visible focus, status text alongside color, 44px primary touch targets and reduced-motion support in future changes.
+
+## Follow-up audit — 2026-12-01
+
+Visited all 11 owner navigation destinations in the current `centredesk-v2` preview, plus add-person, edit-batch, student fee account, invoice, gateway, share page and the public payment page. Checked representative screens at 390px, 768px and desktop width. The current v2 server is on port 8002; port 8001 was an older process and is not evidence for this pass. Used only UI/UX Pro Max.
+
+- People and Schedule lost key columns on phones. Both now present a single divided list, with details/actions in expandable rows; desktop keeps data tables.
+- The Fees heading shrank dramatically at 768px due to its right-aligned actions. Actions now move below the full-width heading by 1100px.
+- Choice lists looked like ordinary text fields because a more specific form label rule overrode their flex layout. Higher-specificity rows now align text and checkbox, with 44px touch height. WhatsApp's enabled checkbox also aligns with its label.
+- Public fee pages showed the signed-in owner's account links in the family header. They now show a family portal context instead; small screens keep a single-row header.
+- Dark mode uses the existing CentreDesk palette relationships with legible semantic status colors and a saved browser choice. Remaining release work: manual accessibility review with assistive technology, real-device testing, and larger record/ledger performance tests.

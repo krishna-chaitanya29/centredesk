@@ -2,6 +2,7 @@ import uuid
 import json
 import hmac
 import hashlib
+import calendar
 import os
 from unittest.mock import patch
 from io import BytesIO
@@ -173,6 +174,17 @@ class AppTests(TestCase):
         for kind in ['person','batch','enrollment','session','invoice']:
             self.assertEqual(self.client.get(self.url('add',kind=kind)).status_code,200)
         self.assertEqual(self.client.get(self.url('invoice',pk=self.invoice.pk)).status_code,200)
+    def test_responsive_records_and_public_header_privacy(self):
+        people=self.client.get(self.url('people'))
+        self.assertContains(people,'class="compact-records people-compact"')
+        self.assertContains(people,'Details and history')
+        schedule=self.client.get(self.url('schedule'))
+        self.assertContains(schedule,'class="compact-records schedule-compact"')
+        self.assertContains(schedule,'No sessions scheduled')
+        portal=self.client.get(reverse('payment_portal',kwargs={'slug':'alpha'}))
+        self.assertContains(portal,'Family fee portal')
+        self.assertNotContains(portal,'Sign out')
+        self.assertContains(portal,'data-theme-toggle')
     def test_activity_query_only_runs_after_explicit_request(self):
         AuditEvent.objects.create(institute=self.t,actor=self.users['owner'],action='local change',object_type='Person',object_id='1')
         AuditEvent.objects.create(institute=self.other,actor=self.users['owner'],action='foreign change',object_type='Person',object_id='2')
@@ -427,7 +439,7 @@ class AppTests(TestCase):
         self.assertEqual(week.context['overall']['excused'],1)
         self.assertEqual(len(week.context['days']),7)
         month=self.client.get(self.url('attendance_history'),{'day':str(self.today),'period':'month','kind':'teacher'})
-        self.assertEqual(len(month.context['days']),30)
+        self.assertEqual(len(month.context['days']),calendar.monthrange(self.today.year,self.today.month)[1])
         self.assertEqual(self.client.get(reverse('attendance_history',kwargs={'slug':'beta'})).status_code,404)
     def test_batch_and_schedule_show_teacher_daily_status(self):
         start=timezone.localtime(timezone.now()).replace(hour=13,minute=0,second=0,microsecond=0)

@@ -1,3 +1,8 @@
+## 2026-12-01 — Responsive UI and dark mode
+- Added browser-saved light/dark appearance across workspace, finance, public, authentication and platform templates.
+- Added compact People and Schedule records on narrow screens, preserving details and actions; improved Fees tablet heading, checkbox/toggle rows, and public fee header privacy.
+- Replaced a fixed 30-day attendance test expectation with the selected month length.
+
 # Changelog
 
 ## Unreleased — 2026-11-30 (activity and mobile header)
