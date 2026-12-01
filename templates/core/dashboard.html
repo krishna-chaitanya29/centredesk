@@ -16,7 +16,7 @@
 </div>
 
 <div class="dashboard-grid">
-  <section class="panel">
+  <section class="panel dashboard-sessions">
     <div class="panel-heading"><h2>Upcoming sessions</h2><a href="{% url 'schedule' tenant.slug %}">View schedule</a></div>
     {% for s in sessions %}
     <div class="session-row">
@@ -29,7 +29,7 @@
     {% endfor %}
   </section>
 
-  <section class="panel">
+  <section class="panel dashboard-attendance">
     <h2>Daily attendance check-in</h2>
     <p class="muted">{{ unmarked }} active people have not been marked today.</p>
     <div class="progress-track"><span style="width:{{ attendance_percent }}%"></span></div>

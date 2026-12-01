@@ -1,5 +1,11 @@
 # Agent handoff
 
+## Latest update — semantic panel color, 2026-12-01
+- Active source is the workspace `outputs/centredesk/`, fast-forwarded from GitHub `main` at `6ff4752` before this pass. A separate preview from this source is running at `http://127.0.0.1:8003/` with `--noreload`; the Desktop checkout preview on port 8002 was not edited during implementation.
+- Scoped CSS and template classes now distinguish metric types, student identities, paid/pending amounts, attendance outcomes, subscription tiers, and operational setup panels in light and dark modes. No business logic or APIs changed.
+- The workspace demo SQLite database was backed up to `work/centredesk-pre-visual-migration-2026-12-01.sqlite3` with `integrity_check=ok` before applying existing migrations `0004`–`0011`. No demo data was reset. Browser QA covered subscription at desktop and 390px, team, fees, attendance and WhatsApp at 390px in dark and/or light modes. A later broad route sweep redirected to login after the preview session expired, so it is not counted as a page review.
+- `manage.py check`, migration drift, `manage.py test` (90 run, 2 PostgreSQL-only skips), `collectstatic` and `git diff --check` passed. See `docs/TESTING.md`. Physical-device and assistive-technology checks remain open; no live integration or payment was exercised.
+
 ## Latest update — compact records, fees and guarded batch deletion, 2026-12-01
 - Active checkout is `/Users/krishnachaitanya/Desktop/centredesk-v2`; preview was restarted from this checkout at `http://127.0.0.1:8002/` with `--noreload`. Restart it after later template/Python changes. The old port 8000/8001 processes may belong to other checkouts.
 - Compact People rows now show batch names and a green Active badge; Schedule, Attendance, fee-batch rows and shared separators have clearer hierarchy. Fees has a separate mobile invoice list, while its desktop table begins with student name. Edit batch shows a Delete batch action only when there are no enrollments or class sessions; the server rechecks this under tenant lock and role/subscription rules. See ADR-025.

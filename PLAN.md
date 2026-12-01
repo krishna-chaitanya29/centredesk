@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Cross-page semantic panel colors — 2026-12-01
+
+- [x] Give repeated metrics, record summaries, payment balances and setup panels distinct identity, context and outcome colors in both themes.
+- [x] Preserve existing forms, data, navigation and server behavior while adding scoped visual classes to the relevant templates.
+- [x] Check representative desktop and phone pages in light/dark mode, run Django and static checks, and document limits.
+
 ## Mobile record and batch safety pass — 2026-12-01
 
 - [x] Show batch assignment and a distinct active state in compact People records; refine schedule detail hierarchy and separators.

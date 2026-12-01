@@ -1,5 +1,9 @@
 # CentreDesk product-design audit — 2026-11-30
 
+## Semantic color follow-up — 2026-12-01
+
+The user observed that several boxes still used one text treatment. A rendered pass found the gap most clearly in subscription plans, team access, attendance controls and finance summaries. Existing blue/violet navigation and semantic success/warning/error tokens now carry through to the content: headings identify a task, names and key figures stand out, and statuses/amounts use green, amber or rose where relevant. Scoped panel classes distinguish setup contexts without changing forms or data. Dark and light phone captures of representative pages showed readable differentiation; a full device and assistive-technology audit remains open.
+
 Scope: the updated `/Users/krishnachaitanya/Desktop/centredesk-v2` checkout. Reviewed the rendered owner navigation on port 8001 and all workspace, finance, platform, public, authentication and error templates before changing shared styles. Public payment and finance detail pages were also checked in the browser; signed-in platform pages were template-reviewed because the supplied operator credentials were rejected by this v2 database. UI/UX Pro Max was the only design skill used. Linear's compact list options, Stripe's payment hierarchy and Vercel's predictable dashboard navigation informed the review; CentreDesk's current blue palette, font, route structure and server-rendered controls remain.
 
 | Surface | Finding | Action in this pass |

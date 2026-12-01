@@ -14,6 +14,11 @@
 
 # Changelog
 
+## Unreleased — 2026-12-01, cross-page color hierarchy
+
+- Added semantic blue, violet, green, amber and rose emphasis to metrics, financial balances, record identities, attendance summaries and setup panels. Text labels retain meaning without relying on color alone.
+- Gave subscription tiers, team access, WhatsApp, gateway, billing and collection panels distinct but restrained cues in light and dark modes. No backend, payment or permission behavior changed.
+
 ## Unreleased — 2026-11-30 (activity and mobile header)
 - Replaced the narrow-screen account bar with a three-line account menu containing password, institute switch and sign-out actions.
 - Made centre Activity log rows load only after an explicit request, with a close action to return to the quiet landing state.

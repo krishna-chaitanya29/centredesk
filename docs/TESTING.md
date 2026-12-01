@@ -1,5 +1,9 @@
 # Verification record
 
+## Semantic panel color pass — 2026-12-01
+
+In the workspace `outputs/centredesk/`, `manage.py check`, `makemigrations --check --dry-run`, `manage.py test`, `collectstatic --noinput`, and `git diff --check` passed. The SQLite suite ran 90 tests; 2 PostgreSQL-only tests were skipped. Browser review on port 8003 used a backed-up, migrated workspace demo database and checked Subscription at desktop and 390px, Team, Fees and Attendance at 390px in dark mode, and WhatsApp and Fees at 390px in light mode. The measured Attendance and Fees document widths were 390px at a 390px viewport. A broader route sweep redirected to login after the preview session expired and is not evidence of those routes. No business writes, payment provider calls, production accessibility review or physical-device checks were performed.
+
 ## Mobile records, ledger and batch deletion — 2026-12-01
 - `.venv/bin/python manage.py check` passed, `makemigrations --check --dry-run` found no drift, both shipped JavaScript files passed `node --check`, `collectstatic --noinput` succeeded, and `git diff --check` found no whitespace errors.
 - `.venv/bin/python manage.py test` ran 90 tests: 88 passed, 2 PostgreSQL-only concurrency tests skipped on SQLite. New tests cover deletion only when a batch has no enrollment/session, role and tenant boundaries, POST-only behavior, subscription read-only behavior, and an audit event.

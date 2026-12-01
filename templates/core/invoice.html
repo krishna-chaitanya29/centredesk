@@ -7,7 +7,7 @@
 </div>
 
 <div class="dashboard-grid">
-  <section class="panel">
+  <section class="panel invoice-summary-panel">
     <div class="panel-heading"><h2>{{ invoice.description }}</h2><span class="badge {% if invoice.state == 'Overdue' or invoice.state == 'Pending confirmation' %}warning{% elif invoice.state == 'Paid' %}success{% endif %}">{{ invoice.state }}</span></div>
     <dl class="details">
       <div><dt>Invoice amount</dt><dd>₹{{ invoice.amount|floatformat:2 }}</dd></div>
@@ -45,7 +45,7 @@
     {% endfor %}
   </section>
 
-  <section class="panel">
+  <section class="panel invoice-collect-panel">
     <h2>Collect fee at the centre</h2>
     {% if invoice.available_balance > 0 %}
       {% if pending_online %}

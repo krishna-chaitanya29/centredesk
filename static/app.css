@@ -2349,3 +2349,158 @@ main .attendance-heading .muted { color: var(--support-ink); }
   .batch-list > .batch-card:nth-child(2n) { border-top-color: var(--accent-purple) !important; }
 }
 @media print { .batch-list > .batch-card { border: 0 !important; box-shadow: none !important; break-inside: avoid; } }
+
+/* Semantic color hierarchy: identity, context, outcome and action stay distinct. */
+:root {
+  --violet-ink: #6033b3;
+  --violet-soft: #f5f0ff;
+  --violet-border: #d8c6ff;
+}
+html[data-theme="dark"] {
+  --violet-ink: #d2bdff;
+  --violet-soft: #30234b;
+  --violet-border: #7854ac;
+}
+
+/* The same metric grammar appears on the overview, fees and batch fee pages. */
+.stats .stat { border-top: 3px solid transparent; }
+.stats .stat:nth-child(1) { border-top-color: var(--teal); }
+.stats .stat:nth-child(2) { border-top-color: var(--accent-purple); background: linear-gradient(180deg, var(--violet-soft), var(--surface) 82%); }
+.stats .stat:nth-child(3) { border-top-color: var(--warning-ink); }
+.stats .stat:nth-child(4) { border-top-color: var(--success-ink); }
+.stats .stat:nth-child(1) > strong { color: var(--section-ink); }
+.stats .stat:nth-child(2) > strong { color: var(--violet-ink); }
+.stats .stat:nth-child(3) > strong { color: var(--warning-ink); }
+.stats .stat:nth-child(4) > strong { color: var(--success-ink); }
+.stats[aria-label="Fee summary"] .stat:nth-child(2) { border-top-color: var(--success-ink); background: linear-gradient(180deg, var(--success-bg), var(--surface) 82%); }
+.stats[aria-label="Fee summary"] .stat:nth-child(2) > strong { color: var(--success-ink); }
+.stats[aria-label="Fee summary"] .stat:nth-child(4) { border-top-color: var(--violet-ink); }
+.stats[aria-label="Fee summary"] .stat:nth-child(4) > strong { color: var(--violet-ink); }
+.stats[aria-label="Batch fee totals"] .stat:nth-child(2) { border-top-color: var(--success-ink); background: linear-gradient(180deg, var(--success-bg), var(--surface) 82%); }
+.stats[aria-label="Batch fee totals"] .stat:nth-child(2) > strong { color: var(--success-ink); }
+.stats[aria-label="Batch fee totals"] .stat:nth-child(4) { border-top-color: var(--violet-ink); }
+.stats[aria-label="Batch fee totals"] .stat:nth-child(4) > strong { color: var(--violet-ink); }
+.stats .stat > small { color: var(--support-ink); }
+
+.dashboard-sessions { border-top: 3px solid var(--violet-ink); }
+.dashboard-attendance { border-top: 3px solid var(--success-ink); }
+.dashboard-sessions .session-row .grow > strong { color: var(--section-ink); }
+.dashboard-sessions .session-row .align-right > strong { color: var(--violet-ink); }
+.dashboard-attendance > p:first-of-type { color: var(--review-ink); font-weight: 650; }
+.dashboard-attendance > h2 { color: var(--success-ink); }
+
+/* Records use one accent for identity and another for status or money. */
+.compact-record-heading > div > strong,
+.student-result strong,
+.fee-history-head > div > strong,
+.session-row .grow > strong { color: var(--section-ink); }
+.compact-record-heading time { color: var(--violet-ink); }
+.compact-record-meta { color: var(--support-ink); }
+.student-result small:first-of-type,
+.fee-history-head small { color: var(--support-ink); }
+.student-result .badge { font-weight: 700; }
+.fee-batch-list .panel-heading strong { color: var(--section-ink); }
+.fee-batch-list .batch-fee-metrics > div:nth-child(3) strong { color: var(--success-ink); }
+.fee-batch-list .batch-fee-metrics > div:nth-child(4) strong { color: var(--warning-ink); }
+.fee-batch-list .batch-fee-metrics small { color: var(--field-label-ink); }
+.fee-totals > div { padding: 8px 12px; border-radius: 9px; background: var(--surface-subtle); }
+.fee-totals > div:first-child { background: var(--warning-bg); }
+.fee-totals > div:first-child strong { color: var(--warning-ink); }
+.fee-totals > div:nth-child(2) { background: var(--success-bg); }
+.fee-totals > div:nth-child(2) strong { color: var(--success-ink); }
+.fee-totals span { color: var(--field-label-ink); font-weight: 650; }
+.fee-history-amounts > :nth-child(1) { color: var(--support-ink); }
+.fee-history-amounts > :nth-child(2) { color: var(--success-ink); font-weight: 700; }
+.fee-history-amounts > :nth-child(3) { color: var(--warning-ink); font-weight: 700; }
+.details dt { color: var(--field-label-ink); font-weight: 600; }
+.details dd { color: var(--ink); font-weight: 650; }
+.details .total { padding: 12px; margin-top: 7px; border-radius: 9px; background: var(--warning-bg); }
+.details .total dt, .details .total dd { color: var(--warning-ink); }
+.receipt .details .total { background: var(--success-bg); }
+.receipt .details .total dt, .receipt .details .total dd { color: var(--success-ink); }
+
+/* Setup panels carry a different cue from the records they govern. */
+.team-access-panel { border-top: 3px solid var(--violet-ink); }
+.team-login-panel { border-top: 3px solid var(--teal); }
+.team-access-panel .compact-row strong { color: var(--section-ink); }
+.team-access-panel .compact-row small { color: var(--support-ink); }
+.team-access-panel .sandbox-box { border-color: var(--violet-border); background: var(--violet-soft); }
+.team-access-panel .sandbox-box h3,
+.team-access-panel .sandbox-box p > strong { color: var(--violet-ink); }
+.team-access-panel .sandbox-box p { color: var(--ink-secondary); }
+.team-access-panel > h2 { color: var(--violet-ink); }
+.team-login-panel > h2 { color: var(--section-ink); }
+.whatsapp-connection-panel { border-top: 3px solid var(--success-ink); }
+.whatsapp-draft-panel { border-top: 3px solid var(--violet-ink); }
+.whatsapp-permission-panel { border-top: 3px solid var(--warning-ink); }
+.whatsapp-connection-panel > h2 { color: var(--success-ink); }
+.whatsapp-draft-panel > h2 { color: var(--violet-ink); }
+.whatsapp-permission-panel > h2 { color: var(--warning-ink); }
+.gateway-choice-panel { border-top: 3px solid var(--violet-ink); }
+.gateway-setup-panel { border-top: 3px solid var(--teal); }
+.gateway-choice-panel > h2 { color: var(--violet-ink); }
+.gateway-setup-panel > h2 { color: var(--section-ink); }
+.gateway-provider-list > div { border-top: 3px solid var(--border-strong); background: var(--surface-subtle); }
+.gateway-provider-list > div:first-child { border-top-color: var(--teal); background: var(--info-bg); }
+.gateway-provider-list > div:first-child strong { color: var(--info-ink); }
+.gateway-provider-list > div:not(:first-child) strong { color: var(--support-ink); }
+.gateway-provider-list p { color: var(--ink-secondary); font-size: .875rem; }
+.gateway-provider-list a { font-weight: 700; }
+.subscription-plan { border-top: 3px solid var(--teal); }
+.subscription-plan:nth-child(2) { border-top-color: var(--violet-ink); background: linear-gradient(180deg, var(--violet-soft), var(--surface) 75%); }
+.subscription-plan:nth-child(3) { border-top-color: var(--success-ink); }
+.subscription-plan h2 { color: var(--section-ink); }
+.subscription-plan:nth-child(2) h2 { color: var(--violet-ink); }
+.subscription-plan:nth-child(3) h2 { color: var(--success-ink); }
+.subscription-plan p { color: var(--support-ink); }
+.current-plan-panel { border-top: 3px solid var(--violet-ink); }
+.current-plan-panel > h2 { color: var(--violet-ink); }
+.current-plan-panel .details > div:first-child dd { color: var(--violet-ink); }
+.billing-terms-panel { border-top: 3px solid var(--teal); }
+.joining-concession-panel { border-top: 3px solid var(--warning-ink); }
+.invoice-summary-panel { border-top: 3px solid var(--violet-ink); }
+.invoice-collect-panel { border-top: 3px solid var(--success-ink); }
+.billing-terms-panel > h2, .invoice-summary-panel h2 { color: var(--section-ink); }
+.joining-concession-panel > h2:first-child { color: var(--warning-ink); }
+.joining-concession-panel > h2.spaced, .invoice-collect-panel > h2 { color: var(--success-ink); }
+
+.attendance-filters { background: linear-gradient(135deg, var(--info-bg), var(--surface-subtle) 65%); }
+.attendance-filters .field:nth-child(2) > label { color: var(--violet-ink); }
+.attendance-filters .field:nth-child(3) > label { color: var(--success-ink); }
+.attendance-view-switch { border-color: var(--info-border); }
+.attendance-heading h2 { color: var(--section-ink); }
+.attendance-summary-counts span:nth-child(1) strong { color: var(--success-ink); }
+.attendance-summary-counts span:nth-child(2) strong { color: var(--danger-ink); }
+.attendance-summary-counts span:nth-child(3) strong { color: var(--warning-ink); }
+.attendance-summary-counts span:nth-child(4) strong { color: var(--info-ink); }
+.history-summary > div:nth-child(2) strong { color: var(--success-ink); }
+.history-summary > div:nth-child(3) strong { color: var(--warning-ink); }
+.history-summary > div:nth-child(4) strong { color: var(--danger-ink); }
+.history-summary > div:nth-child(5) strong { color: var(--info-ink); }
+.history-summary span { color: var(--support-ink); font-weight: 600; }
+
+.empty { background: linear-gradient(120deg, var(--info-bg), var(--surface)); border-color: var(--info-border); }
+.empty h3 { color: var(--section-ink); }
+.empty p { color: var(--support-ink); }
+
+@media (max-width: 760px) {
+  .panel.team-access-panel, .panel.team-login-panel, .panel.whatsapp-connection-panel,
+  .panel.whatsapp-draft-panel, .panel.whatsapp-permission-panel, .panel.gateway-choice-panel,
+  .panel.gateway-setup-panel, .panel.subscription-plan, .panel.current-plan-panel,
+  .panel.billing-terms-panel, .panel.joining-concession-panel, .panel.invoice-summary-panel,
+  .panel.invoice-collect-panel, .panel.dashboard-sessions, .panel.dashboard-attendance {
+    border: 1px solid var(--border) !important;
+    border-top: 3px solid var(--teal) !important;
+    box-shadow: var(--shadow-sm) !important;
+  }
+  .panel.team-access-panel, .panel.whatsapp-draft-panel, .panel.gateway-choice-panel,
+  .panel.current-plan-panel, .panel.invoice-summary-panel { border-top-color: var(--violet-ink) !important; }
+  .panel.whatsapp-permission-panel, .panel.joining-concession-panel { border-top-color: var(--warning-ink) !important; }
+  .panel.whatsapp-connection-panel, .panel.subscription-plan:nth-child(3),
+  .panel.invoice-collect-panel, .panel.dashboard-attendance { border-top-color: var(--success-ink) !important; }
+  .panel.subscription-plan:nth-child(2) { border-top-color: var(--violet-ink) !important; }
+}
+@media print {
+  .panel, .stats .stat { border-top-color: var(--border) !important; }
+  .empty, .subscription-plan, .fee-totals > div, .details .total { background: #fff !important; }
+}
