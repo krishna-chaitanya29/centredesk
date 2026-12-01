@@ -1,3 +1,7 @@
+## 2026-12-01 — Grindgram-inspired visual polish
+- Refined the existing application with a dark navigation frame, blue/violet emphasis, a distinct overview hero, clearer headings, and restrained interaction feedback. Kept all current workflows and routes.
+- Checked owner navigation, forms, finance and public payment layouts on phone and desktop; widened the Fees heading at medium desktop widths.
+
 ## 2026-12-01 — Responsive UI and dark mode
 - Added browser-saved light/dark appearance across workspace, finance, public, authentication and platform templates.
 - Added compact People and Schedule records on narrow screens, preserving details and actions; improved Fees tablet heading, checkbox/toggle rows, and public fee header privacy.

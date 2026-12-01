@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-024 — Dark navigation frame and calm work surface (accepted 2026-12-01)
+The Grindgram reference uses a dark navigation frame and vivid blue/violet emphasis. CentreDesk adopts those visual cues in its existing Django templates, while keeping a light work surface for records, attendance and financial scanning and retaining the saved dark mode. The overview alone gets a hero treatment; data pages keep dense lists and tables. Shared CSS tokens and the existing navigation/form markup implement this without new endpoints, gamification, data changes or external assets.
+
 ## ADR-023 — Shared saved theme and compact records (accepted 2026-12-01)
 Use one CSS variable palette across all server-rendered routes, with a dark palette on `html[data-theme="dark"]`. An early small script applies a saved light/dark choice before styles load; absent a choice, follow the system setting. The toggle is local to the browser and never writes institute data. Keep the desktop People/Schedule tables for scanning, while phone and small tablet views expose the same records as expandable lists with immediate identity, status/date and retained actions. Maintain table and list output in the existing templates, avoiding new endpoints or business-rule changes. Print forces neutral light colors.
 

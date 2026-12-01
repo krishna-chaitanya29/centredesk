@@ -1,5 +1,12 @@
 # Implementation plan
 
+## Grindgram-inspired visual refinement — 2026-12-01
+
+- [x] Inspect the reference site's home, track catalogue/detail, articles, assessments, supporting pages, and mobile layouts; keep CentreDesk's operational workflows.
+- [x] Introduce a dark navigation frame, blue/violet accents, a focused overview hero, clearer section markers, and restrained hover motion across existing templates.
+- [x] Review owner pages, finance setup, forms, public payment entry, and dark mode at desktop and phone widths.
+- [x] Run Django, migration, static, and regression checks; record remaining accessibility and device limits.
+
 ## Cross-page responsive and dark mode pass — 2026-12-01
 
 - [x] Audit all owner workspace pages and representative finance, form and public flows in the current v2 preview at phone, tablet and desktop widths.

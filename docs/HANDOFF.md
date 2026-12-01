@@ -1,5 +1,11 @@
 # Agent handoff
 
+## Latest update — Grindgram-inspired visual pass, 2026-12-01
+- Active checkout: `/Users/krishnachaitanya/Desktop/centredesk-v2`, preview at `http://127.0.0.1:8002/`. The existing Django UI now has dark navigation chrome, blue/violet emphasis, an overview hero and common heading/action treatments. Fees actions stack beneath the heading at medium desktop widths; its batch summary label stacks above the explanation on tablets. The saved light/dark appearance remains.
+- Reference findings and page inventory are in `docs/DESIGN_AUDIT.md`; use only UI/UX Pro Max for future interface work. No model, API, permission or payment changes were made.
+- Local checks passed: 88 Django tests (2 PostgreSQL-only skips), no system or migration issues, JavaScript syntax, static collection and diff whitespace. Browser review covered owner routes and representative forms at phone width, Fees at tablet/desktop widths, overview, public payment entry and dark mode. See `docs/TESTING.md` for limits.
+- Six pre-existing untracked skill packs under `.agents/skills/` remain untouched; do not stage them. Production accessibility, real-device and performance checks remain open.
+
 ## Latest update — responsive records and dark mode, 2026-12-01
 - Active checkout: `/Users/krishnachaitanya/Desktop/centredesk-v2`. The UI now supports browser-saved dark/light modes across the existing templates, with system default, early application to avoid a flash, and print colors. Mobile People and Schedule use expandable record lists while desktop tables remain. The Fees tablet header, form choices, WhatsApp checkbox and public family fee header were corrected. Backend APIs, permissions, payments and attendance services were not changed.
 - Tests: 88 Django tests passed with 2 expected PostgreSQL-only skips on local SQLite; system, migration, JavaScript and static checks passed. Application commit `0111fc9` is on GitHub `main`; Actions run 46555228480 passed both SQLite and PostgreSQL jobs. Browser QA covered 11 workspace routes at 390px, Fees at 768px, People at 1440px, representative forms and the public portal. See `docs/TESTING.md` and `docs/DESIGN_AUDIT.md`.
