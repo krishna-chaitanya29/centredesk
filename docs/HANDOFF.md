@@ -4,6 +4,7 @@
 - Active checkout: `/Users/krishnachaitanya/Desktop/centredesk-v2`, preview at `http://127.0.0.1:8002/`. The existing Django UI now has dark navigation chrome, blue/violet emphasis, an overview hero and common heading/action treatments. Fees actions stack beneath the heading at medium desktop widths; its batch summary label stacks above the explanation on tablets. The saved light/dark appearance remains.
 - Reference findings and page inventory are in `docs/DESIGN_AUDIT.md`; use only UI/UX Pro Max for future interface work. No model, API, permission or payment changes were made.
 - Local checks passed: 88 Django tests (2 PostgreSQL-only skips), no system or migration issues, JavaScript syntax, static collection and diff whitespace. Browser review covered owner routes and representative forms at phone width, Fees at tablet/desktop widths, overview, public payment entry and dark mode. See `docs/TESTING.md` for limits.
+- UI commit `a3a2aef` is on GitHub `main`; Actions run 46679117665 passed both SQLite and PostgreSQL jobs.
 - Six pre-existing untracked skill packs under `.agents/skills/` remain untouched; do not stage them. Production accessibility, real-device and performance checks remain open.
 
 ## Latest update — responsive records and dark mode, 2026-12-01

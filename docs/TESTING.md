@@ -4,6 +4,7 @@
 - `.venv/bin/python manage.py check`, `makemigrations --check --dry-run`, `node --check` for both shipped scripts, `git diff --check`, and `collectstatic --noinput` passed. The SQLite suite ran 88 tests: 86 passed, 2 PostgreSQL-only tests skipped.
 - Inspected the reference's public home, catalogue/detail, articles, assessments, support pages and phone layouts. Rendered CentreDesk at 390px on all owner navigation destinations plus gateway/share and person/invoice forms; reviewed overview, Fees and public payment entry with the new chrome. Fees was also checked at 768px and 1280px, in light and dark appearances. The inspected 390px routes and the 768px Fees page had no document overflow.
 - Browser QA was read-only and does not establish production accessibility, other browser/device compatibility, large-ledger performance or live payment behavior.
+- [GitHub Actions run 46679117665](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46679117665) passed both SQLite and PostgreSQL jobs for UI commit `a3a2aef`.
 
 ## Cross-page responsive and dark mode pass — 2026-12-01
 - `.venv/bin/python manage.py check` and `makemigrations --check --dry-run` passed with no issues or drift. `node --check` passed for `static/app.js` and `static/theme-init.js`; `collectstatic --noinput` succeeded.
