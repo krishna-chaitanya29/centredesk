@@ -199,3 +199,7 @@ GitHub Actions run 46687219078 passed both SQLite and PostgreSQL jobs for applic
 ## Shared text hierarchy — 2026-12-01
 
 `node --check static/app.js`, `manage.py check`, `makemigrations --check --dry-run`, `manage.py test`, `collectstatic --noinput` and `git diff --check` passed. The SQLite suite ran 90 tests with 2 PostgreSQL-only skips. Calculated normal-text contrast for the new section, field-label, support, table-heading and review colors on representative light/dark surfaces; the lowest ratio was 6.04:1. Browser review at 596px inspected Attendance in both themes, People and Fees in light mode, WhatsApp in dark mode, and DOM/page width for Subscription, Batches, Schedule and Team. All inspected document widths matched the 596px viewport. No production accessibility or physical-device test was performed.
+
+## Batches visual follow-up — 2026-12-01
+
+`manage.py check`, `makemigrations --check --dry-run`, `manage.py test`, `collectstatic --noinput` and `git diff --check` passed. The SQLite suite ran 90 tests with 2 PostgreSQL-only skips. Browser QA inspected four separate batch cards at 596px and 390px in dark mode and at 1280px in a two-column grid. The 390px page had no document-level overflow, and the first enrolled-students disclosure opened with its links and remove controls intact. A 596px light-mode check showed the expanded list and icon colors. No backend or payment behavior changed.

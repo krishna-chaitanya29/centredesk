@@ -52,3 +52,7 @@ On narrow screens, the batch student fee table now shows Student, Status, Action
 ## Shared text hierarchy follow-up — 2026-12-01
 
 The owner pages used similar neutral text for section titles, form labels, table headings and contextual details. Shared semantic text tokens now give these levels distinct emphasis without coloring every paragraph or changing the existing CentreDesk palette. Attendance's date and incomplete-review count are separately emphasized; the count still says what needs review. New light/dark token pairs exceed 4.5:1 against their relevant surfaces by calculation. Browser inspection at 596px covered Attendance, People, Fees, WhatsApp, Subscription, Batches, Schedule and Team; no document-width overflow was observed on those pages.
+
+## Batches card boundary — 2026-12-01
+
+The Batches page previously inherited the shared divided-list treatment, which made separate batches read like one long panel. It now uses independently bordered, spaced records: one column on phones and a two-column grid when space permits. Teachers, enrolled students, fee status and attendance history have small colored SVG cues with visible text labels. Active and teacher attendance states use semantic badges with words. The existing disclosure controls, links, data and permissions remain in place.

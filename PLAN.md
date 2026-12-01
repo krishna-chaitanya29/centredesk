@@ -166,3 +166,8 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [x] Differentiate section titles, field labels, table headings, supporting copy and review states with semantic colors in light and dark modes.
 - [x] Verify contrast, phone-width rendering across the owner pages, and Django/JavaScript checks.
 - [ ] Complete assistive-technology and physical-device review before a production release.
+
+## Distinct batch panels — 2026-12-01
+- [x] Restore an independent card boundary and spacing for each batch on phone and desktop.
+- [x] Add colored, labeled teacher/student/fee/history icons and semantic active/teacher attendance badges.
+- [x] Verify disclosure, responsive widths, Django checks, migrations, tests and static collection.

@@ -2315,3 +2315,37 @@ main .attendance-heading .muted { color: var(--support-ink); }
 .attendance-view-switch input:checked + span { color: var(--section-ink); font-weight: 700; }
 .attendance-view-actions #attendance-view-feedback { color: var(--support-ink); }
 @media print { html[data-theme="dark"] { --section-ink: #273d7d; --field-label-ink: #374f89; --support-ink: #52647d; --table-heading-ink: #405989; --review-ink: #895002; } }
+
+/* Batches are independent records, with the same clear boundary on phone and desktop. */
+.batch-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: start; gap: 18px; overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.batch-list > .batch-card { position: relative; padding: 20px 22px; border: 1px solid var(--border-strong); border-top: 3px solid var(--teal); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); transition: border-color .16s ease, box-shadow .16s ease; }
+.batch-list > .batch-card:nth-child(2n) { border-top-color: var(--accent-purple); }
+.batch-list > .batch-card:hover { border-color: var(--teal); background: var(--surface); box-shadow: var(--shadow-md); }
+.batch-list > .batch-card h2 { margin-top: 8px; }
+.batch-list > .batch-card h3 { margin-top: 18px; }
+.batch-card .panel-heading { margin-bottom: 12px; }
+.batch-card .panel-heading > a { font-weight: 700; }
+.batch-card .badge { gap: 6px; }
+.batch-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.badge.danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-ink); }
+.badge.info { background: var(--info-bg); border-color: var(--info-border); color: var(--info-ink); }
+.batch-subheading, .batch-history-link { display: flex; align-items: center; gap: 10px; }
+.batch-subheading { color: var(--field-label-ink); }
+.batch-section-icon { display: inline-grid; place-items: center; flex: none; width: 29px; height: 29px; border: 1px solid; border-radius: 9px; }
+.batch-section-icon svg { width: 16px; height: 16px; }
+.batch-section-icon.teachers { color: var(--section-ink); background: var(--mint); border-color: var(--info-border); }
+.batch-section-icon.students { color: var(--success-ink); background: var(--success-bg); border-color: var(--success-border); }
+.batch-section-icon.fees { color: var(--warning-ink); background: var(--warning-bg); border-color: var(--warning-border); }
+.batch-section-icon.history { color: var(--info-ink); background: var(--info-bg); border-color: var(--info-border); }
+.batch-disclosure { border-top: 1px solid var(--border); padding-top: 10px; }
+.batch-disclosure > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; cursor: pointer; color: var(--field-label-ink); font-weight: 700; }
+.batch-disclosure > summary::-webkit-details-marker { display: none; }
+.batch-disclosure > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform .16s ease; }
+.batch-disclosure[open] > summary::after { transform: rotate(225deg); }
+.batch-disclosure > summary:hover { color: var(--teal-dark); }
+.batch-history-link { width: fit-content; min-height: 44px; margin-top: 12px; }
+@media (max-width: 760px) {
+  .batch-list > .batch-card { border: 1px solid var(--border-strong) !important; border-top: 3px solid var(--teal) !important; box-shadow: var(--shadow-sm) !important; }
+  .batch-list > .batch-card:nth-child(2n) { border-top-color: var(--accent-purple) !important; }
+}
+@media print { .batch-list > .batch-card { border: 0 !important; box-shadow: none !important; break-inside: avoid; } }
