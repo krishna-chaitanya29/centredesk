@@ -332,7 +332,7 @@ class AppTests(TestCase):
         from core.management.commands.preproduction_check import configuration_blockers
         from django.conf import settings
         issues = configuration_blockers(settings)
-        self.assertTrue(any('PostgreSQL' in issue for issue in issues))
+        self.assertEqual(any('PostgreSQL' in issue for issue in issues), settings.DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql')
         self.assertTrue(any('shared cache' in issue for issue in issues))
         self.assertTrue(any('email' in issue for issue in issues))
 
