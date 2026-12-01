@@ -2,6 +2,7 @@ import csv
 import os
 import uuid
 import calendar
+import secrets
 from io import BytesIO
 from datetime import timedelta
 from urllib.parse import urlencode
@@ -13,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.core.cache import cache
 from django.core.exceptions import ValidationError, PermissionDenied
-from django.db import transaction
+from django.db import transaction, connection
 from django.db.models import Q, BooleanField, Case, Value, When
 from django.http import HttpResponse, Http404, FileResponse, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
@@ -66,6 +67,16 @@ class PlatformLoginView(ThrottledLoginView):
         return super().form_valid(form)
 
 def health(request): return HttpResponse('ok', content_type='text/plain')
+
+@require_GET
+def readiness(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+            cursor.fetchone()
+    except Exception:
+        return HttpResponse('unavailable', status=503, content_type='text/plain')
+    return HttpResponse('ready', content_type='text/plain')
 
 POLICY_CONTENT = {
     'terms': (
@@ -193,8 +204,7 @@ def platform(request):
                     custom_student_limit=cd.get('custom_student_limit'),
                     offered_note=cd.get('offered_note') or '',
                 )
-                cred_note = f' Username: {owner_user.username}' + (f' · Password: {cd["password"]}' if cd['password'] else ' (existing owner account)')
-                messages.success(request, f'Provisioned {tenant.name} (/i/{tenant.slug}/).{cred_note}')
+                messages.success(request, f'Provisioned {tenant.name} (/i/{tenant.slug}/) for {owner_user.username}. Share the new password through a secure channel.')
                 return redirect('platform_institute_detail', pk=tenant.pk)
             except ValidationError as error:
                 provision_form.add_error(None, '; '.join(error.messages))
@@ -205,7 +215,7 @@ def platform(request):
             else:
                 target.set_password(reset_form.cleaned_data['new_password'])
                 target.save(update_fields=['password'])
-                messages.success(request, f'Password updated for {target.username} · New password: {reset_form.cleaned_data["new_password"]}')
+                messages.success(request, f'Password updated for {target.username}. Share it through a secure channel.')
                 return redirect('platform')
         elif action == 'extend_sub':
             inst = get_object_or_404(Institute, pk=request.POST.get('institute_id'))
@@ -269,7 +279,7 @@ def platform_institute_detail(request, pk):
             else:
                 target.set_password(new_pw)
                 target.save(update_fields=['password'])
-                messages.success(request, f'Password updated for {target.username} · New password: {new_pw}')
+                messages.success(request, f'Password updated for {target.username}. Share it through a secure channel.')
                 return redirect('platform_institute_detail', pk=inst.pk)
     people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_jpeg', 'whatsapp_opt_in'))
     photo_bytes = sum(len(p.photo_jpeg) for p in people if p.photo_jpeg)
@@ -913,6 +923,7 @@ def cancel_office_online(request, token):
 def start_public_online(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
+    if not _public_student_verified(request, institute, student): raise Http404
     key = f'public-gateway-start:{institute.pk}:{student.pk}:{_client_ip(request)}'
     if cache.get(key, 0) >= 5: return HttpResponse('Too many payment requests. Try again later.', status=429)
     try: invoice_id = int(request.POST.get('invoice_id', ''))
@@ -932,6 +943,7 @@ def start_public_online(request, slug, pk):
 def public_online_status(request, slug, pk, token):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
+    if not _public_student_verified(request, institute, student): raise Http404
     attempt = get_object_or_404(OnlinePaymentAttempt.objects.select_related('invoice__student', 'payment'), token=token, institute=institute, invoice__student=student, source='public')
     return _private_portal_response(request, 'core/online_status.html', {'title': 'Online payment status', 'attempt': attempt, 'public': True, 'institute': institute})
 
@@ -940,6 +952,7 @@ def public_online_status(request, slug, pk, token):
 def verify_public_online(request, slug, pk, token):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
+    if not _public_student_verified(request, institute, student): raise Http404
     attempt = get_object_or_404(OnlinePaymentAttempt, token=token, institute=institute, invoice__student=student, source='public', status__in=['pending', 'paid', 'reconcile'])
     key = f'public-gateway-check:{institute.pk}:{attempt.pk}:{_client_ip(request)}'
     if cache.get(key, 0) >= 5: return HttpResponse('Too many status checks. Try again later.', status=429)
@@ -1039,10 +1052,35 @@ def _private_portal_response(request, template, context):
 def _public_student(institute, pk):
     return get_object_or_404(Person, pk=pk, institute=institute, kind='student', active=True)
 
+def _public_verification_key(institute, student):
+    return f'fee_verified_{institute.pk}_{student.pk}'
+
+def _public_student_verified(request, institute, student):
+    expires = request.session.get(_public_verification_key(institute, student), 0)
+    return isinstance(expires, (int, float)) and expires > timezone.now().timestamp()
+
 @never_cache
 def public_fee_profile(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
+    if not _public_student_verified(request, institute, student):
+        error = None
+        if request.method == 'POST':
+            throttle_key = f'public-fee-verify:{institute.pk}:{student.pk}:{_client_ip(request)}'
+            attempts = cache.get(throttle_key, 0)
+            if attempts >= 5:
+                return HttpResponse('Too many attempts. Try again in 15 minutes.', status=429)
+            cache.set(throttle_key, attempts + 1, 900)
+            entered = _indian_phone(request.POST.get('phone', ''))
+            registered = _indian_phone(student.phone)
+            if entered and registered and secrets.compare_digest(entered, registered):
+                request.session[_public_verification_key(institute, student)] = int(timezone.now().timestamp()) + 900
+                cache.delete(throttle_key)
+                return redirect('public_fee_profile', slug=slug, pk=student.pk)
+            error = 'The phone number does not match this student. Ask the centre to check its records.'
+        return _private_portal_response(request, 'core/public_fee_verify.html', {
+            'title': 'Confirm registered phone', 'institute': institute, 'student': student, 'error': error,
+        })
     invoices = list(Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments'))
     outstanding = sum((item.balance for item in invoices), Decimal('0'))
     paid = sum((item.paid for item in invoices), Decimal('0'))
@@ -1055,6 +1093,7 @@ def public_fee_profile(request, slug, pk):
 def public_student_photo(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
+    if not _public_student_verified(request, institute, student): raise Http404
     if not student.photo_jpeg: raise Http404
     response = FileResponse(BytesIO(student.photo_jpeg), content_type='image/jpeg')
     response['X-Content-Type-Options'] = 'nosniff'

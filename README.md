@@ -6,6 +6,8 @@ An executable multi-tenant education/coaching/tuition management MVP. Includes r
 
 This is a working local MVP, not a complete commercial ERP or a production launch. Razorpay test-mode Payment Links are available per centre when the operator supplies an encryption key and that centre supplies test credentials. Live payment collection and subscription billing remain disabled.
 
+Before any public launch, use the [pre-production review](docs/PREPRODUCTION.md) and run `python manage.py preproduction_check` with the real deployment settings. Its local-demo failure is intentional. The public fee account now asks for the registered phone before showing a student's private details; a verified OTP or family login remains a production privacy gate.
+
 ## Quick start — macOS / Linux
 
 Requires Python 3.12–3.15 (validated locally on 3.14.3 and 3.15). From this project directory:

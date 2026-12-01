@@ -1,5 +1,13 @@
 # Verification record
 
+## Pre-production privacy and operations checks — 2026-12-01
+
+- `.venv/bin/python manage.py test --noinput`: 95 tests, 93 passed and 2 PostgreSQL-only skips on local SQLite. Added direct-public-route, wrong phone, five-attempt limit, student-scoped expiry, database readiness, and pre-production configuration tests.
+- `.venv/bin/python manage.py check`: no issues. `makemigrations --check --dry-run`: no drift. `node --check static/app.js`: passed. `check --deploy` under local DEBUG settings emitted six expected security warnings.
+- `preproduction_check` connected to the local database and reported 0 photos, then exited nonzero with 10 expected local-demo blockers; this is the intended result, not evidence of a configured public environment.
+- Browser on the restarted workspace preview checked public student search and the new phone-confirmation form at 596px in dark theme. It did not submit a real payment or use production data. Broader device, accessibility, performance and PostgreSQL restore checks remain open.
+
+
 ## Operator-managed public pages — 2026-12-01
 
 - Application commit `082f400` passed [GitHub Actions run 46699942845](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46699942845), including SQLite and PostgreSQL jobs. Desktop port 8002 served Contact with HTTP 200; the editor redirected anonymous access and returned HTTP 200 for local `sadmin`.

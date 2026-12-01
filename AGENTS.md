@@ -19,6 +19,7 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 - A joining concession is one immutable pre-billing tuition-waiver record per schedule, bounded by student joining and the first billing date. It does not cancel or refund a one-off invoice. Once bills or a waiver exist, lock the schedule's start and interval; updating its amount only affects future invoices. Search results may update while typing but must keep tenant, role, public privacy and throttle rules.
 - Preserve CSRF protection. State changes must be POST. Do not add public payment settlement endpoints without signed provider verification and replay protection.
 - The public `/pay/<centre-slug>/` route requires no account login. Name, roll code or full phone search can show limited matching student names and codes. Require the selected student's registered phone before showing their photo, parent details, invoices or payments; keep that access short-lived and centre scoped. The QR/share route is finance-role-only. Public pages must not write payments before a verified gateway integration exists.
+- Keep the public profile, photo, online-start, and online-status endpoints behind the same student-scoped verification. This registered-phone check is a local MVP control, not OTP-grade identity proof. Use a shared cache before public exposure so throttles work across workers.
 - Optional WhatsApp is manual click-to-chat only. Require a centre-enabled number and recipient opt-in before preparing receipt/announcement drafts. Never claim a draft was sent or delivered. Do not use unofficial WhatsApp Web automation for production, put an API token in Git, or treat manual drafts as OTP verification.
 - Sandbox payments/subscriptions must be visibly labeled and disabled when DEBUG=0. Never request real credentials for basic local use or commit secrets.
 - Only Razorpay test Payment Links have an adapter. Cashfree, PhonePe PG and PayU are researched, not working choices. Keep the centre's provider secrets encrypted with a server-held `GATEWAY_ENCRYPTION_KEY` outside Git. Do not infer production readiness from mocked gateway tests.
@@ -32,6 +33,7 @@ CentreDesk is a multi-tenant education/coaching/tuition management MVP. Django t
 
 ## Validation
 Run `python manage.py check`, `python manage.py makemigrations --check --dry-run`, and `python manage.py test`. Run `collectstatic --noinput` for static changes. Add regression tests for tenant boundaries, role bypasses, money errors, and data integrity changes. Record exact results and untested environments in `docs/TESTING.md`. Use browser QA for significant UI changes when available.
+For public deployment work, also run the read-only `python manage.py preproduction_check` and consult `docs/PREPRODUCTION.md`; local-demo blockers are expected.
 
 ## Working conventions
 Use focused functions and explicit validations. Avoid adding a second frontend or services without a documented need. Do not publish, enable live charges, provision paid services or send external messages as part of routine development. A future hosted rollout needs its own concrete configuration and authorization.

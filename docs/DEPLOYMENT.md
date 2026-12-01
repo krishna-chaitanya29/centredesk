@@ -1,5 +1,7 @@
 # Deployment guide
 
+For the current six-area release audit and open gates, see [Pre-production review](PREPRODUCTION.md). Run `python manage.py preproduction_check` against the proposed deployment environment; it exits nonzero when automated blockers remain and does not modify data. `/health/ready/` tests database readiness; `/health/` tests process liveness.
+
 ## Local SQLite
 Run `sh scripts/dev.sh --demo`. Records persist in `db.sqlite3` in this project directory; source archives exclude it. The seed is repeat-safe. To start blank, use a separate checkout/directory and omit the seed; do not delete a database containing records you need.
 

@@ -14,6 +14,13 @@
 
 # Changelog
 
+## 2026-12-01 — Pre-production security and operations pass
+
+- Gate public student fee details, photos and online-payment routes behind a short-lived registered-phone check; hide guardian details in public search and throttle failed verification.
+- Stop repeating new operator-set passwords in success messages.
+- Add `/health/ready/`, a read-only `preproduction_check` command, and a six-area release-gate record in `docs/PREPRODUCTION.md`.
+
+
 ## Unreleased — 2026-12-01, operator-managed public pages
 
 - Superusers can edit the five footer pages from Platform → Public pages. The current public text remains until an operator publishes an override; saved text is rendered safely as paragraphs.

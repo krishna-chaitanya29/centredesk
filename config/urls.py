@@ -2,6 +2,7 @@ from django.urls import path, include
 from core import views
 urlpatterns = [
     path('health/', views.health, name='health'),
+    path('health/ready/', views.readiness, name='readiness'),
     path('terms/', views.policy_page, {'page': 'terms'}, name='terms'),
     path('privacy/', views.policy_page, {'page': 'privacy'}, name='privacy'),
     path('shipping/', views.policy_page, {'page': 'shipping'}, name='shipping'),

@@ -165,6 +165,12 @@ class AppTests(TestCase):
         search=self.client.post(lookup,{'action':'search','query':'Rita'})
         self.assertContains(search,self.student.name)
         self.assertContains(search,reverse('public_fee_profile',kwargs={'slug':'alpha','pk':self.student.pk}))
+        self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,404)
+        unknown_token = uuid.uuid4()
+        self.assertEqual(self.client.get(reverse('public_online_status', kwargs={'slug':'alpha', 'pk':self.student.pk, 'token':unknown_token})).status_code, 404)
+        self.assertEqual(self.client.post(reverse('verify_public_online', kwargs={'slug':'alpha', 'pk':self.student.pk, 'token':unknown_token})).status_code, 404)
+        profile=reverse('public_fee_profile',kwargs={'slug':'alpha','pk':self.student.pk})
+        self.assertRedirects(self.client.post(profile,{'phone':'9876543210'}),profile)
         self.assertEqual(self.client.post(path,{'invoice_id':self.foreign_invoice.pk,'amount':'100'}).status_code,404)
         self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,302)
         self.assertFalse(OnlinePaymentAttempt.objects.exists())
@@ -272,7 +278,11 @@ class AppTests(TestCase):
             match = self.client.post(url, {'action': 'search', 'query': query})
             self.assertContains(match, 'Alice')
             self.assertContains(match, profile)
+            self.assertNotContains(match, 'Raj')
         self.assertNotContains(self.client.post(url, {'action': 'search', 'query': '1234'}), 'Alice')
+        self.assertNotContains(self.client.get(profile), 'Tuition')
+        self.assertNotContains(self.client.post(profile, {'phone':'0000000000'}), 'Tuition')
+        self.assertRedirects(self.client.post(profile, {'phone':'9876543210'}), profile)
         response = self.client.get(profile)
         self.assertContains(response, 'Tuition')
         self.assertContains(response, '₹750.00')
@@ -291,6 +301,41 @@ class AppTests(TestCase):
             self.assertEqual(self.client.post(url, {'action': 'search', 'query': 'missing'}).status_code, 200)
         self.assertEqual(self.client.post(url, {'action': 'search', 'query': 'Alice'}).status_code, 429)
 
+    def test_public_fee_verification_is_student_scoped_expires_and_limits_attempts(self):
+        self.student.phone = '9876543210'
+        self.student.save(update_fields=['phone'])
+        other = Person.objects.create(institute=self.t, name='Other Student', code='S-02', kind='student', phone='9876543211')
+        self.client.logout()
+        profile = reverse('public_fee_profile', kwargs={'slug':'alpha', 'pk':self.student.pk})
+        other_profile = reverse('public_fee_profile', kwargs={'slug':'alpha', 'pk':other.pk})
+        for _ in range(5):
+            self.assertContains(self.client.post(profile, {'phone':'0000000000'}), 'does not match')
+        self.assertEqual(self.client.post(profile, {'phone':'9876543210'}).status_code, 429)
+        from django.core.cache import cache
+        cache.clear()
+        self.assertRedirects(self.client.post(profile, {'phone':'9876543210'}), profile)
+        self.assertContains(self.client.get(profile), 'Tuition')
+        self.assertNotContains(self.client.get(other_profile), 'Other Student</h1>')
+        session = self.client.session
+        session[f'fee_verified_{self.t.pk}_{self.student.pk}'] = 1
+        session.save()
+        self.assertNotContains(self.client.get(profile), 'Tuition')
+
+    def test_readiness_checks_database_without_exposing_error(self):
+        self.assertContains(self.client.get(reverse('readiness')), 'ready')
+        with patch('core.views.connection.cursor', side_effect=RuntimeError('private database detail')):
+            response = self.client.get(reverse('readiness'))
+        self.assertEqual(response.status_code, 503)
+        self.assertNotContains(response, 'private database detail', status_code=503)
+
+    def test_preproduction_check_reports_local_deployment_blockers(self):
+        from core.management.commands.preproduction_check import configuration_blockers
+        from django.conf import settings
+        issues = configuration_blockers(settings)
+        self.assertTrue(any('PostgreSQL' in issue for issue in issues))
+        self.assertTrue(any('shared cache' in issue for issue in issues))
+        self.assertTrue(any('email' in issue for issue in issues))
+
     def test_public_photo_is_private_and_upload_is_sanitized(self):
         from PIL import Image
         image = BytesIO()
@@ -301,6 +346,9 @@ class AppTests(TestCase):
         photo_url = reverse('public_student_photo', kwargs={'slug': 'alpha', 'pk': student.pk})
         self.client.logout()
         self.assertNotContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'alpha'}), {'action': 'search', 'query': 'Photo'}), photo_url)
+        self.assertEqual(self.client.get(photo_url).status_code, 404)
+        profile_url = reverse('public_fee_profile', kwargs={'slug':'alpha', 'pk':student.pk})
+        self.assertRedirects(self.client.post(profile_url, {'phone':'9876543210'}), profile_url)
         response = self.client.get(photo_url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'image/jpeg')

@@ -1,5 +1,12 @@
 # Implementation plan
 
+## Pre-production review — 2026-12-01
+
+- [x] Audit file storage, database, security, frontend, scaling, and reliability against current code and deployment docs.
+- [x] Close predictable public student-profile/photo/online-route access and stop password disclosure in operator banners; add regression coverage.
+- [x] Add read-only deployment checks and database readiness, then record exact local results.
+- [ ] Before public launch: shared throttle cache, verified family identity, PostgreSQL backup/restore drill, photo storage strategy, full browser/accessibility checks, realistic load tests, job monitoring, real email, TLS/domain, and reviewed policy copy. See `docs/PREPRODUCTION.md`.
+
 ## Operator-managed footer pages — 2026-12-01
 
 - [x] Store superuser-edited Terms, Privacy, Shipping, Refunds, and Contact content with existing public copy as the default.
