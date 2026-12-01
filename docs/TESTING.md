@@ -2,6 +2,7 @@
 
 ## Operator-managed public pages — 2026-12-01
 
+- Application commit `082f400` passed [GitHub Actions run 46699942845](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46699942845), including SQLite and PostgreSQL jobs. Desktop port 8002 served Contact with HTTP 200; the editor redirected anonymous access and returned HTTP 200 for local `sadmin`.
 - `manage.py check`, `makemigrations --check --dry-run`, `node --check static/app.js`, `collectstatic --noinput` and `git diff --check` passed in the workspace checkout.
 - `manage.py test` ran 92 tests: 90 passed and 2 PostgreSQL-only tests skipped on SQLite. New tests verify all five default/editable routes, contact detail updates, superuser-only writes, invalid form rejection, unknown-page 404 and HTML escaping. The schema migration `0012` applied to a backed-up local demo database.
 - Browser QA on port 8003 inspected operator home, public-page list and editor, mobile account menu, institute detail and all five public routes at 390px; the page list and institute detail were also checked at 1280px. Dark and light operator screens were viewed. Public routes and institute detail had document width equal to their viewport. The saved editor flow was tested in Django's isolated test database, not by changing public copy in the local demo.
