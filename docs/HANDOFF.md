@@ -4,6 +4,7 @@
 - Active checkout is `/Users/krishnachaitanya/Desktop/centredesk-v2`; preview was restarted from this checkout at `http://127.0.0.1:8002/` with `--noreload`. Restart it after later template/Python changes. The old port 8000/8001 processes may belong to other checkouts.
 - Compact People rows now show batch names and a green Active badge; Schedule, Attendance, fee-batch rows and shared separators have clearer hierarchy. Fees has a separate mobile invoice list, while its desktop table begins with student name. Edit batch shows a Delete batch action only when there are no enrollments or class sessions; the server rechecks this under tenant lock and role/subscription rules. See ADR-025.
 - Local verification: 90 Django tests ran (88 passed, 2 PostgreSQL-only skips); system, migration, JavaScript, static collection and diff checks passed. Browser QA covered 596px detail views, a 390px route sweep and 1280px ledger order; see `docs/TESTING.md`.
+- Application commit `1ae2bbc` was pushed to GitHub main; Actions run 46683923370 passed SQLite and PostgreSQL jobs.
 - Six unrelated untracked skill directories under `.agents/skills/` remain untouched and must not be staged. No live payments or production services were changed. Human device/accessibility and large-ledger checks remain open.
 
 ## Latest update — Grindgram-inspired visual pass, 2026-12-01
