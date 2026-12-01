@@ -18,6 +18,11 @@
   --ink: #0f172a;
   --ink-secondary: #334155;
   --muted: #64748b;
+  --section-ink: #273d7d;
+  --field-label-ink: #374f89;
+  --support-ink: #52647d;
+  --table-heading-ink: #405989;
+  --review-ink: #895002;
   --border: #ccd7e7;
   --border-strong: #aabed7;
   --teal: #315de8;
@@ -66,6 +71,11 @@ html[data-theme="dark"] {
   --ink: #f3f7fd;
   --ink-secondary: #d2deef;
   --muted: #adbed2;
+  --section-ink: #d0d5ff;
+  --field-label-ink: #bfcaff;
+  --support-ink: #bbcae0;
+  --table-heading-ink: #b6c9f2;
+  --review-ink: #ffd28c;
   --border: #3a4d68;
   --border-strong: #577192;
   --teal: #9bc2ff;
@@ -2279,3 +2289,29 @@ th:last-child, td:last-child { padding-right: 20px; }
 .loading-indicator::before { content: ""; width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: loading-turn .7s linear infinite; }
 @keyframes loading-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .loading-indicator::before { animation: none; border-right-color: currentColor; } }
+
+/* Type hierarchy shared by records, forms and financial pages. Color supports size and weight. */
+main .section-heading h2,
+main .panel-heading h2,
+main .panel > h2 { color: var(--section-ink); }
+main .page-heading:not(.dashboard-hero) p { color: var(--support-ink); }
+main .field > label,
+main .choice-field > legend,
+main .filters label,
+main .attendance-tools label,
+main .attendance-customize-body > label { color: var(--field-label-ink); }
+main th { color: var(--table-heading-ink); }
+main .stat > span { color: var(--field-label-ink); }
+main .stat small,
+main .panel-heading > .muted,
+main .compact-record-meta { color: var(--support-ink); }
+main .attendance-heading h2 { color: var(--section-ink); }
+main .attendance-heading .muted { color: var(--support-ink); }
+.attendance-count { font-weight: 700; }
+.attendance-count.needs-review { color: var(--review-ink); }
+.attendance-count.complete { color: var(--success-ink); }
+.attendance-view-switch legend { color: var(--field-label-ink); }
+.attendance-customize > summary { color: var(--section-ink); font-weight: 700; }
+.attendance-view-switch input:checked + span { color: var(--section-ink); font-weight: 700; }
+.attendance-view-actions #attendance-view-feedback { color: var(--support-ink); }
+@media print { html[data-theme="dark"] { --section-ink: #273d7d; --field-label-ink: #374f89; --support-ink: #52647d; --table-heading-ink: #405989; --review-ink: #895002; } }

@@ -49,6 +49,8 @@ const updateAttendanceCount = () => {
   if (!attendanceCount) return;
   const remaining = attendancePeople.filter(row => !row.querySelector('.attendance-status').value).length;
   attendanceCount.textContent = remaining ? `${remaining} to review` : 'Everyone marked';
+  attendanceCount.classList.toggle('needs-review', remaining > 0);
+  attendanceCount.classList.toggle('complete', remaining === 0);
 };
 const setAttendanceStatus = (row, status) => {
   const input = row.querySelector('.attendance-status');

@@ -48,3 +48,7 @@ The People phone row now carries the assigned batch outside its disclosure, alon
 ## Batch fees and loading follow-up — 2026-12-01
 
 On narrow screens, the batch student fee table now shows Student, Status, Actions as its three visible columns. Fee plan, billed, paid and pending figures sit inside the student column; desktop retains all seven columns. The dashboard fee overview uses green, amber and rose as supporting signals for collected, outstanding and overdue values, with labels and amounts still supplying the meaning. Navigation icons have section-specific accents throughout institute pages. Live search surfaces show a delayed, accessible progress status and preserve the current result layout while waiting. A 390px check found no document-level horizontal overflow.
+
+## Shared text hierarchy follow-up — 2026-12-01
+
+The owner pages used similar neutral text for section titles, form labels, table headings and contextual details. Shared semantic text tokens now give these levels distinct emphasis without coloring every paragraph or changing the existing CentreDesk palette. Attendance's date and incomplete-review count are separately emphasized; the count still says what needs review. New light/dark token pairs exceed 4.5:1 against their relevant surfaces by calculation. Browser inspection at 596px covered Attendance, People, Fees, WhatsApp, Subscription, Batches, Schedule and Team; no document-width overflow was observed on those pages.

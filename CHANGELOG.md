@@ -109,3 +109,5 @@
 
 - Reordered batch fee rows so status and collection actions remain visible on mobile, with financial detail under the student.
 - Added semantic dashboard finance accents, shared navigation icon color, and delayed live-search progress feedback without changing server-side search or payment behavior.
+
+- Refined shared text color hierarchy across institute pages: section headings, form labels, table headings, supporting copy and attendance review states now have distinct, readable emphasis in both themes.

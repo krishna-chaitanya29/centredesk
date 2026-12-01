@@ -161,3 +161,8 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [x] Apply restrained section color to shared navigation icons and delayed feedback to live result areas.
 - [x] Validate Django checks, migrations, tests, static collection and responsive browser rendering.
 - [ ] Test on physical phones and with assistive technology before production use.
+
+## Shared text hierarchy — 2026-12-01
+- [x] Differentiate section titles, field labels, table headings, supporting copy and review states with semantic colors in light and dark modes.
+- [x] Verify contrast, phone-width rendering across the owner pages, and Django/JavaScript checks.
+- [ ] Complete assistive-technology and physical-device review before a production release.
