@@ -1,5 +1,12 @@
 # Verification record
 
+## Operator-managed public pages — 2026-12-01
+
+- `manage.py check`, `makemigrations --check --dry-run`, `node --check static/app.js`, `collectstatic --noinput` and `git diff --check` passed in the workspace checkout.
+- `manage.py test` ran 92 tests: 90 passed and 2 PostgreSQL-only tests skipped on SQLite. New tests verify all five default/editable routes, contact detail updates, superuser-only writes, invalid form rejection, unknown-page 404 and HTML escaping. The schema migration `0012` applied to a backed-up local demo database.
+- Browser QA on port 8003 inspected operator home, public-page list and editor, mobile account menu, institute detail and all five public routes at 390px; the page list and institute detail were also checked at 1280px. Dark and light operator screens were viewed. Public routes and institute detail had document width equal to their viewport. The saved editor flow was tested in Django's isolated test database, not by changing public copy in the local demo.
+- Local browser QA does not establish physical-device or assistive-technology compatibility, legal accuracy of default policy wording, or deployment readiness.
+
 ## Semantic panel color pass — 2026-12-01
 
 In the workspace `outputs/centredesk/`, `manage.py check`, `makemigrations --check --dry-run`, `manage.py test`, `collectstatic --noinput`, and `git diff --check` passed. The SQLite suite ran 90 tests; 2 PostgreSQL-only tests were skipped. Browser review on port 8003 used a backed-up, migrated workspace demo database and checked Subscription at desktop and 390px, Team, Fees and Attendance at 390px in dark mode, and WhatsApp and Fees at 390px in light mode. The measured Attendance and Fees document widths were 390px at a 390px viewport. A broader route sweep redirected to login after the preview session expired and is not evidence of those routes. No business writes, payment provider calls, production accessibility review or physical-device checks were performed.

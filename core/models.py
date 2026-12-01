@@ -15,6 +15,19 @@ class Institute(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.name
 
+class PlatformPage(models.Model):
+    """Operator-edited public information; a missing row uses the shipped copy."""
+    key = models.CharField(max_length=20, unique=True)
+    title = models.CharField(max_length=120)
+    body = models.TextField(max_length=12000)
+    contact_email = models.EmailField(blank=True)
+    contact_phone = models.CharField(max_length=40, blank=True)
+    contact_address = models.CharField(max_length=240, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+
+    def __str__(self): return self.title
+
 class Membership(models.Model):
     ROLES = [('owner', 'Owner'), ('manager', 'Manager'), ('teacher', 'Teacher'), ('accountant', 'Accountant'), ('viewer', 'Viewer')]
     institute = models.ForeignKey(Institute, on_delete=models.CASCADE)

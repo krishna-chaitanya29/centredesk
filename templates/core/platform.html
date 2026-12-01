@@ -1,35 +1,19 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
-  <div><h1>Institutes &amp; provisioning</h1>
-    <p class="muted">Provision institutes/branches with preferred passwords (zero-SMTP), manage offered subscriptions, and inspect complete centre usage.</p>
+  <div><h1>Platform operations</h1>
+    <p class="muted">Review institutes, manage public pages, and open provisioning or account tools when needed.</p>
   </div>
   <a class="button secondary" href="{% url 'home' %}">Your workspaces</a>
 </div>
 
-<div class="dashboard-grid">
-  <section class="panel">
-    <h2>Provision institute or branch</h2>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="provision">
-      {% with form=provision_form %}{% include 'core/form_fields.html' %}{% endwith %}
-      <button class="button full">Create institute &amp; owner</button>
-    </form>
-  </section>
+<nav class="platform-quick-nav" aria-label="Platform tasks">
+  <a href="#platform-institutes"><span aria-hidden="true">01</span><strong>Institutes</strong><small>Plans and usage</small></a>
+  <a href="{% url 'platform_pages' %}"><span aria-hidden="true">02</span><strong>Public pages</strong><small>Terms, privacy, contact</small></a>
+  <a href="#platform-provision"><span aria-hidden="true">03</span><strong>Provision</strong><small>New centre or branch</small></a>
+  <a href="#platform-reset"><span aria-hidden="true">04</span><strong>Access</strong><small>Reset a login</small></a>
+</nav>
 
-  <section class="panel">
-    <h2>Reset user password (no email)</h2>
-    <p class="muted">Set a new password directly when an institute owner or staff member requests a reset. Existing passwords are stored as one-way hashes.</p>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="reset_password">
-      {% with form=reset_form %}{% include 'core/form_fields.html' %}{% endwith %}
-      <button class="button secondary full">Update password</button>
-    </form>
-  </section>
-</div>
-
-<section class="panel spaced">
+<section class="panel spaced platform-institutes" id="platform-institutes">
   <h2>All institutes ({{ rows|length }})</h2>
   <div class="table-wrap">
     <table>
@@ -60,5 +44,39 @@
       </tbody>
     </table>
   </div>
+  <div class="platform-institute-mobile" aria-label="Institutes">
+    {% for row in rows %}{% with inst=row.institute sub=row.institute.subscription %}
+    <article class="platform-institute-record">
+      <div class="platform-institute-head"><div><strong>{{ inst.name }}</strong><small>/i/{{ inst.slug }}/</small></div><span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span></div>
+      <p><strong>{{ row.active_students }} / {{ sub.student_limit }}</strong> active students <span aria-hidden="true">·</span> {{ row.team_count }} logins</p>
+      <small>{{ sub.get_plan_display }} · through {{ sub.valid_until|date:'d M Y' }}</small>
+      <div class="actions"><a class="button secondary" href="{% url 'platform_institute_detail' inst.pk %}">View institute</a><details><summary>Extend plan</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="extend_sub"><input type="hidden" name="institute_id" value="{{ inst.pk }}"><label for="mobile-plan-{{ inst.pk }}">Plan</label><select id="mobile-plan-{{ inst.pk }}" name="plan">{% for code, label in plans %}<option value="{{ code }}" {% if sub.plan == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="button secondary">Extend 30 days</button></form></details></div>
+    </article>
+    {% endwith %}{% empty %}<div class="empty"><p>No institutes provisioned yet.</p><a href="#platform-provision">Provision the first institute</a></div>{% endfor %}
+  </div>
 </section>
+
+<div class="dashboard-grid platform-operator-forms" id="platform-actions">
+  <section class="panel platform-provision-panel" id="platform-provision">
+    <h2>Provision institute or branch</h2>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="provision">
+      {% with form=provision_form %}{% include 'core/form_fields.html' %}{% endwith %}
+      <button class="button full">Create institute &amp; owner</button>
+    </form>
+  </section>
+
+  <section class="panel platform-password-panel" id="platform-reset">
+    <h2>Reset user password (no email)</h2>
+    <p class="muted">Set a new password directly when an institute owner or staff member requests a reset. Existing passwords are stored as one-way hashes.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="reset_password">
+      {% with form=reset_form %}{% include 'core/form_fields.html' %}{% endwith %}
+      <button class="button secondary full">Update password</button>
+    </form>
+  </section>
+</div>
+
 {% endblock %}

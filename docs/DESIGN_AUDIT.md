@@ -1,5 +1,9 @@
 # CentreDesk product-design audit — 2026-11-30
 
+## Platform operator follow-up — 2026-12-01
+
+At phone width, provisioning and password reset forms previously appeared before institute records, and the standalone header clipped account actions. The operator landing now leads with four task links and an institute summary list, with the existing actions below. The public-page manager uses a compact list of default/customized states and direct edit/live-page links. Its editor keeps the content form and publication guidance distinct. Institute detail keeps desktop tables and switches team/activity sections to phone lists with accessible actions. The signed-in standalone header uses an account menu on phones. Representative 390px and 1280px screens were inspected in light/dark mode; no document-level overflow was measured on checked routes.
+
 ## Semantic color follow-up — 2026-12-01
 
 The user observed that several boxes still used one text treatment. A rendered pass found the gap most clearly in subscription plans, team access, attendance controls and finance summaries. Existing blue/violet navigation and semantic success/warning/error tokens now carry through to the content: headings identify a task, names and key figures stand out, and statuses/amounts use green, amber or rose where relevant. Scoped panel classes distinguish setup contexts without changing forms or data. Dark and light phone captures of representative pages showed readable differentiation; a full device and assistive-technology audit remains open.

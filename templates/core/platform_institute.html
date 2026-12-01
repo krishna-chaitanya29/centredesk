@@ -17,7 +17,7 @@
 </section>
 
 <div class="dashboard-grid">
-  <section class="panel">
+  <section class="panel platform-subscription-panel">
     <h2>Subscription &amp; offered plan</h2>
     <p class="muted">Changes here appear directly on the centre’s <strong>Subscription</strong> page.</p>
     <form method="post">
@@ -28,7 +28,7 @@
     </form>
   </section>
 
-  <section class="panel">
+  <section class="panel platform-integration-panel">
     <h2>Operational &amp; integration details</h2>
     <dl class="details">
       <div><dt>Total people</dt><dd>{{ counts.total_people }} ({{ counts.active_students }} active students, {{ counts.teachers }} teachers, {{ counts.staff }} staff)</dd></div>
@@ -45,10 +45,10 @@
   </section>
 </div>
 
-<section class="panel spaced">
+<section class="panel spaced platform-team-panel">
   <h2>Team logins &amp; password management ({{ memberships|length }})</h2>
   <p class="muted">Passwords are stored as one-way cryptographic hashes and cannot be read back; use Reset password to set a new preferred password.</p>
-  <div class="table-wrap">
+  <div class="table-wrap platform-detail-table">
     <table>
       <thead><tr><th>Username</th><th>Role</th><th>Email</th><th>Last login</th><th>Status</th><th>Set / Reset password</th></tr></thead>
       <tbody>
@@ -64,7 +64,7 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="reset_member_password">
               <input type="hidden" name="user_id" value="{{ m.user_id }}">
-              <input type="text" name="new_password" minlength="8" placeholder="New password (min 8)" required aria-label="New password for {{ m.user.username }}">
+              <input type="password" name="new_password" minlength="8" placeholder="New password (min 8)" required aria-label="New password for {{ m.user.username }}">
               <button class="button secondary">Set password</button>
             </form>
           </td>
@@ -75,11 +75,18 @@
       </tbody>
     </table>
   </div>
+  <div class="platform-team-mobile" aria-label="Team accounts">
+    {% for m in memberships %}<article class="platform-team-record">
+      <div class="platform-institute-head"><div><strong>{{ m.user.username }}</strong><small>{{ m.user.email|default:'No email' }} · {{ m.get_role_display }}</small></div><span class="badge {% if m.user.is_active %}success{% else %}warning{% endif %}">{% if m.user.is_active %}Active{% else %}Disabled{% endif %}</span></div>
+      <small>Last login: {% if m.user.last_login %}{{ m.user.last_login|date:'d M Y, H:i' }}{% else %}Never{% endif %}</small>
+      <details><summary>Set password</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="reset_member_password"><input type="hidden" name="user_id" value="{{ m.user_id }}"><label for="mobile-password-{{ m.pk }}">New password for {{ m.user.username }}</label><input id="mobile-password-{{ m.pk }}" type="password" name="new_password" minlength="8" required autocomplete="new-password"><button class="button secondary">Set password</button></form></details>
+    </article>{% empty %}<p class="muted">No team accounts assigned.</p>{% endfor %}
+  </div>
 </section>
 
-<section class="panel spaced">
+<section class="panel spaced platform-activity-panel">
   <h2>Recent activity log</h2>
-  <div class="table-wrap">
+  <div class="table-wrap platform-detail-table">
     <table>
       <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Object</th></tr></thead>
       <tbody>
@@ -90,6 +97,9 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="platform-activity-mobile" aria-label="Recent activity">
+    {% for ev in recent_audits %}<article><strong>{{ ev.action }}</strong><small>{{ ev.created_at|date:'d M Y, H:i' }} · {{ ev.actor.username|default:'System' }}</small><span>{{ ev.object_type }} #{{ ev.object_id }}</span></article>{% empty %}<p class="muted">No activity recorded yet.</p>{% endfor %}
   </div>
 </section>
 {% endblock %}

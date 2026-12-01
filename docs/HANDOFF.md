@@ -1,5 +1,11 @@
 # Agent handoff
 
+## Latest update — operator public pages, 2026-12-01
+- Source checkout: workspace `outputs/centredesk/`; the local QA server at `http://127.0.0.1:8003/` is running with `--noreload`. The workspace SQLite database was backed up to `work/centredesk-pre-platform-page-2026-12-01.sqlite3` (integrity `ok`) before applying migration `0012`. A temporary QA superuser used for browser review was deleted afterward. The user's Desktop checkout on port 8002 has not yet been synchronized in this entry.
+- A superuser-only Platform → Public pages list and editor manage Terms, Privacy, Shipping, Refunds, and Contact. Shipped copy is the fallback until saved; edited plain text is escaped on public pages. Contact details have separate required fields. Operator home now leads with institute records and quick tasks; mobile operator detail has team/activity lists and a compact account menu. See ADR-026.
+- Local checks: Django system check and migration drift passed; 92 tests ran with 2 PostgreSQL-only skips; static collection, JavaScript syntax and diff whitespace checks passed. Browser review at 390px checked operator home, public page list, Contact editor, institute detail, menu and all five public routes; desktop checked page list and institute detail. Measured phone document widths were 390px. No public copy was changed in a live service, and no payment or messaging integration was exercised.
+- Before public deployment, the operator must replace placeholder contact information and verify legal/policy wording with the actual service process. Physical-device and assistive-technology checks remain open.
+
 ## Latest update — semantic panel color, 2026-12-01
 - Active source is the workspace `outputs/centredesk/`, fast-forwarded from GitHub `main` at `6ff4752` before this pass. A separate preview from this source is running at `http://127.0.0.1:8003/` with `--noreload`; the Desktop checkout preview on port 8002 was not edited during implementation.
 - Scoped CSS and template classes now distinguish metric types, student identities, paid/pending amounts, attendance outcomes, subscription tiers, and operational setup panels in light and dark modes. No business logic or APIs changed.

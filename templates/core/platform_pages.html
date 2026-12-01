@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div><h1>Public pages</h1><p class="muted">Manage the information linked in every CentreDesk footer. Saved changes appear immediately to visitors.</p></div>
+  <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+</div>
+<section class="platform-page-list" aria-label="Public information pages">
+  {% for row in rows %}
+  <article class="platform-page-row">
+    <div class="platform-page-identity">
+      <strong>{{ row.title }}</strong>
+      <small>/{% if row.key == 'terms' %}terms{% elif row.key == 'privacy' %}privacy{% elif row.key == 'shipping' %}shipping{% elif row.key == 'refunds' %}refunds{% else %}contact{% endif %}/</small>
+    </div>
+    <div class="platform-page-state">
+      {% if row.saved %}<span class="badge success">Customized</span><small>Updated {{ row.saved.updated_at|date:'d M Y, H:i' }}{% if row.saved.updated_by %} by {{ row.saved.updated_by.username }}{% endif %}</small>{% else %}<span class="badge neutral">Default copy</span><small>Using the text shipped with CentreDesk</small>{% endif %}
+    </div>
+    <div class="actions"><a class="button secondary" href="{% url 'platform_page_edit' row.key %}">Edit page</a><a href="{% url row.key %}" target="_blank" rel="noopener noreferrer">View live ↗</a></div>
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}

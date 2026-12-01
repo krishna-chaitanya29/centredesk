@@ -25,8 +25,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm
 from .access import tenant_view
 from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, collect_split_payment, record_prebilling_waiver, generate_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import encrypt_secret, verify_webhook, gateway_ready
@@ -110,14 +110,57 @@ POLICY_CONTENT = {
 def policy_page(request, page):
     if page not in POLICY_CONTENT:
         raise Http404
-    title, paragraphs = POLICY_CONTENT[page]
+    default_title, default_paragraphs = POLICY_CONTENT[page]
+    saved = PlatformPage.objects.filter(key=page).first()
+    title = saved.title if saved else default_title
+    paragraphs = saved.body.split('\n\n') if saved else default_paragraphs
     return render(request, 'core/policy.html', {
         'title': title,
         'page_key': page,
         'paragraphs': paragraphs,
-        'support_email': os.getenv('SUPPORT_EMAIL', 'support@centredesk.in'),
-        'support_phone': os.getenv('SUPPORT_PHONE', '+91 90000 00000'),
-        'business_address': os.getenv('BUSINESS_ADDRESS', 'Hyderabad, Telangana, India'),
+        'support_email': saved.contact_email if saved else os.getenv('SUPPORT_EMAIL', 'support@centredesk.in'),
+        'support_phone': saved.contact_phone if saved else os.getenv('SUPPORT_PHONE', '+91 90000 00000'),
+        'business_address': saved.contact_address if saved else os.getenv('BUSINESS_ADDRESS', 'Hyderabad, Telangana, India'),
+    })
+
+@login_required(login_url='/platform/login/')
+def platform_pages(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    edited = {item.key: item for item in PlatformPage.objects.select_related('updated_by')}
+    rows = [{'key': key, 'title': title, 'saved': edited.get(key)} for key, (title, _) in POLICY_CONTENT.items()]
+    return render(request, 'core/platform_pages.html', {'title': 'Public pages', 'rows': rows})
+
+@login_required(login_url='/platform/login/')
+def platform_page_edit(request, page):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    if page not in POLICY_CONTENT:
+        raise Http404
+    default_title, default_paragraphs = POLICY_CONTENT[page]
+    saved = PlatformPage.objects.filter(key=page).first()
+    initial = {
+        'title': saved.title if saved else default_title,
+        'body': saved.body if saved else '\n\n'.join(default_paragraphs),
+        'contact_email': saved.contact_email if saved else os.getenv('SUPPORT_EMAIL', 'support@centredesk.in'),
+        'contact_phone': saved.contact_phone if saved else os.getenv('SUPPORT_PHONE', '+91 90000 00000'),
+        'contact_address': saved.contact_address if saved else os.getenv('BUSINESS_ADDRESS', 'Hyderabad, Telangana, India'),
+    }
+    form = PlatformPageForm(request.POST or None, initial=initial, is_contact=page == 'contact')
+    if request.method == 'POST' and form.is_valid():
+        data = form.cleaned_data
+        PlatformPage.objects.update_or_create(key=page, defaults={
+            'title': data['title'], 'body': data['body'],
+            'contact_email': data.get('contact_email', ''),
+            'contact_phone': data.get('contact_phone', ''),
+            'contact_address': data.get('contact_address', ''),
+            'updated_by': request.user,
+        })
+        messages.success(request, f'{data["title"]} is now live on the public site.')
+        return redirect('platform_page_edit', page=page)
+    return render(request, 'core/platform_page_edit.html', {
+        'title': f'Edit {default_title}', 'page_key': page, 'page_title': default_title,
+        'form': form, 'saved': saved,
     })
 
 @login_required

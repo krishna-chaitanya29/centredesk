@@ -5,7 +5,7 @@
   <a class="button secondary" href="{% url 'home' %}">Back</a>
 </div>
 <section class="panel">
-  {% for text in paragraphs %}<p>{{ text }}</p>{% endfor %}
+  {% for text in paragraphs %}<p>{{ text|linebreaksbr }}</p>{% endfor %}
   {% if page_key == 'contact' %}
   <dl class="details spaced">
     <div><dt>Support email</dt><dd>{{ support_email }}</dd></div>

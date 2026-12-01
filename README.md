@@ -53,6 +53,12 @@ Omit the seed command for a blank database. Windows setup is documented but not 
 12. **Fees & payments → Payment gateway**: an owner can enter that centre's Razorpay **test** key and webhook secret after the server operator sets `GATEWAY_ENCRYPTION_KEY`. An office user can create a test checkout link and show its QR; a receipt is recorded only after signed webhook or server-side provider confirmation. Without a public HTTPS webhook endpoint, the **Check provider status** button supports local testing. See [fee collection and gateway setup](docs/PAYMENT_GATEWAYS.md). Cashfree, PhonePe PG and PayU are researched but not implemented.
 13. **WhatsApp (optional)**: the owner enters the centre's international WhatsApp number and enables manual links. Record a person's phone in **People**, then their permission under **WhatsApp → Recipient permission**. Finance users can open a receipt draft; owners/managers can prepare a one-person announcement draft. A staff member sends it from the centre's signed-in WhatsApp app. This is not automatic sending, PDF delivery or OTP verification. See [WhatsApp setup and cost choices](docs/WHATSAPP.md).
 
+## Platform public pages
+
+Sign in at `/platform/login/` with a Django superuser, open **Platform → Public pages**, and choose **Edit page** for Terms, Privacy, Shipping, Refunds, or Contact. Enter a title and plain-text paragraphs separated by blank lines; the Contact editor also accepts support email, phone, and address. **Save and publish** updates the public URL immediately. Until a page is saved, it uses the copy shipped with the application. The list shows default/customized state and the last editor/time. Institute owners cannot edit these platform-wide pages. Review the default policy statements and placeholder contact details before publishing a live service.
+
+Create an operator account locally with `python manage.py createsuperuser` if none exists. Do not use a demo or shared password on a public deployment.
+
 ## Permissions
 
 All authenticated institute members can view overview, people, batches and schedules. Viewer and teacher visibility includes institute contact records; this is not a student portal or teacher-assigned-only privacy model.

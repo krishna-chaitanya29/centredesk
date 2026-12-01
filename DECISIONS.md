@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-026 — Platform-wide public page overrides (accepted 2026-12-01)
+The five footer routes keep their current URLs and shipped copy when no database row exists. A `PlatformPage` row keyed by route stores an operator-edited title, plain-text paragraphs and, for Contact, validated email/phone/address. Only Django superusers can view or submit the editor; saves are CSRF-protected POSTs and render to visitors through autoescaped templates. The page list shows whether each route uses default or customized copy and records its last editor/time. This keeps contact and legal information editable without trusting HTML from the browser or granting centre owners platform-wide access. The global pages do not replace each institute's own refund or tuition terms. Operator review of the default wording remains a release task.
+
 ## ADR-025 — Delete only empty batches (accepted 2026-12-01)
 Batch deletion is a POST from Edit batch, protected by the existing records permission, tenant lookup, subscription write lock and confirmation prompt. It is permitted only when the batch has no enrollments or class sessions; the edit page explains the restriction. This avoids cascading away student enrollment history or deleting a schedule through a batch action. Teacher/staff assignments on an otherwise empty batch are removed with that batch. An audit event retains the batch ID and deletion action without storing student data.
 

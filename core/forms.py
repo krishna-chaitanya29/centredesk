@@ -301,3 +301,25 @@ class PlatformSubscriptionForm(forms.ModelForm):
 class PlatformPasswordResetForm(forms.Form):
     username = forms.CharField(max_length=150, label='Username')
     new_password = forms.CharField(min_length=8, max_length=128, widget=forms.PasswordInput(render_value=False), label='New password')
+
+class PlatformPageForm(forms.Form):
+    title = forms.CharField(max_length=120, label='Page title')
+    body = forms.CharField(max_length=12000, widget=forms.Textarea(attrs={'rows': 13}), label='Page content', help_text='Plain text only. Leave a blank line between paragraphs. Changes appear on the public page as soon as you save.')
+    contact_email = forms.EmailField(required=False, label='Support email')
+    contact_phone = forms.RegexField(r'^\+?[0-9][0-9 ()-]{6,39}$', max_length=40, required=False, label='Phone / WhatsApp', error_messages={'invalid': 'Enter a phone number with digits and optional spaces, brackets or hyphens.'})
+    contact_address = forms.CharField(max_length=240, required=False, label='Address')
+
+    def __init__(self, *args, is_contact=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if is_contact:
+            for name in ('contact_email', 'contact_phone', 'contact_address'):
+                self.fields[name].required = True
+        else:
+            for name in ('contact_email', 'contact_phone', 'contact_address'):
+                self.fields.pop(name)
+
+    def clean_body(self):
+        paragraphs = [part.strip() for part in self.cleaned_data['body'].split('\n\n') if part.strip()]
+        if not paragraphs:
+            raise forms.ValidationError('Enter at least one paragraph.')
+        return '\n\n'.join(paragraphs)

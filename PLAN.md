@@ -1,5 +1,13 @@
 # Implementation plan
 
+## Operator-managed footer pages — 2026-12-01
+
+- [x] Store superuser-edited Terms, Privacy, Shipping, Refunds, and Contact content with existing public copy as the default.
+- [x] Add an operator page list and editor with validated contact details, plain-text rendering, status and last-editor metadata.
+- [x] Improve operator landing and institute detail at phone width while keeping provisioning, plans, resets, and tables available.
+- [x] Cover access control, default/published rendering, escaping, migrations and responsive views with tests and browser checks.
+- [ ] Replace default policy wording and placeholder contact details with operator-reviewed copy before any public launch.
+
 ## Cross-page semantic panel colors — 2026-12-01
 
 - [x] Give repeated metrics, record summaries, payment balances and setup panels distinct identity, context and outcome colors in both themes.

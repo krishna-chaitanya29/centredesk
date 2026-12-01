@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from cryptography.fernet import Fernet
-from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt
+from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage
 from .services import save_record, record_payment, generate_due_invoices, add_months, create_online_attempt, close_inactive_online_attempt
 from .online_gateway import encrypt_secret
 from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
@@ -927,6 +927,44 @@ class AppTests(TestCase):
             resp = self.client.get(reverse(name))
             self.assertEqual(resp.status_code, 200)
             self.assertContains(resp, heading)
+
+    def test_operator_can_publish_all_public_pages(self):
+        operator = User.objects.create_superuser('page_operator', 'page-op@example.test', 'OperatorPass!2026')
+        self.client.force_login(operator)
+        self.assertContains(self.client.get(reverse('platform')), reverse('platform_pages'))
+        listing = self.client.get(reverse('platform_pages'))
+        self.assertContains(listing, 'Default copy', count=5)
+        for key in ('terms', 'privacy', 'shipping', 'refunds', 'contact'):
+            edit = reverse('platform_page_edit', kwargs={'page': key})
+            data = {'title': f'Updated {key}', 'body': f'First {key} paragraph.\n\nSecond paragraph.'}
+            if key == 'contact':
+                data.update(contact_email='help@example.test', contact_phone='+91 98765 43210', contact_address='New Delhi, India')
+            self.assertRedirects(self.client.post(edit, data), edit)
+            page = self.client.get(reverse(key))
+            self.assertContains(page, f'Updated {key}')
+            self.assertContains(page, f'First {key} paragraph.')
+            self.assertContains(page, 'Second paragraph.')
+        self.assertEqual(PlatformPage.objects.count(), 5)
+        self.assertContains(self.client.get(reverse('contact')), 'help@example.test')
+        self.assertContains(self.client.get(reverse('contact')), '+91 98765 43210')
+        self.assertContains(self.client.get(reverse('contact')), 'New Delhi, India')
+
+    def test_public_page_editor_is_superuser_only_and_escapes_html(self):
+        edit = reverse('platform_page_edit', kwargs={'page': 'privacy'})
+        self.assertEqual(self.client.get(reverse('platform_pages')).status_code, 403)
+        self.assertEqual(self.client.post(edit, {'title': 'Wrong', 'body': 'Wrong'}).status_code, 403)
+        self.assertEqual(PlatformPage.objects.count(), 0)
+        self.client.logout()
+        self.assertRedirects(self.client.get(edit), f'/platform/login/?next={edit}')
+        operator = User.objects.create_superuser('safe_operator', 'safe-op@example.test', 'OperatorPass!2026')
+        self.client.force_login(operator)
+        self.assertEqual(self.client.post(edit, {'title': 'Missing body', 'body': '  '}).status_code, 200)
+        self.assertEqual(PlatformPage.objects.count(), 0)
+        self.assertEqual(self.client.post(edit, {'title': 'Privacy', 'body': '<script>alert(1)</script>'}).status_code, 302)
+        public = self.client.get(reverse('privacy'))
+        self.assertNotContains(public, '<script>alert(1)</script>')
+        self.assertContains(public, '&lt;script&gt;alert(1)&lt;/script&gt;', html=False)
+        self.assertEqual(self.client.get(reverse('platform_page_edit', kwargs={'page': 'unknown'})).status_code, 404)
 
     def test_fees_student_search_shows_batches_and_fee_status(self):
         Enrollment.objects.create(institute=self.t, batch=self.batch, student=self.student)

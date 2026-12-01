@@ -14,6 +14,12 @@
 
 # Changelog
 
+## Unreleased — 2026-12-01, operator-managed public pages
+
+- Superusers can edit the five footer pages from Platform → Public pages. The current public text remains until an operator publishes an override; saved text is rendered safely as paragraphs.
+- Contact email, phone and address can be updated with the page content. The editor records who last changed a page and when.
+- Reordered operator home around institute review and quick tasks, added mobile institute/team/activity records and a compact account menu; desktop tables remain.
+
 ## Unreleased — 2026-12-01, cross-page color hierarchy
 
 - Added semantic blue, violet, green, amber and rose emphasis to metrics, financial balances, record identities, attendance summaries and setup panels. Text labels retain meaning without relying on color alone.
