@@ -4,6 +4,7 @@
 - `.venv/bin/python manage.py check` and `makemigrations --check --dry-run` passed with no issues or drift. `node --check` passed for `static/app.js` and `static/theme-init.js`; `collectstatic --noinput` succeeded.
 - `.venv/bin/python manage.py test`: 88 tests ran, 86 passed and 2 PostgreSQL-only tests skipped on SQLite. The suite first failed because the new static script had not yet been collected; after collection, the date-dependent attendance history test exposed an old fixed 30-day expectation. It now uses the selected month length, and the full suite passes.
 - Browser QA used the v2 preview on port 8002. At 390px, all 11 signed-in workspace destinations kept the body within the viewport and retained the active navigation item in dark mode. People and Schedule used compact lists; at 1440px People retained its full table. At 768px the Fees heading and actions had the full content width in light and dark modes. Tested the mobile theme switch and persistence after reload, person choice alignment, WhatsApp checkbox alignment, and the public payment header without signed-in controls. The 390px public header became a single row.
+- [GitHub Actions run 46555228480](https://github.com/krishna-chaitanya29/centredesk/actions/runs/46555228480) passed both SQLite and PostgreSQL jobs for application commit `0111fc9`.
 - Local visual/browser checks do not establish production accessibility, Safari/Android behavior, payment settlement or scale performance. No payment or attendance writes were made during browser QA.
 
 
