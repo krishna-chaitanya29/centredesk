@@ -14,7 +14,6 @@
     <div class="actions landing-hero-actions">
       <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
       {% if site.show_demo_section %}<a class="button secondary" href="#demo-cinema">{{ site.secondary_cta_label }}</a>{% endif %}
-      <a class="subtle-link" href="{% url 'login' %}">Sign in</a>
     </div>
     <div class="landing-trust-row">
       <span>✓ {{ site.free_trial_days }}-day free trial auto-granted</span>
@@ -97,7 +96,7 @@
     </div>
 
     <div class="demo-app-body">
-      <aside class="demo-mini-sidebar" aria-hidden="true">
+      <aside class="demo-mini-sidebar" aria-label="Demo modules">
         <div class="demo-mini-brand"><span>B</span><div><strong>BrightPath</strong><small>CentreDesk</small></div></div>
         <button type="button" class="demo-nav-item is-active" data-scene-btn="0">Overview</button>
         <button type="button" class="demo-nav-item" data-scene-btn="1">Attendance</button>
