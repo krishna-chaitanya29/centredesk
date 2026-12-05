@@ -3,7 +3,10 @@
   <div><h1>{{ invoice.number }}</h1>
     <p class="muted"><a href="{% url 'student_fees' tenant.slug invoice.student.pk %}">{{ invoice.student.name }} · {{ invoice.student.code }} — view full fee account</a></p>
   </div>
-  <a href="{% url 'fees' tenant.slug %}" class="button secondary">Back to ledger</a>
+  <div class="actions">
+    {% if whatsapp_reminder_url %}<a class="button secondary" href="{{ whatsapp_reminder_url }}" target="_blank" rel="noopener">Remind on WhatsApp</a>{% endif %}
+    <a href="{% url 'fees' tenant.slug %}" class="button secondary">Back to ledger</a>
+  </div>
 </div>
 
 <div class="dashboard-grid">
@@ -66,9 +69,15 @@
         </form>
         {% if gateway_available %}
         <div class="sandbox-box">
-          <strong>Online-only Razorpay test checkout</strong>
-          <p>Create a Razorpay test link/QR for up to ₹{{ invoice.available_balance|floatformat:2 }} without recording cash first.</p>
-          <form method="post" action="{% url 'start_office_online' tenant.slug invoice.pk %}">{% csrf_token %}<label for="online-amount">Online amount (INR)</label><input id="online-amount" name="amount" type="number" min="1" max="{{ invoice.available_balance }}" step="0.01" value="{{ invoice.available_balance }}" required><button class="button secondary full">Create test checkout QR</button></form>
+          <strong>Online checkout ({{ active_gateway.get_provider_display }})</strong>
+          <p>Create an online payment link/QR for up to ₹{{ invoice.available_balance|floatformat:2 }} without recording cash first.</p>
+          <form method="post" action="{% url 'start_office_online' tenant.slug invoice.pk %}">{% csrf_token %}<label for="online-amount">Online amount (INR)</label><input id="online-amount" name="amount" type="number" min="1" max="{{ invoice.available_balance }}" step="0.01" value="{{ invoice.available_balance }}" required><button class="button secondary full">Create checkout link</button></form>
+        </div>
+        {% elif active_gateway_kind == 'manual_qr' and invoice.balance > 0 %}
+        <div class="sandbox-box">
+          <strong>Direct UPI QR ({{ active_gateway_cfg.upi_id }})</strong>
+          <p>Show this QR to the parent for ₹{{ invoice.balance|floatformat:2 }}, then record the UTR above.</p>
+          <img src="{% url 'office_upi_qr' tenant.slug invoice.pk %}" alt="UPI QR for {{ invoice.number }}" width="160" height="160">
         </div>
         {% endif %}
       {% endif %}

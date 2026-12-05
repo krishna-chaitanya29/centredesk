@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Official landing page</h1>
+    <p class="muted">Control the public CentreDesk homepage (<code>/</code>), product demo video URL, and free trial offer days.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'home' %}" target="_blank" rel="noopener noreferrer">View live site ↗</a>
+    <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+  </div>
+</div>
+
+<section class="panel platform-editor-panel">
+  <form method="post" class="stack-form">
+    {% csrf_token %}
+    {% include 'core/form_fields.html' %}
+    <div class="form-footer">
+      <span class="muted">{% if site.updated_at %}Last updated {{ site.updated_at|date:'d M Y, H:i' }}{% if site.updated_by %} by {{ site.updated_by.username }}{% endif %}{% else %}Using default shipped copy{% endif %}</span>
+      <button class="button">Publish official site changes</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

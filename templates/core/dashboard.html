@@ -31,7 +31,7 @@
 
   <section class="panel dashboard-attendance">
     <h2>Daily attendance check-in</h2>
-    <p class="muted">{{ unmarked }} active people have not been marked today.</p>
+    <p class="muted">{% if unmarked == 0 and marked > 0 %}All {{ marked }} active people marked today.{% elif unmarked == 0 %}No active people to mark today.{% else %}{{ unmarked }} active people have not been marked today.{% endif %}</p>
     <div class="progress-track"><span style="width:{{ attendance_percent }}%"></span></div>
     <p class="muted">Daily attendance covers both students and staff.</p>
     {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}">Take attendance</a>{% endif %}
@@ -39,7 +39,7 @@
 </div>
 
 {% if 'finance' in permissions %}
-<div class="section-heading"><h2>Fee overview</h2><a href="{% url 'fees' tenant.slug %}">Open fee operations</a></div>
+<div class="section-heading"><h2>Fee overview</h2><div class="actions">{% if pending_confirmation_count %}<a class="badge warning" href="{% url 'fees' tenant.slug %}#pending-conf-heading">{{ pending_confirmation_count }} pending confirmation</a>{% endif %}<a href="{% url 'fees' tenant.slug %}">Open fee operations</a></div></div>
 <div class="finance-grid">
   <article class="panel money finance-collected"><span class="finance-label"><span class="finance-icon" aria-hidden="true">✓</span>Confirmed collections</span><strong>₹{{ collected|floatformat:2 }}</strong><small>Includes sandbox entries when used locally</small></article>
   <article class="panel money finance-outstanding"><span class="finance-label"><span class="finance-icon" aria-hidden="true">₹</span>Outstanding fees</span><strong>₹{{ outstanding|floatformat:2 }}</strong><small>Across all issued invoices</small></article>

@@ -4,6 +4,17 @@
   <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
 </div>
 <section class="platform-page-list" aria-label="Public information pages">
+  <article class="platform-page-row">
+    <div class="platform-page-identity">
+      <strong>Official Landing Page</strong>
+      <small>/ · Hero, demo video, 3-month free offer</small>
+    </div>
+    <div class="platform-page-state">
+      <span class="badge success">Superadmin controlled</span>
+      <small>Controls public homepage copy, demo video URL &amp; free trial days</small>
+    </div>
+    <div class="actions"><a class="button" href="{% url 'platform_site_edit' %}">Edit official site</a><a href="{% url 'home' %}" target="_blank" rel="noopener noreferrer">View live ↗</a></div>
+  </article>
   {% for row in rows %}
   <article class="platform-page-row">
     <div class="platform-page-identity">

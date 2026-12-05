@@ -294,3 +294,121 @@ if (publicSearch && window.fetch) {
   publicSearch.addEventListener('submit', event => { event.preventDefault(); clearTimeout(timer); refresh(true); });
   field?.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 450); });
 }
+const multiCollectForm = document.getElementById('multi-collect-form');
+if (multiCollectForm) {
+  const checks = [...multiCollectForm.querySelectorAll('.multi-collect-check')];
+  const summary = document.getElementById('multi-collect-summary');
+  const submitBtn = document.getElementById('multi-collect-submit');
+  const updateMultiCollect = () => {
+    let count = 0;
+    let total = 0;
+    checks.forEach(box => {
+      const row = box.closest('.multi-collect-row');
+      row?.classList.toggle('is-selected', box.checked);
+      if (box.checked) {
+        count += 1;
+        total += parseFloat(box.dataset.amount || '0') || 0;
+      }
+    });
+    const formatted = total.toFixed(2);
+    if (summary) summary.textContent = `Selected: ${count} bill(s) · ₹${formatted}`;
+    if (submitBtn) {
+      submitBtn.textContent = count ? `Collect selected (₹${formatted})` : 'Collect selected';
+      submitBtn.disabled = count === 0;
+    }
+  };
+  checks.forEach(box => box.addEventListener('change', updateMultiCollect));
+  document.getElementById('multi-collect-all')?.addEventListener('click', () => {
+    checks.forEach(box => { box.checked = true; });
+    updateMultiCollect();
+  });
+  document.getElementById('multi-collect-none')?.addEventListener('click', () => {
+    checks.forEach(box => { box.checked = false; });
+    updateMultiCollect();
+  });
+  updateMultiCollect();
+}
+const demoViewport = document.getElementById('demo-viewport');
+if (demoViewport) {
+  const panels = [...demoViewport.querySelectorAll('[data-scene-panel]')];
+  const buttons = [...document.querySelectorAll('[data-scene-btn]')];
+  const playToggle = document.getElementById('demo-play-toggle');
+  const progressFill = document.getElementById('demo-progress-fill');
+  const urlPill = document.getElementById('demo-url-pill');
+  let activeScene = 0;
+  let playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let timer = null;
+  const showScene = idx => {
+    activeScene = ((idx % panels.length) + panels.length) % panels.length;
+    demoViewport.dataset.scene = String(activeScene);
+    panels.forEach((p, i) => p.classList.toggle('is-active', i === activeScene));
+    buttons.forEach((b, i) => b.classList.toggle('is-active', i === activeScene));
+    if (urlPill && panels[activeScene]?.dataset.url) {
+      urlPill.textContent = panels[activeScene].dataset.url;
+    }
+    if (progressFill) {
+      progressFill.style.transition = 'none';
+      progressFill.style.width = '0%';
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        progressFill.style.transition = playing ? 'width 5.2s linear' : 'none';
+        progressFill.style.width = playing ? '100%' : '25%';
+      }));
+    }
+  };
+  const pauseTour = () => {
+    if (!playing) return;
+    playing = false;
+    clearInterval(timer);
+    if (playToggle) {
+      playToggle.textContent = 'Play tour';
+      playToggle.setAttribute('aria-pressed', 'false');
+    }
+  };
+  const scheduleNext = () => {
+    clearInterval(timer);
+    if (playing) timer = setInterval(() => showScene(activeScene + 1), 5200);
+  };
+  buttons.forEach(btn => btn.addEventListener('click', () => {
+    showScene(Number(btn.dataset.sceneBtn || 0));
+    scheduleNext();
+  }));
+  playToggle?.addEventListener('click', () => {
+    playing = !playing;
+    playToggle.textContent = playing ? 'Pause tour' : 'Play tour';
+    playToggle.setAttribute('aria-pressed', String(playing));
+    showScene(activeScene);
+    scheduleNext();
+  });
+  if (playToggle && !playing) {
+    playToggle.textContent = 'Play tour';
+    playToggle.setAttribute('aria-pressed', 'false');
+  }
+  // Interactive attendance demo inside landing preview
+  const demoAttList = document.getElementById('demo-att-list');
+  const demoAttStatus = document.getElementById('demo-att-status');
+  demoAttList?.addEventListener('click', event => {
+    const btn = event.target.closest('[data-demo-att]');
+    if (!btn) return;
+    pauseTour();
+    const group = btn.closest('.demo-att-pills');
+    group.querySelectorAll('button').forEach(b => b.classList.remove('is-on'));
+    btn.classList.add('is-on');
+    if (demoAttStatus) demoAttStatus.textContent = 'Updated live in preview!';
+  });
+  document.getElementById('demo-att-all')?.addEventListener('click', () => {
+    pauseTour();
+    demoAttList?.querySelectorAll('.demo-att-pills').forEach(group => {
+      group.querySelectorAll('button').forEach(b => b.classList.toggle('is-on', b.dataset.demoAtt === 'present'));
+    });
+    if (demoAttStatus) demoAttStatus.textContent = 'All 3 marked Present!';
+  });
+  // Interactive multi-month fee checkboxes inside landing preview
+  const demoFeeTotal = document.getElementById('demo-fee-total');
+  document.getElementById('demo-fee-list')?.addEventListener('change', () => {
+    pauseTour();
+    const sum = [...document.querySelectorAll('.demo-fee-box:checked')].reduce((acc, el) => acc + Number(el.value || 0), 0);
+    if (demoFeeTotal) demoFeeTotal.textContent = `Total: ₹${sum.toLocaleString('en-IN')}`;
+  });
+  showScene(0);
+  scheduleNext();
+}

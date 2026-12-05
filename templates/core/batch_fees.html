@@ -51,7 +51,7 @@
 
 <section class="panel spaced">
   <h2>Invoices for students in {{ batch.name }}</h2>
-  <div class="table-wrap">
+  <div class="table-wrap batch-invoices-table">
     <table>
       <thead><tr><th>Invoice / Student</th><th>Due date</th><th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
@@ -70,6 +70,16 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="invoice-mobile-list batch-invoices-mobile" aria-label="Batch invoices">
+    {% for i in invoices %}
+    <article class="invoice-mobile-row">
+      <div class="invoice-mobile-head"><div><a href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a><small><a href="{% url 'invoice' tenant.slug i.pk %}">{{ i.number }}</a> · {{ i.description }}</small></div><span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span></div>
+      <div class="invoice-mobile-bottom"><span><small>Balance due</small><strong>₹{{ i.balance|floatformat:2 }}</strong></span><span><small>Due date</small><strong>{{ i.due_date|date:'d M Y' }}</strong></span>{% if i.available_balance > 0 %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</div>
+    </article>
+    {% empty %}
+    <p class="empty">No invoices recorded for students in this batch yet.</p>
+    {% endfor %}
   </div>
 </section>
 {% endblock %}

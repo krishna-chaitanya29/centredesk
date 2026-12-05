@@ -5,17 +5,21 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig
 
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120)
 
 class SignupForm(UserCreationForm):
-    institute_name = forms.CharField(max_length=120)
-    email = forms.EmailField(required=True)
+    institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
+    email = forms.EmailField(required=True, label='Owner email address')
     class Meta:
         model = User
         fields = ['username', 'email', 'institute_name', 'password1', 'password2']
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['username'].help_text = 'Choose your desired login username.'
+        self.fields['institute_name'].widget.attrs['placeholder'] = 'e.g. BrightPath Academy'
 
 class TenantForm(forms.ModelForm):
     def __init__(self, *args, tenant, **kwargs):
@@ -323,3 +327,17 @@ class PlatformPageForm(forms.Form):
         if not paragraphs:
             raise forms.ValidationError('Enter at least one paragraph.')
         return '\n\n'.join(paragraphs)
+
+class OfficialSiteConfigForm(forms.ModelForm):
+    class Meta:
+        model = OfficialSiteConfig
+        fields = [
+            'announcement_bar', 'hero_badge', 'hero_title', 'hero_subtitle',
+            'primary_cta_label', 'secondary_cta_label', 'demo_video_url',
+            'free_trial_days', 'offer_title', 'offer_subtitle',
+            'show_demo_section', 'show_faq_section',
+        ]
+        widgets = {
+            'hero_subtitle': forms.Textarea(attrs={'rows': 3}),
+            'offer_subtitle': forms.Textarea(attrs={'rows': 3}),
+        }

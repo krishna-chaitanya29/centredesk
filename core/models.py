@@ -28,6 +28,28 @@ class PlatformPage(models.Model):
 
     def __str__(self): return self.title
 
+class OfficialSiteConfig(models.Model):
+    """Superadmin-controlled content and trial offer for the public landing page (/)."""
+    announcement_bar = models.CharField(max_length=200, blank=True, default='Launch offer · First 3 months (90 days) completely free — no credit card required')
+    hero_badge = models.CharField(max_length=120, default='First 3 months free · 90 days full access')
+    hero_title = models.CharField(max_length=180, default='The operating system for coaching & tuition institutes.')
+    hero_subtitle = models.TextField(max_length=600, default='Mark daily attendance in 30 seconds, collect selected-month fees, accept 0%-fee UPI QR or Razorpay/Cashfree/PhonePe, and send WhatsApp reminders—on mobile and desktop.')
+    primary_cta_label = models.CharField(max_length=60, default='Start 3 months free')
+    secondary_cta_label = models.CharField(max_length=60, default='Try interactive demo')
+    demo_video_url = models.URLField(blank=True, help_text='Optional MP4 or YouTube/Vimeo URL shown in the product demo section.')
+    free_trial_days = models.PositiveSmallIntegerField(default=90, validators=[MinValueValidator(1)])
+    offer_title = models.CharField(max_length=140, default='Get your first 3 months free')
+    offer_subtitle = models.TextField(max_length=500, default='Register with your desired username and password. Full workspace access is auto-granted immediately—no credit card required.')
+    show_demo_section = models.BooleanField(default=True)
+    show_faq_section = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+
+    @classmethod
+    def get_solo(cls):
+        obj = cls.objects.first()
+        return obj if obj else cls()
+
 class Membership(models.Model):
     ROLES = [('owner', 'Owner'), ('manager', 'Manager'), ('teacher', 'Teacher'), ('accountant', 'Accountant'), ('viewer', 'Viewer')]
     institute = models.ForeignKey(Institute, on_delete=models.CASCADE)
@@ -187,13 +209,21 @@ class BillingWaiver(TenantModel):
                 raise ValidationError('A pre-billing waiver must be between joining and the first billing month.')
 
 class PaymentGatewayConnection(TenantModel):
-    PROVIDERS = [('razorpay', 'Razorpay'), ('cashfree', 'Cashfree'), ('phonepe', 'PhonePe PG')]
+    PROVIDERS = [
+        ('razorpay', 'Razorpay'),
+        ('cashfree', 'Cashfree'),
+        ('phonepe', 'PhonePe PG'),
+        ('upi_direct', 'Direct UPI ID / QR (0% fee)'),
+        ('custom_link', 'Custom Payment Link'),
+    ]
     provider = models.CharField(max_length=20, choices=PROVIDERS)
     key_id = models.CharField(max_length=120, blank=True)
     encrypted_key_secret = models.TextField(blank=True)
     encrypted_webhook_secret = models.TextField(blank=True)
+    encrypted_config = models.TextField(blank=True)
     webhook_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     enabled = models.BooleanField(default=False)
+    is_default = models.BooleanField(default=False)
     test_mode = models.BooleanField(default=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['institute', 'provider'], name='one_gateway_provider_per_institute')]
@@ -207,6 +237,10 @@ class Invoice(TenantModel):
     billing_schedule = models.ForeignKey(BillingSchedule, on_delete=models.PROTECT, null=True, blank=True, related_name='invoices')
     period_start = models.DateField(null=True, blank=True)
     period_end = models.DateField(null=True, blank=True)
+    waived = models.BooleanField(default=False)
+    waived_reason = models.CharField(max_length=240, blank=True)
+    waived_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='waived_invoices')
+    waived_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta:
         ordering = ['-created_at']
@@ -223,11 +257,12 @@ class Invoice(TenantModel):
     @property
     def pending_confirmation_amount(self): return sum((p.amount for p in self.payments.all() if p.status == 'pending_confirmation'), Decimal('0'))
     @property
-    def balance(self): return self.amount - self.paid
+    def balance(self): return Decimal('0') if self.waived else self.amount - self.paid
     @property
-    def available_balance(self): return self.amount - self.paid - self.pending_confirmation_amount
+    def available_balance(self): return Decimal('0') if self.waived else self.amount - self.paid - self.pending_confirmation_amount
     @property
     def state(self):
+        if self.waived: return 'Waived'
         if self.balance == 0: return 'Paid'
         if self.pending_confirmation_amount > 0 and self.available_balance == 0: return 'Pending confirmation'
         if self.due_date < timezone.localdate(): return 'Overdue'
@@ -236,7 +271,7 @@ class Invoice(TenantModel):
     def number(self): return f'INV-{self.pk:05d}'
 
 class Payment(TenantModel):
-    METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway'), ('gateway_test', 'Test gateway')]
+    METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway'), ('gateway_test', 'Test gateway'), ('gateway_live', 'Online gateway')]
     STATUSES = [('confirmed', 'Confirmed'), ('pending_confirmation', 'Pending admin confirmation'), ('rejected', 'Rejected')]
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])

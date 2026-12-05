@@ -9,7 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
 from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
-from .online_gateway import create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready
+from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready, get_active_connection, is_connection_ready
 
 def add_months(first, count):
     month = first.year * 12 + first.month - 1 + count
@@ -51,6 +51,22 @@ def generate_due_invoices(tenant, user, schedule_id, *, through=None):
         period = next_period
     if period > through: return count
     raise ValidationError('Schedule is more than 120 periods behind. Move its start date forward with the centre.')
+
+@transaction.atomic
+def generate_all_due_invoices(tenant, user, *, through=None):
+    """Generate all due recurring invoices for active schedules in the institute."""
+    lock_writable(tenant)
+    through = through or timezone.localdate()
+    if through > timezone.localdate():
+        raise ValidationError('Future billing periods cannot be generated yet.')
+    schedule_ids = list(
+        BillingSchedule.objects.filter(institute=tenant, active=True, student__active=True)
+        .values_list('pk', flat=True)
+    )
+    total = 0
+    for schedule_id in schedule_ids:
+        total += generate_due_invoices(tenant, user, schedule_id, through=through)
+    return total, len(schedule_ids)
 
 def audit(tenant, user, action, obj):
     AuditEvent.objects.create(institute=tenant, actor=user, action=action, object_type=type(obj).__name__, object_id=str(obj.pk))
@@ -228,6 +244,66 @@ def reject_payment(tenant, admin_user, payment_id):
     audit(tenant, admin_user, 'payment rejected by admin', payment)
     return payment
 
+@transaction.atomic
+def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, reference, key, *, require_confirmation=False):
+    """Collect full available balance across multiple selected invoices for one student."""
+    lock_writable(tenant)
+    unique_ids = []
+    seen = set()
+    for raw_id in invoice_ids:
+        try:
+            pk = int(raw_id)
+        except (TypeError, ValueError):
+            raise ValidationError('Choose valid bills to collect.')
+        if pk not in seen:
+            seen.add(pk)
+            unique_ids.append(pk)
+    if not unique_ids:
+        raise ValidationError('Select at least one month or bill to collect.')
+    try:
+        base_key = uuid.UUID(str(key))
+    except (ValueError, TypeError):
+        raise ValidationError('Invalid payment submission key.')
+    invoices = list(
+        Invoice.objects.select_for_update()
+        .filter(institute=tenant, student_id=student_id, pk__in=unique_ids)
+        .order_by('due_date', 'pk')
+    )
+    if len(invoices) != len(unique_ids):
+        raise ValidationError('One or more selected bills could not be found for this student.')
+    payments = []
+    for inv in invoices:
+        if inv.available_balance <= 0:
+            raise ValidationError(f'{inv.number} has no remaining balance to collect.')
+        item_key = uuid.uuid5(base_key, f'inv:{inv.pk}')
+        payments.append(
+            record_payment(
+                tenant, user, inv.pk, inv.available_balance,
+                method, reference, item_key,
+                require_confirmation=require_confirmation,
+            )
+        )
+    return payments
+
+@transaction.atomic
+def waive_invoice(tenant, user, invoice_id, reason=''):
+    """Mark an unpaid invoice as waived so skipped/free months carry zero balance due."""
+    lock_writable(tenant)
+    invoice = Invoice.objects.select_for_update().get(pk=invoice_id, institute=tenant)
+    if invoice.waived:
+        return invoice
+    if invoice.paid > 0 or invoice.pending_confirmation_amount > 0:
+        raise ValidationError('Bills with recorded or pending payments cannot be waived.')
+    if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
+        raise ValidationError('An online payment is in progress for this bill.')
+    invoice.waived = True
+    invoice.waived_reason = (reason or '').strip()[:240]
+    invoice.waived_by = user
+    invoice.waived_at = timezone.now()
+    invoice.save(update_fields=['waived', 'waived_reason', 'waived_by', 'waived_at'])
+    audit(tenant, user, 'invoice waived', invoice)
+    return invoice
+
 def collect_split_payment(tenant, user, invoice_id, cash_amount, online_amount, method, reference, key, *, require_confirmation=False):
     cash_amount = Decimal(cash_amount or '0')
     online_amount = Decimal(online_amount or '0')
@@ -243,7 +319,6 @@ def collect_split_payment(tenant, user, invoice_id, cash_amount, online_amount, 
 
 def create_online_attempt(tenant, user, invoice_id, amount, source):
     from django.conf import settings
-    if not settings.SANDBOX_ENABLED: raise ValidationError('Test gateway checkout is disabled outside local sandbox mode.')
     if source not in ('office', 'public'): raise ValidationError('Invalid payment source.')
     with transaction.atomic():
         lock_writable(tenant)
@@ -253,11 +328,12 @@ def create_online_attempt(tenant, user, invoice_id, amount, source):
             raise ValidationError('Choose an amount from ₹1 up to the available outstanding balance.')
         if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
             raise ValidationError('An online payment is already pending for this invoice.')
-        connection = PaymentGatewayConnection.objects.filter(institute=tenant, provider='razorpay', enabled=True).first()
-        if not gateway_ready(connection): raise ValidationError('This centre has not enabled a Razorpay test gateway.')
+        connection = get_active_connection(tenant)
+        if not connection_usable_in_runtime(connection, settings.SANDBOX_ENABLED):
+            raise ValidationError('This centre has not enabled an active online payment gateway for this environment.')
         attempt = OnlinePaymentAttempt.objects.create(institute=tenant, connection=connection, invoice=invoice, amount=amount, source=source, created_by=user)
     try:
-        link_id, url = create_payment_link(connection, attempt)
+        link_id, url = create_payment_link(connection, attempt) if connection.provider == 'razorpay' else create_checkout(connection, attempt)
     except ValidationError:
         # The provider may have created the link before our network failed. Keep the invoice reserved.
         OnlinePaymentAttempt.objects.filter(pk=attempt.pk, status='creating').update(status='reconcile')
@@ -282,13 +358,14 @@ def settle_online_attempt(connection, attempt, event_id):
             audit(attempt.institute, None, 'gateway payment needs reconciliation', attempt)
             GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
             return None
-        payment = Payment(institute=attempt.institute, invoice=invoice, amount=attempt.amount, method='gateway_test', reference=provider_payment_id, idempotency_key=attempt.token, recorded_by=None)
+        method = 'gateway_test' if connection.test_mode else 'gateway_live'
+        payment = Payment(institute=attempt.institute, invoice=invoice, amount=attempt.amount, method=method, reference=provider_payment_id, idempotency_key=attempt.token, recorded_by=None)
         payment.full_clean()
         payment.save()
         attempt.payment, attempt.status = payment, 'paid'
         attempt.save(update_fields=['payment', 'status'])
         GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
-        audit(attempt.institute, None, 'gateway test payment confirmed', payment)
+        audit(attempt.institute, None, 'gateway test payment confirmed' if connection.test_mode else 'gateway payment confirmed', payment)
         return payment
 
 def close_inactive_online_attempt(connection, attempt):

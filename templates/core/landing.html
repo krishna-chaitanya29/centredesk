@@ -1,0 +1,188 @@
+{% extends 'base.html' %}{% block content %}
+{% if site.announcement_bar %}
+<div class="landing-announcement">
+  <span>{{ site.announcement_bar }}</span>
+  <a href="{% url 'signup' %}">Claim offer →</a>
+</div>
+{% endif %}
+
+<section class="landing-hero">
+  <div class="landing-hero-copy">
+    <span class="badge success landing-offer-pill">{{ site.hero_badge }}</span>
+    <h1>{{ site.hero_title }}</h1>
+    <p class="muted landing-lead">{{ site.hero_subtitle }}</p>
+    <div class="actions landing-hero-actions">
+      <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
+      {% if site.show_demo_section %}<a class="button secondary" href="#demo-cinema">{{ site.secondary_cta_label }}</a>{% endif %}
+      <a class="subtle-link" href="{% url 'login' %}">Sign in</a>
+    </div>
+    <div class="landing-trust-row">
+      <span>✓ {{ site.free_trial_days }}-day free trial auto-granted</span>
+      <span>✓ Choose your own username &amp; password</span>
+      <span>✓ 0% fee UPI QR + Razorpay / Cashfree / PhonePe</span>
+    </div>
+  </div>
+
+  <div class="landing-stage-3d" aria-hidden="true">
+    <div class="stage-desktop-card">
+      <div class="stage-chrome"><span></span><span></span><span></span><small>centredesk.in/i/brightpath</small></div>
+      <div class="stage-app-shell">
+        <div class="stage-sidebar">
+          <div class="stage-brand"><span>B</span><strong>BrightPath</strong></div>
+          <span class="is-on">Overview</span>
+          <span>People</span>
+          <span>Batches</span>
+          <span>Attendance</span>
+          <span>Fees &amp; UPI</span>
+        </div>
+        <div class="stage-main">
+          <div class="stage-kpis">
+            <div><small>Students</small><strong>124</strong></div>
+            <div><small>Attendance</small><strong class="stage-green">94%</strong></div>
+            <div><small>Collected</small><strong>₹1,42,000</strong></div>
+          </div>
+          <div class="stage-bars">
+            <div><span>JEE Foundation · A</span><div class="stage-track"><span style="width:88%"></span></div></div>
+            <div><span>NEET Target · B</span><div class="stage-track"><span style="width:76%"></span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="stage-phone-card">
+      <div class="stage-phone-head"><strong>Selected months</strong><span class="badge success">Receipt ready</span></div>
+      <p>Aarav Kumar · Oct + Dec</p>
+      <div class="stage-phone-amount">₹3,000.00</div>
+      <div class="stage-phone-qr"><span>UPI QR · 0% Fee</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="landing-metrics-strip" aria-label="Key outcomes">
+  <div><strong>30 sec</strong><span>Daily batch attendance</span></div>
+  <div><strong>0% fee</strong><span>Direct UPI QR option</span></div>
+  <div><strong>{{ site.free_trial_days }} days</strong><span>Free trial on signup</span></div>
+  <div><strong>10+ hrs</strong><span>Saved every week</span></div>
+</section>
+
+{% if site.show_demo_section %}
+<section class="panel spaced landing-cinema" id="demo-cinema" aria-labelledby="demo-heading">
+  <div class="panel-heading">
+    <div>
+      <span class="dashboard-eyebrow">Interactive product walkthrough</span>
+      <h2 id="demo-heading">Test the actual CentreDesk workflow live</h2>
+      <p class="muted">Click any module below or try tapping the interactive attendance &amp; fee controls inside the preview.</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="button secondary" id="demo-play-toggle" aria-pressed="true">Pause tour</button>
+      <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
+    </div>
+  </div>
+
+  {% if site.demo_video_url %}
+  <div class="demo-video-embed spaced">
+    {% if '.mp4' in site.demo_video_url or '.webm' in site.demo_video_url %}
+      <video controls playsinline preload="metadata" src="{{ site.demo_video_url }}"></video>
+    {% else %}
+      <a class="button secondary" href="{{ site.demo_video_url }}" target="_blank" rel="noopener noreferrer">Watch hosted product video ↗</a>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="demo-browser-frame" data-scene="0" id="demo-viewport">
+    <div class="demo-progress-bar"><span id="demo-progress-fill"></span></div>
+    <div class="demo-browser-top">
+      <div class="demo-dots"><span></span><span></span><span></span></div>
+      <span class="demo-url-pill" id="demo-url-pill">app.centredesk.in/i/brightpath/</span>
+      <span class="badge success">Live interactive preview</span>
+    </div>
+
+    <div class="demo-app-body">
+      <aside class="demo-mini-sidebar" aria-hidden="true">
+        <div class="demo-mini-brand"><span>B</span><div><strong>BrightPath</strong><small>CentreDesk</small></div></div>
+        <button type="button" class="demo-nav-item is-active" data-scene-btn="0">Overview</button>
+        <button type="button" class="demo-nav-item" data-scene-btn="1">Attendance</button>
+        <button type="button" class="demo-nav-item" data-scene-btn="2">Fees &amp; months</button>
+        <button type="button" class="demo-nav-item" data-scene-btn="3">UPI QR &amp; Portal</button>
+      </aside>
+
+      <div class="demo-mini-main">
+        <div class="demo-scene is-active" data-scene-panel="0" data-url="app.centredesk.in/i/brightpath/">
+          <div class="demo-mini-head"><h3>Daily Overview</h3><span class="badge">INR · IST</span></div>
+          <div class="demo-mock-grid">
+            <div class="demo-mock-card"><small>Active students</small><strong>124</strong><span class="muted">4 active batches</span></div>
+            <div class="demo-mock-card"><small>Today’s attendance</small><strong>95%</strong><span class="badge success">118 / 124 present</span></div>
+            <div class="demo-mock-card"><small>Confirmed collected</small><strong>₹1,42,000</strong><span class="badge warning">2 UPI awaiting approval</span></div>
+          </div>
+          <div class="demo-mock-row"><span><strong>Upcoming:</strong> JEE Foundation · A — Physics</span><span class="muted">16:00 IST · Room 204</span></div>
+        </div>
+
+        <div class="demo-scene" data-scene-panel="1" data-url="app.centredesk.in/i/brightpath/attendance/">
+          <div class="demo-mini-head">
+            <div><h3>Daily Attendance</h3><small class="muted" id="demo-att-status">Tap buttons to test live marking</small></div>
+            <button type="button" class="button secondary" id="demo-att-all">All present</button>
+          </div>
+          <div class="demo-mock-list" id="demo-att-list">
+            <div class="demo-mock-row"><span><strong>Aarav Kumar</strong><small>CD001 · JEE Foundation</small></span><div class="demo-att-pills"><button type="button" class="is-on" data-demo-att="present">Present</button><button type="button" data-demo-att="absent">Absent</button><button type="button" data-demo-att="late">Late</button></div></div>
+            <div class="demo-mock-row"><span><strong>Diya Sharma</strong><small>CD002 · JEE Foundation</small></span><div class="demo-att-pills"><button type="button" data-demo-att="present">Present</button><button type="button" class="is-on" data-demo-att="absent">Absent</button><button type="button" data-demo-att="late">Late</button></div></div>
+            <div class="demo-mock-row"><span><strong>Rohan Verma</strong><small>CD003 · JEE Foundation</small></span><div class="demo-att-pills"><button type="button" class="is-on" data-demo-att="present">Present</button><button type="button" data-demo-att="absent">Absent</button><button type="button" data-demo-att="late">Late</button></div></div>
+          </div>
+        </div>
+
+        <div class="demo-scene" data-scene-panel="2" data-url="app.centredesk.in/i/brightpath/fees/student/5/">
+          <div class="demo-mini-head"><div><h3>Collect Selected Months</h3><small class="muted">Tick only attended months; waive skipped months</small></div><span class="badge success" id="demo-fee-total">Total: ₹3,000</span></div>
+          <div class="demo-mock-list" id="demo-fee-list">
+            <label class="demo-mock-row"><span class="demo-check-label"><input type="checkbox" class="demo-fee-box" value="1500" checked> <strong>Tuition · Oct 2026</strong></span><strong>₹1,500</strong></label>
+            <label class="demo-mock-row"><span class="demo-check-label"><input type="checkbox" class="demo-fee-box" value="0" disabled> <strong>Tuition · Nov 2026</strong> <span class="badge neutral">Waived</span></span><span class="muted">₹0</span></label>
+            <label class="demo-mock-row"><span class="demo-check-label"><input type="checkbox" class="demo-fee-box" value="1500" checked> <strong>Tuition · Dec 2026</strong></span><strong>₹1,500</strong></label>
+          </div>
+        </div>
+
+        <div class="demo-scene" data-scene-panel="3" data-url="app.centredesk.in/pay/brightpath/">
+          <div class="demo-mini-head"><h3>0% Fee UPI QR &amp; Any Gateway</h3><span class="badge success">Zero lock-in</span></div>
+          <div class="demo-mock-grid">
+            <div class="demo-mock-card"><small>Direct UPI QR</small><strong>0% Gateway Fee</strong><span class="muted">Parents scan &amp; submit 12-digit UTR</span></div>
+            <div class="demo-mock-card"><small>Auto-verified APIs</small><strong>Razorpay · Cashfree · PhonePe</strong><span class="muted">Switch anytime</span></div>
+            <div class="demo-mock-card"><small>WhatsApp Reminders</small><strong>1-click prefilled</strong><span class="muted">Includes student due + /pay link</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<section class="spaced" id="userflow" aria-labelledby="flow-heading">
+  <div class="section-heading">
+    <div><h2 id="flow-heading">Built for every person in your institute</h2><p class="muted">End-to-end userflow from admission to fee receipt.</p></div>
+  </div>
+  <div class="landing-feature-grid">
+    <article class="panel"><span class="badge">Owner</span><h3>Full control &amp; approvals</h3><p class="muted">Approve staff offline cash/UPI entries, connect any gateway, and monitor batch-wise collection %.</p></article>
+    <article class="panel"><span class="badge">Accountant</span><h3>Selected-month fees &amp; waivers</h3><p class="muted">Generate monthly dues in 1 click, collect specific months, waive skipped months, and export CSV ledgers.</p></article>
+    <article class="panel"><span class="badge">Teacher</span><h3>30-second mobile attendance</h3><p class="muted">Mark batch attendance from any phone with “All present” bulk action and weekly history.</p></article>
+    <article class="panel"><span class="badge">Parent Portal</span><h3>Phone-verified self-pay</h3><p class="muted">Parents verify their phone at <code>/pay/your-centre/</code>, pay via UPI QR or gateway, and download receipts.</p></article>
+  </div>
+</section>
+
+<section class="panel spaced landing-cta-banner" id="offer">
+  <div>
+    <span class="badge success">{{ site.hero_badge }}</span>
+    <h2>{{ site.offer_title }}</h2>
+    <p class="muted">{{ site.offer_subtitle }}</p>
+  </div>
+  <div class="actions">
+    <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
+    <a class="button secondary" href="{% url 'login' %}">Sign in</a>
+  </div>
+</section>
+
+{% if site.show_faq_section %}
+<section class="spaced" aria-labelledby="faq-heading">
+  <h2 id="faq-heading">Frequently asked questions</h2>
+  <div class="landing-faq">
+    <details class="panel"><summary><strong>Do I need a Razorpay or Cashfree account to start?</strong></summary><p class="muted">No. You can record cash, bank transfers, or connect your own UPI ID for 0%-fee dynamic UPI QR codes right away.</p></details>
+    <details class="panel"><summary><strong>Can I choose my own login username and password?</strong></summary><p class="muted">Yes. During registration you pick your institute name, desired username, email, and password, and your {{ site.free_trial_days }}-day free workspace opens immediately.</p></details>
+    <details class="panel"><summary><strong>Does it work smoothly on mobile phones?</strong></summary><p class="muted">Yes. Every screen—People, Attendance, Schedule, Fees, and the Parent Payment Portal—is tuned for mobile web with 44px touch targets and zero horizontal page overflow.</p></details>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

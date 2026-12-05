@@ -1,12 +1,54 @@
 {
-  "version": 2,
   "skills": {
+    "conductor-implement": {
+      "commit": "6e8f9a860bcdd6a2c423473c12e745200688c633",
+      "computedHash": "8545a37b023aff123a518acc2eae5be0fb55f117f2161d1f5e877268baa8940e",
+      "skillPath": "skills/conductor-implement/SKILL.md",
+      "source": "gemini-cli-extensions/conductor",
+      "sourceType": "github"
+    },
+    "conductor-new-track": {
+      "commit": "6e8f9a860bcdd6a2c423473c12e745200688c633",
+      "computedHash": "4827a68b39a181fd6e342b6a34c00b95e39ca90b28bdb2ac5c47933fa82588f8",
+      "skillPath": "skills/conductor-new-track/SKILL.md",
+      "source": "gemini-cli-extensions/conductor",
+      "sourceType": "github"
+    },
+    "conductor-revert": {
+      "commit": "6e8f9a860bcdd6a2c423473c12e745200688c633",
+      "computedHash": "8eaf18e865312f00a90d28da3504fef8da13416e7138dffd0e2751a8f7748de7",
+      "skillPath": "skills/conductor-revert/SKILL.md",
+      "source": "gemini-cli-extensions/conductor",
+      "sourceType": "github"
+    },
+    "conductor-review": {
+      "commit": "6e8f9a860bcdd6a2c423473c12e745200688c633",
+      "computedHash": "d7a50ca0d59bb8f192ef7ad2f5633d6519ce542a78683d668b23070dd97611f2",
+      "skillPath": "skills/conductor-review/SKILL.md",
+      "source": "gemini-cli-extensions/conductor",
+      "sourceType": "github"
+    },
+    "conductor-setup": {
+      "commit": "6e8f9a860bcdd6a2c423473c12e745200688c633",
+      "computedHash": "0e44039cd6933eba008631ae9594db1114777a15c21f7ba169ab9e1a8135cb75",
+      "skillPath": "skills/conductor-setup/SKILL.md",
+      "source": "gemini-cli-extensions/conductor",
+      "sourceType": "github"
+    },
+    "conductor-status": {
+      "commit": "6e8f9a860bcdd6a2c423473c12e745200688c633",
+      "computedHash": "b1da6f5e05ddc1cd12e790651eb565aa6382c658b68c2b027fcd3162c1fa8e34",
+      "skillPath": "skills/conductor-status/SKILL.md",
+      "source": "gemini-cli-extensions/conductor",
+      "sourceType": "github"
+    },
     "ui-ux-pro-max": {
-      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
       "commit": "968fb3156775cd86f2b2be8652fa25971b9ecacd",
-      "sourceType": "github",
+      "computedHash": "aebf31005304471faf17d97d04255fb141340110b5316f29f622eb4cb61ec76d",
       "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
-      "computedHash": "aebf31005304471faf17d97d04255fb141340110b5316f29f622eb4cb61ec76d"
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

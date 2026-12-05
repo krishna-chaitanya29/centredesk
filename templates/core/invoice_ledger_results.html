@@ -1,4 +1,5 @@
 <div id="invoice-live-results">
+  {% if show_ledger %}
   <div class="table-wrap invoice-table">
     <table>
       <thead><tr><th>Student / invoice</th><th>Period</th><th>Due date</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th>Action</th></tr></thead>
@@ -28,4 +29,16 @@
     </article>
     {% empty %}<div class="empty"><p>No invoices found. Set a student billing schedule or create a one-off invoice.</p><a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Create one-off invoice</a></div>{% endfor %}
   </div>
+  {% if ledger_page and ledger_page.paginator.num_pages > 1 %}
+  <div class="activity-toolbar spaced" aria-label="Invoice pages">
+    <p class="muted">Page {{ ledger_page.number }} of {{ ledger_page.paginator.num_pages }} ({{ ledger_page.paginator.count }} total)</p>
+    <div class="actions">
+      {% if ledger_page.has_previous %}<a class="button secondary" href="?show_ledger=1&amp;q={{ q|urlencode }}&amp;state={{ state|urlencode }}&amp;batch={{ batch_id|urlencode }}&amp;page={{ ledger_page.previous_page_number }}">Previous</a>{% endif %}
+      {% if ledger_page.has_next %}<a class="button secondary" href="?show_ledger=1&amp;q={{ q|urlencode }}&amp;state={{ state|urlencode }}&amp;batch={{ batch_id|urlencode }}&amp;page={{ ledger_page.next_page_number }}">Next</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {% else %}
+  <div class="activity-toolbar"><p class="muted">{{ total_invoice_count }} invoice(s) recorded. Search, filter by status/batch, or tap to view all.</p><a class="button secondary" href="?show_ledger=1">Show all invoices ({{ total_invoice_count }})</a></div>
+  {% endif %}
 </div>

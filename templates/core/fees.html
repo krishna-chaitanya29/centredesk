@@ -18,26 +18,16 @@
   <div class="stat"><span>Pending admin confirmation</span><strong>{{ pending_confirmations|length }}</strong><small>{% if pending_confirmations %}₹{{ pending_conf_total|floatformat:2 }} awaiting approval{% else %}All offline entries confirmed{% endif %}</small></div>
 </section>
 
-{% if is_owner %}
-<section class="panel fee-control-bar spaced">
-  <div>
-    <strong>Controlled collection mode:</strong>
-    {% if tenant.require_admin_payment_confirmation %}
-      <span class="badge warning">Admin confirmation required</span>
-      <span class="muted">Offline collections recorded by staff require owner confirmation before issuing an official receipt.</span>
-    {% else %}
-      <span class="badge">Direct receipt</span>
-      <span class="muted">Finance staff can issue receipts directly (or optionally hold an entry for owner confirmation).</span>
-    {% endif %}
-  </div>
-  <form method="post" action="{% url 'toggle_admin_confirmation' tenant.slug %}">{% csrf_token %}<button class="button secondary">{% if tenant.require_admin_payment_confirmation %}Switch to direct receipts{% else %}Require admin confirmation{% endif %}</button></form>
+<section class="workspace-section spaced" aria-labelledby="find-student-heading">
+  <div class="section-heading"><h2 id="find-student-heading">Quick collect · Find a student</h2><span class="muted">Jump straight to collecting or open full fee history</span></div>
+  <form class="filters" method="get" data-live-get="student-live-results"><div><label for="student">Name, centre/school roll, guardian or phone</label><input id="student" type="search" name="student" value="{{ student_query }}" autocomplete="off" placeholder="Search student records..."></div><button class="button secondary">Find student</button></form>
+  <div id="student-live-results" aria-live="polite">{% if student_query %}<div class="student-result-list">{% for person in students %}<div class="student-result student-result-card"><a class="student-result-main" href="{% url 'student_fees' tenant.slug person.pk %}">{% if person.has_photo %}<img class="student-result-photo" src="{% url 'finance_student_photo' tenant.slug person.pk %}" alt="" loading="lazy">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ person.name|first|upper }}</span>{% endif %}<span><strong>{{ person.name }}</strong><small>{{ person.code }} · {{ person.guardian|default:person.father_name|default:'Guardian not recorded' }}{% if person.phone %} · {{ person.phone }}{% endif %}</small><small>{% if person.batch_names %}Batches: {{ person.batch_names|join:', ' }}{% else %}No batch assigned{% endif %} · Paid ₹{{ person.fee_paid|floatformat:0 }} · Pending ₹{{ person.fee_pending|floatformat:0 }}</small></span><span class="badge {% if person.fee_status == 'Overdue' or person.fee_status == 'Pending' or person.fee_status == 'Part paid' %}warning{% elif person.fee_status == 'Paid' %}success{% else %}neutral{% endif %}">{% if person.fee_pending > 0 %}₹{{ person.fee_pending|floatformat:0 }} due{% else %}{{ person.fee_status }}{% endif %}</span></a><div class="actions student-result-actions">{% if person.next_unpaid_id %}<a class="button" href="{% url 'invoice' tenant.slug person.next_unpaid_id %}">Collect</a>{% endif %}<a class="button secondary" href="{% url 'student_fees' tenant.slug person.pk %}">Account</a></div></div>{% empty %}<p class="muted">No students matched. Try a different name, code, guardian or phone.</p>{% endfor %}</div>{% else %}<p class="muted">Start typing a student name, roll code, guardian, or phone to collect fees in one click.</p>{% endif %}</div>
 </section>
-{% endif %}
 
 {% if pending_confirmations %}
 <section class="panel spaced" aria-labelledby="pending-conf-heading">
   <div class="panel-heading"><h2 id="pending-conf-heading">Pending admin confirmation ({{ pending_confirmations|length }})</h2><span class="muted">Review offline collections before official receipts are finalized</span></div>
-  <div class="table-wrap">
+  <div class="table-wrap pending-conf-table">
     <table>
       <thead><tr><th>Receipt</th><th>Student / Invoice</th><th>Method</th><th class="num">Amount</th><th>Submitted by</th><th>Action</th></tr></thead>
       <tbody>
@@ -63,6 +53,50 @@
       </tbody>
     </table>
   </div>
+  <div class="compact-records pending-conf-mobile" aria-label="Pending admin confirmations">
+    {% for p in pending_confirmations %}
+    <article class="compact-record">
+      <div class="compact-record-heading">
+        <div><strong><a href="{% url 'student_fees' tenant.slug p.invoice.student.pk %}">{{ p.invoice.student.name }}</a></strong><small><a href="{% url 'receipt' tenant.slug p.pk %}">{{ p.number }}</a> · {{ p.get_method_display }} · {{ p.recorded_by.username|default:'Staff' }}</small></div>
+        <strong>₹{{ p.amount|floatformat:2 }}</strong>
+      </div>
+      <p class="compact-record-meta"><a href="{% url 'invoice' tenant.slug p.invoice.pk %}">{{ p.invoice.number }}</a> · {{ p.invoice.description }}{% if p.reference %} · Ref: {{ p.reference }}{% endif %}</p>
+      {% if is_owner %}
+      <div class="actions">
+        <form method="post" action="{% url 'confirm_payment' tenant.slug p.pk %}">{% csrf_token %}<button class="button">Confirm</button></form>
+        <form method="post" action="{% url 'reject_payment' tenant.slug p.pk %}" data-confirm="Reject this pending entry and release the invoice balance?">{% csrf_token %}<button class="button secondary">Reject</button></form>
+      </div>
+      {% else %}
+      <span class="badge warning">Awaiting owner</span>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if due_total_count %}
+<section class="workspace-section spaced" aria-labelledby="due-invoices-heading">
+  {% if show_due and due_invoices %}
+  <div class="section-heading"><div><h2 id="due-invoices-heading">Due &amp; overdue queue ({{ due_total_count }})</h2><span class="muted">Oldest unpaid bills first for quick desk collection</span></div><a class="button secondary" href="{% url 'fees' tenant.slug %}">Hide queue</a></div>
+  <div class="due-queue-list">
+    {% for i in due_invoices %}
+    <div class="due-queue-row">
+      <div>
+        <a href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a>
+        <small>{{ i.number }} · {{ i.description }} · Due {{ i.due_date|date:'d M Y' }}</small>
+      </div>
+      <div class="actions">
+        <span class="badge {% if i.state == 'Overdue' %}warning{% endif %}">{{ i.state }}</span>
+        <strong>₹{{ i.balance|floatformat:0 }}</strong>
+        <a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="activity-toolbar"><p class="muted"><strong id="due-invoices-heading">Due &amp; overdue queue:</strong> {{ due_total_count }} unpaid invoice(s) waiting.</p><a class="button secondary" href="?show_due=1">Show due &amp; overdue ({{ due_total_count }})</a></div>
+  {% endif %}
 </section>
 {% endif %}
 
@@ -91,14 +125,41 @@
 </section>
 
 <section class="workspace-section spaced">
-  <h2>Find a student</h2>
-  <form class="filters" method="get" data-live-get="student-live-results"><div><label for="student">Name, centre/school roll, guardian or phone</label><input id="student" type="search" name="student" value="{{ student_query }}" autocomplete="off" placeholder="Search student records..."></div><button class="button secondary">Find student</button></form>
-  <div id="student-live-results" aria-live="polite">{% if student_query %}<div class="student-result-list">{% for person in students %}<a class="student-result" href="{% url 'student_fees' tenant.slug person.pk %}">{% if person.has_photo %}<img class="student-result-photo" src="{% url 'finance_student_photo' tenant.slug person.pk %}" alt="" loading="lazy">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ person.name|first|upper }}</span>{% endif %}<span><strong>{{ person.name }}</strong><small>{{ person.code }} · {{ person.guardian|default:person.father_name|default:'Guardian not recorded' }}{% if person.phone %} · {{ person.phone }}{% endif %}</small><small>{% if person.batch_names %}Batches: {{ person.batch_names|join:', ' }}{% else %}No batch assigned{% endif %} · Paid ₹{{ person.fee_paid|floatformat:0 }} · Pending ₹{{ person.fee_pending|floatformat:0 }}</small></span><span class="badge {% if person.fee_status == 'Overdue' or person.fee_status == 'Pending' or person.fee_status == 'Part paid' %}warning{% elif person.fee_status == 'Paid' %}success{% else %}neutral{% endif %}">{% if person.fee_pending > 0 %}₹{{ person.fee_pending|floatformat:0 }} due{% else %}{{ person.fee_status }}{% endif %}</span><span aria-hidden="true">→</span></a>{% empty %}<p class="muted">No students matched. Try a different name, code, guardian or phone.</p>{% endfor %}</div>{% else %}<p class="muted">Start typing to see matching students.</p>{% endif %}</div>
-</section>
-
-<section class="workspace-section spaced">
   <h2>Invoice ledger</h2>
-  <form class="filters" method="get" data-live-get="invoice-live-results"><div><label for="q">Search invoices</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="Student, code or invoice number..."></div><div><label for="state">Status</label><select id="state" name="state"><option value="">All statuses</option>{% for s in states %}<option {% if state == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div><button class="button secondary">Filter</button></form>
+  <form class="filters" method="get" data-live-get="invoice-live-results"><div><label for="q">Search invoices</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="Student, code or invoice number..."></div><div><label for="state">Status</label><select id="state" name="state"><option value="">All statuses</option>{% for s in states %}<option {% if state == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div><div><label for="batch">Batch</label><select id="batch" name="batch"><option value="">All batches</option>{% for b in batches_list %}<option value="{{ b.pk }}" {% if batch_id == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.name }}</option>{% endfor %}</select></div><button class="button secondary">Filter</button></form>
   {% include "core/invoice_ledger_results.html" %}
 </section>
+
+{% if is_owner or active_schedule_count %}
+<details class="panel fee-settings-drawer spaced">
+  <summary><strong>Billing &amp; collection controls</strong> <span class="muted">Recurring fee generation and owner approval mode</span></summary>
+  <div class="fee-settings-body">
+    {% if active_schedule_count %}
+    <div class="fee-control-bar">
+      <div>
+        <strong>Recurring billing:</strong>
+        <span class="badge">{{ active_schedule_count }} active schedule(s)</span>
+        <span class="muted">Generate all monthly or quarterly tuition invoices due up to today in one step.</span>
+      </div>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="generate_due_all"><button class="button secondary">Generate due fees</button></form>
+    </div>
+    {% endif %}
+    {% if is_owner %}
+    <div class="fee-control-bar">
+      <div>
+        <strong>Controlled collection mode:</strong>
+        {% if tenant.require_admin_payment_confirmation %}
+          <span class="badge warning">Admin confirmation required</span>
+          <span class="muted">Offline collections recorded by staff require owner confirmation before issuing an official receipt.</span>
+        {% else %}
+          <span class="badge">Direct receipt</span>
+          <span class="muted">Finance staff can issue receipts directly (or optionally hold an entry for owner confirmation).</span>
+        {% endif %}
+      </div>
+      <form method="post" action="{% url 'toggle_admin_confirmation' tenant.slug %}">{% csrf_token %}<button class="button secondary">{% if tenant.require_admin_payment_confirmation %}Switch to direct receipts{% else %}Require admin confirmation{% endif %}</button></form>
+    </div>
+    {% endif %}
+  </div>
+</details>
+{% endif %}
 {% endblock %}

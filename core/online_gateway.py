@@ -1,4 +1,4 @@
-"""Razorpay test Payment Links. Live activation and other adapters remain separate gates."""
+"""Pluggable payment gateway adapters (Razorpay, Cashfree, PhonePe PG, Direct UPI QR, Custom Link)."""
 import base64
 import hashlib
 import hmac
@@ -7,7 +7,7 @@ import os
 import re
 from datetime import timedelta
 from decimal import Decimal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from cryptography.fernet import Fernet, InvalidToken
@@ -15,6 +15,67 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 API_ROOT = 'https://api.razorpay.com/v1/payment_links'
+
+PROVIDER_SPECS = {
+    'razorpay': {
+        'label': 'Razorpay',
+        'kind': 'api',
+        'summary': 'Auto-verified payment links & webhooks via Razorpay.',
+        'supports_webhook': True,
+        'supports_test_mode': True,
+        'fields': [
+            {'name': 'key_id', 'label': 'Key ID', 'required': True, 'secret': False, 'placeholder': 'rzp_test_... or rzp_live_...'},
+            {'name': 'key_secret', 'label': 'Key Secret', 'required': True, 'secret': True, 'placeholder': 'Razorpay key secret'},
+            {'name': 'webhook_secret', 'label': 'Webhook Secret', 'required': True, 'secret': True, 'placeholder': 'Razorpay webhook secret'},
+        ],
+    },
+    'cashfree': {
+        'label': 'Cashfree PG',
+        'kind': 'api',
+        'summary': 'Auto-verified payment links & webhooks via Cashfree.',
+        'supports_webhook': True,
+        'supports_test_mode': True,
+        'fields': [
+            {'name': 'app_id', 'label': 'App ID (Client ID)', 'required': True, 'secret': False, 'placeholder': 'CF...'},
+            {'name': 'secret_key', 'label': 'Secret Key', 'required': True, 'secret': True, 'placeholder': 'cfsk_...'},
+            {'name': 'webhook_secret', 'label': 'Webhook Secret', 'required': False, 'secret': True, 'placeholder': 'Optional webhook secret'},
+        ],
+    },
+    'phonepe': {
+        'label': 'PhonePe PG',
+        'kind': 'api',
+        'summary': 'PhonePe Payment Gateway checkout & callback verification.',
+        'supports_webhook': True,
+        'supports_test_mode': True,
+        'fields': [
+            {'name': 'merchant_id', 'label': 'Merchant ID', 'required': True, 'secret': False, 'placeholder': 'PGTESTPAYUAT or live MID'},
+            {'name': 'salt_key', 'label': 'Salt Key', 'required': True, 'secret': True, 'placeholder': 'PhonePe salt key'},
+            {'name': 'salt_index', 'label': 'Salt Index', 'required': True, 'secret': False, 'placeholder': '1'},
+        ],
+    },
+    'upi_direct': {
+        'label': 'Direct UPI ID / QR (0% fee)',
+        'kind': 'manual_qr',
+        'summary': 'Generate amount-locked UPI QR codes for your bank UPI ID. Parents submit UTR for admin confirmation.',
+        'supports_webhook': False,
+        'supports_test_mode': False,
+        'fields': [
+            {'name': 'upi_id', 'label': 'UPI ID (VPA)', 'required': True, 'secret': False, 'placeholder': 'academy@icici'},
+            {'name': 'payee_name', 'label': 'Payee / Institute Name', 'required': True, 'secret': False, 'placeholder': 'BrightPath Academy'},
+        ],
+    },
+    'custom_link': {
+        'label': 'Custom Payment Link',
+        'kind': 'manual_link',
+        'summary': 'Use any external payment page (PayU, Paytm, Instamojo, Razorpay.me) with reference/UTR confirmation.',
+        'supports_webhook': False,
+        'supports_test_mode': False,
+        'fields': [
+            {'name': 'payment_url', 'label': 'Payment Page URL (https://)', 'required': True, 'secret': False, 'placeholder': 'https://pay.example.com/institute'},
+            {'name': 'instructions', 'label': 'Payment Instructions (optional)', 'required': False, 'secret': False, 'placeholder': 'Pay and enter your transaction reference ID below.'},
+        ],
+    },
+}
 
 def _cipher():
     key = os.environ.get('GATEWAY_ENCRYPTION_KEY', '')
@@ -30,8 +91,100 @@ def decrypt_secret(value):
     try: return _cipher().decrypt(value.encode()).decode()
     except InvalidToken as error: raise ValidationError('Gateway credentials cannot be decrypted. Restore the original encryption key.') from error
 
+def encrypt_config(data):
+    return encrypt_secret(json.dumps(data or {}))
+
+def decrypt_config(connection):
+    if not connection:
+        return {}
+    config = {}
+    if getattr(connection, 'encrypted_config', ''):
+        try:
+            loaded = json.loads(decrypt_secret(connection.encrypted_config))
+            if isinstance(loaded, dict):
+                config.update(loaded)
+        except (ValueError, ValidationError):
+            pass
+    if connection.provider == 'razorpay':
+        if connection.key_id and 'key_id' not in config:
+            config['key_id'] = connection.key_id
+    return config
+
+def get_active_connection(institute):
+    qs = institute.paymentgatewayconnection_set.filter(enabled=True)
+    return qs.filter(is_default=True).first() or qs.first()
+
+def is_connection_ready(connection):
+    if not connection or not connection.enabled:
+        return False
+    if connection.provider == 'razorpay':
+        return bool(connection.key_id and connection.encrypted_key_secret and connection.encrypted_webhook_secret and os.environ.get('GATEWAY_ENCRYPTION_KEY'))
+    spec = PROVIDER_SPECS.get(connection.provider)
+    if not spec:
+        return False
+    if spec['kind'] == 'api' and not os.environ.get('GATEWAY_ENCRYPTION_KEY'):
+        return False
+    cfg = decrypt_config(connection)
+    for f in spec['fields']:
+        if f['required'] and not str(cfg.get(f['name'], '')).strip():
+            return False
+    return True
+
+def build_upi_uri(connection, amount, note):
+    cfg = decrypt_config(connection)
+    upi_id = str(cfg.get('upi_id', '')).strip()
+    payee_name = str(cfg.get('payee_name', '')).strip() or connection.institute.name
+    if not upi_id:
+        raise ValidationError('UPI ID is not configured.')
+    amt = f'{Decimal(amount):.2f}'
+    return f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote(payee_name)}&am={amt}&cu=INR&tn={quote(note[:50])}"
+
 def gateway_ready(connection):
     return bool(connection and connection.provider == 'razorpay' and connection.test_mode and connection.enabled and connection.key_id and connection.encrypted_key_secret and connection.encrypted_webhook_secret and os.environ.get('GATEWAY_ENCRYPTION_KEY'))
+
+def connection_usable_in_runtime(connection, sandbox_enabled):
+    if not is_connection_ready(connection):
+        return False
+    if connection.test_mode and not sandbox_enabled:
+        return False
+    return True
+
+def verify_cashfree_webhook(connection, raw_body, signature, timestamp):
+    cfg = decrypt_config(connection)
+    secret = cfg.get('webhook_secret') or cfg.get('secret_key', '')
+    if not secret or not signature or not timestamp:
+        raise ValidationError('Invalid Cashfree webhook signature.')
+    signed_payload = timestamp.encode() + raw_body
+    expected = base64.b64encode(hmac.new(secret.encode(), signed_payload, hashlib.sha256).digest()).decode()
+    if not hmac.compare_digest(expected, signature):
+        raise ValidationError('Invalid Cashfree webhook signature.')
+    try:
+        payload = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValidationError('Invalid Cashfree webhook payload.') from error
+    if not isinstance(payload, dict):
+        raise ValidationError('Invalid Cashfree webhook payload.')
+    return payload
+
+def verify_phonepe_webhook(connection, raw_body, x_verify):
+    cfg = decrypt_config(connection)
+    salt_key = cfg.get('salt_key', '')
+    salt_index = str(cfg.get('salt_index', '1'))
+    if not salt_key or not x_verify or '###' not in x_verify:
+        raise ValidationError('Invalid PhonePe webhook signature.')
+    try:
+        payload = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValidationError('Invalid PhonePe webhook payload.') from error
+    response_b64 = payload.get('response', '') if isinstance(payload, dict) else ''
+    expected = hashlib.sha256(f'{response_b64}{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
+    if not response_b64 or not hmac.compare_digest(expected, x_verify):
+        raise ValidationError('Invalid PhonePe webhook signature.')
+    try:
+        decoded = json.loads(base64.b64decode(response_b64))
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValidationError('Invalid PhonePe response payload.') from error
+    return decoded
 
 def _request(connection, method, suffix='', payload=None):
     secret = decrypt_secret(connection.encrypted_key_secret)
@@ -95,3 +248,68 @@ def cancel_payment_link(connection, link_id, expected_amount, reference_id):
     result = _request(connection, 'POST', '/' + link_id + '/cancel', payload={})
     paise = int(Decimal(expected_amount) * 100)
     return (result.get('id'), result.get('amount'), result.get('amount_paid'), result.get('currency'), result.get('reference_id')) == (link_id, paise, 0, 'INR', reference_id) and result.get('status') in ('expired', 'cancelled')
+
+def create_checkout(connection, attempt):
+    """Unified checkout link creator across API providers (Razorpay, Cashfree, PhonePe)."""
+    if connection.provider == 'razorpay':
+        return create_payment_link(connection, attempt)
+    cfg = decrypt_config(connection)
+    if connection.provider == 'cashfree':
+        base_url = 'https://sandbox.cashfree.com/pg/links' if connection.test_mode else 'https://api.cashfree.com/pg/links'
+        payload = {
+            'link_id': attempt.token.hex,
+            'link_amount': float(attempt.amount),
+            'link_currency': 'INR',
+            'link_purpose': f'{attempt.invoice.number} · {attempt.invoice.student.code}',
+            'customer_details': {'customer_phone': (attempt.invoice.student.phone or '9999999999')[-10:]},
+            'link_partial_payments': False,
+        }
+        req = Request(
+            base_url,
+            data=json.dumps(payload).encode(),
+            method='POST',
+            headers={
+                'x-client-id': cfg.get('app_id', ''),
+                'x-client-secret': cfg.get('secret_key', ''),
+                'x-api-version': '2023-08-01',
+                'Content-Type': 'application/json',
+            },
+        )
+        try:
+            with urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+            raise ValidationError('Cashfree did not complete the checkout request.') from error
+        link_url = data.get('link_url', '')
+        link_id = data.get('link_id', attempt.token.hex)
+        if not link_url.startswith('https://'):
+            raise ValidationError('Cashfree returned an invalid payment link.')
+        return link_id, link_url
+    if connection.provider == 'phonepe':
+        base_url = 'https://api-preprod.phonepe.com/apis/pg-sandbox/pg/v1/pay' if connection.test_mode else 'https://api.phonepe.com/apis/hermes/pg/v1/pay'
+        body_dict = {
+            'merchantId': cfg.get('merchant_id', ''),
+            'merchantTransactionId': attempt.token.hex,
+            'amount': int(attempt.amount * 100),
+            'redirectMode': 'REDIRECT',
+            'paymentInstrument': {'type': 'PAY_PAGE'},
+        }
+        encoded = base64.b64encode(json.dumps(body_dict).encode()).decode()
+        checksum_raw = f'{encoded}/pg/v1/pay{cfg.get("salt_key", "")}'
+        checksum = hashlib.sha256(checksum_raw.encode()).hexdigest() + f'###{cfg.get("salt_index", "1")}'
+        req = Request(
+            base_url,
+            data=json.dumps({'request': encoded}).encode(),
+            method='POST',
+            headers={'Content-Type': 'application/json', 'X-VERIFY': checksum},
+        )
+        try:
+            with urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+            raise ValidationError('PhonePe PG did not complete the checkout request.') from error
+        url = ((data.get('data') or {}).get('instrumentResponse') or {}).get('redirectInfo', {}).get('url', '')
+        if not url.startswith('https://'):
+            raise ValidationError('PhonePe PG returned an invalid redirect URL.')
+        return attempt.token.hex, url
+    raise ValidationError('Selected payment provider does not support hosted API checkout links.')

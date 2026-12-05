@@ -1,0 +1,23 @@
+# Production deployment for CentreDesk with external managed PostgreSQL (Aiven)
+# Usage: docker compose -f deploy/compose.prod.yaml up -d --build
+services:
+  web:
+    build: ..
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    ports:
+      - "127.0.0.1:8000:8000"
+    command:
+      - sh
+      - -c
+      - >
+        python manage.py migrate --noinput &&
+        python manage.py createcachetable &&
+        python manage.py collectstatic --noinput &&
+        gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --max-requests 500 --max-requests-jitter 50 --timeout 30 --access-logfile - --error-logfile -
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3

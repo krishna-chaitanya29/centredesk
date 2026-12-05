@@ -181,10 +181,10 @@ class AppTests(TestCase):
             self.assertEqual(self.client.get(self.url('add',kind=kind)).status_code,200)
         self.assertEqual(self.client.get(self.url('invoice',pk=self.invoice.pk)).status_code,200)
     def test_responsive_records_and_public_header_privacy(self):
-        people=self.client.get(self.url('people'))
+        people=self.client.get(self.url('people'), {'show': '1'})
         self.assertContains(people,'class="compact-records people-compact"')
         self.assertContains(people,'Details and history')
-        schedule=self.client.get(self.url('schedule'))
+        schedule=self.client.get(self.url('schedule'), {'when': 'all'})
         self.assertContains(schedule,'class="compact-records schedule-compact"')
         self.assertContains(schedule,'No sessions scheduled')
         portal=self.client.get(reverse('payment_portal',kwargs={'slug':'alpha'}))
@@ -431,7 +431,7 @@ class AppTests(TestCase):
         p.refresh_from_db(); self.assertFalse(p.active); self.assertEqual(p.name,'Updated')
         self.assertEqual(AuditEvent.objects.filter(object_type='Person',object_id=str(p.pk)).count(),2)
         self.assertEqual(list(p.status_events.values_list('active', flat=True)), [False, True])
-        self.assertContains(self.client.get(self.url('people')), 'History')
+        self.assertContains(self.client.get(self.url('people'), {'show': '1'}), 'History')
     def test_person_prefix_guardian_fee_and_aadhaar_last4(self):
         base={'kind':'student','guardian':'Mother','joined_on':str(self.today),'active':'on','code_prefix':'BG','standard_fee':'1250.00','school_roll_number':'COL-7','aadhaar_last4':'1234'}
         self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'One',**base}).status_code,302)
@@ -526,7 +526,7 @@ class AppTests(TestCase):
         batch_page=self.client.get(self.url('batches'))
         self.assertContains(batch_page,'Teachers today')
         self.assertContains(batch_page,'Excused')
-        schedule=self.client.get(self.url('schedule'))
+        schedule=self.client.get(self.url('schedule'), {'when': 'all'})
         self.assertContains(schedule,'Assigned teachers')
         self.assertContains(schedule,'Excused')
     def test_photo_capture_is_compressed_and_two_sources_rejected(self):
@@ -603,7 +603,7 @@ class AppTests(TestCase):
                 a=dict(attrs)
                 if tag=='input' and a.get('type')=='hidden' and a.get('name') in ['date','kind','batch']:
                     self.values[a['name']]=a.get('value','')
-        parser=HiddenInputs(); parser.feed(self.client.get(self.url('attendance')).content.decode())
+        parser=HiddenInputs(); parser.feed(self.client.get(self.url('attendance'), {'show': '1'}).content.decode())
         self.assertEqual(parser.values['date'],str(self.today))
         parser.values[f'status_{self.student.pk}']='present'
         self.client.post(self.url('attendance'),parser.values)
@@ -668,10 +668,10 @@ class AppTests(TestCase):
         self.assertEqual(response.json()['columns'],4)
         self.assertTrue(response.json()['show_school_roll'])
         self.assertFalse(response.json()['show_phone'])
-        self.assertContains(self.client.get(self.url('attendance')),'data-layout="grid"')
+        self.assertContains(self.client.get(self.url('attendance'), {'show': '1'}),'data-layout="grid"')
         self.assertEqual(AttendanceDisplayPreference.objects.count(),1)
         self.client.force_login(self.users['teacher'])
-        self.assertContains(self.client.get(self.url('attendance')),'data-layout="list"')
+        self.assertContains(self.client.get(self.url('attendance'), {'show': '1'}),'data-layout="list"')
         self.client.force_login(self.users['owner'])
         self.assertEqual(self.client.post(view_url,{'action':'reset','date':str(self.today)},HTTP_X_REQUESTED_WITH='XMLHttpRequest').json()['layout'],'list')
         self.assertFalse(AttendanceDisplayPreference.objects.exists())
@@ -684,7 +684,7 @@ class AppTests(TestCase):
         from PIL import Image
         image=BytesIO(); Image.new('RGB',(12,12),'red').save(image,format='JPEG')
         self.student.photo_jpeg=image.getvalue(); self.student.save(update_fields=['photo_jpeg'])
-        page=self.client.get(self.url('attendance'))
+        page=self.client.get(self.url('attendance'), {'show': '1'})
         self.assertContains(page,'data-status-choice="present"')
         self.assertContains(page,'id="mark-absent"')
         self.assertContains(page,'data-status="unmarked"')
@@ -1051,6 +1051,207 @@ class AppTests(TestCase):
         User.objects.create_superuser('super_op', 's@example.com', 'SuperPass!2026')
         r_super = self.client.post(reverse('platform_login'), {'username': 'super_op', 'password': 'SuperPass!2026'})
         self.assertRedirects(r_super, reverse('platform'))
+
+    def test_people_phone_guardian_search_status_filter_and_fee_link(self):
+        self.student.phone = '+919876543210'
+        self.student.guardian = 'Ramesh Sharma'
+        self.student.save(update_fields=['phone', 'guardian'])
+        inactive_s = Person.objects.create(institute=self.t, name='Former Student', code='S99', kind='student', active=False)
+        self.client.force_login(self.users['owner'])
+        by_phone = self.client.get(self.url('people'), {'q': '9876543210'})
+        self.assertContains(by_phone, 'Alice')
+        self.assertContains(by_phone, reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+        by_guardian = self.client.get(self.url('people'), {'q': 'Ramesh'})
+        self.assertContains(by_guardian, 'Alice')
+        only_inactive = self.client.get(self.url('people'), {'status': 'inactive'})
+        self.assertContains(only_inactive, inactive_s.name)
+        self.assertNotContains(only_inactive, 'Alice')
+
+    def test_fees_bulk_generate_due_invoices_for_active_schedules(self):
+        start = self.today.replace(day=1)
+        s2 = Person.objects.create(institute=self.t, name='Bob', code='S2', kind='student')
+        BillingSchedule.objects.create(institute=self.t, student=self.student, amount=Decimal('1200'), interval_months=1, starts_on=start, due_day=5)
+        BillingSchedule.objects.create(institute=self.t, student=s2, amount=Decimal('1500'), interval_months=1, starts_on=start, due_day=5)
+        self.client.force_login(self.users['accountant'])
+        page = self.client.get(self.url('fees'))
+        self.assertContains(page, '2 active schedule(s)')
+        self.assertContains(page, 'Generate due fees')
+        res = self.client.post(self.url('fees'), {'action': 'generate_due_all'})
+        self.assertRedirects(res, self.url('fees'))
+        self.assertEqual(Invoice.objects.filter(institute=self.t, billing_schedule__isnull=False).count(), 2)
+
+    def test_schedule_filters_and_attendance_quick_link(self):
+        now = timezone.now()
+        past_s = ClassSession.objects.create(institute=self.t, batch=self.batch, starts_at=now - timedelta(days=2, hours=1), ends_at=now - timedelta(days=2), room='R1')
+        future_s = ClassSession.objects.create(institute=self.t, batch=self.batch, starts_at=now + timedelta(days=1), ends_at=now + timedelta(days=1, hours=1), room='R2')
+        self.client.force_login(self.users['teacher'])
+        upcoming = self.client.get(self.url('schedule'), {'when': 'upcoming'})
+        self.assertContains(upcoming, 'R2')
+        self.assertNotContains(upcoming, 'R1')
+        self.assertContains(upcoming, f"batch={self.batch.pk}&amp;kind=student")
+        past = self.client.get(self.url('schedule'), {'when': 'past'})
+        self.assertContains(past, 'R1')
+        self.assertNotContains(past, 'R2')
+
+    def test_fees_quick_collect_batch_filter_and_whatsapp_reminder(self):
+        self.student.phone = '+919876543210'
+        self.student.save(update_fields=['phone'])
+        Enrollment.objects.create(institute=self.t, batch=self.batch, student=self.student)
+        s2 = Person.objects.create(institute=self.t, name='Bob', code='S2', kind='student')
+        inv2 = Invoice.objects.create(institute=self.t, student=s2, description='Lab fee', amount=Decimal('500'), due_date=self.today)
+        self.client.force_login(self.users['accountant'])
+        search_resp = self.client.get(self.url('fees'), {'student': 'Alice'})
+        self.assertContains(search_resp, self.url('invoice', pk=self.invoice.pk))
+        self.assertNotContains(search_resp, self.invoice.number)
+        due_resp = self.client.get(self.url('fees'), {'show_due': '1'})
+        self.assertContains(due_resp, 'Due &amp; overdue queue (2)')
+        filtered = self.client.get(self.url('fees'), {'batch': str(self.batch.pk)})
+        self.assertEqual([i.pk for i in filtered.context['rows']], [self.invoice.pk])
+        self.assertNotIn(inv2.pk, [i.pk for i in filtered.context['rows']])
+        sf_resp = self.client.get(self.url('student_fees', pk=self.student.pk))
+        self.assertContains(sf_resp, 'https://wa.me/919876543210?text=')
+        inv_resp = self.client.get(self.url('invoice', pk=self.invoice.pk))
+        self.assertContains(inv_resp, 'https://wa.me/919876543210?text=')
+
+    def test_student_fees_collect_selected_months_and_waive_skipped_month(self):
+        oct_inv = self.invoice
+        nov_inv = Invoice.objects.create(institute=self.t, student=self.student, description='Tuition · Nov', amount=Decimal('1000'), due_date=self.today)
+        dec_inv = Invoice.objects.create(institute=self.t, student=self.student, description='Tuition · Dec', amount=Decimal('1000'), due_date=self.today)
+        self.client.force_login(self.users['accountant'])
+        res = self.client.post(self.url('student_fees', pk=self.student.pk), {
+            'action': 'collect_selected',
+            'invoice_ids': [str(oct_inv.pk), str(dec_inv.pk)],
+            'method': 'cash',
+            'reference': '',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        self.assertRedirects(res, self.url('student_fees', pk=self.student.pk))
+        oct_inv.refresh_from_db(); nov_inv.refresh_from_db(); dec_inv.refresh_from_db()
+        self.assertEqual(oct_inv.balance, Decimal('0'))
+        self.assertEqual(dec_inv.balance, Decimal('0'))
+        self.assertEqual(nov_inv.balance, Decimal('1000'))
+        waive_res = self.client.post(self.url('student_fees', pk=self.student.pk), {
+            'action': 'waive_invoice',
+            'invoice_id': str(nov_inv.pk),
+            'reason': 'Did not attend November',
+        })
+        self.assertRedirects(waive_res, self.url('student_fees', pk=self.student.pk))
+        nov_inv.refresh_from_db()
+        self.assertTrue(nov_inv.waived)
+        self.assertEqual(nov_inv.state, 'Waived')
+        self.assertEqual(nov_inv.balance, Decimal('0'))
+
+    def test_on_demand_defaults_hide_full_lists_until_requested(self):
+        now = timezone.now()
+        ClassSession.objects.create(institute=self.t, batch=self.batch, starts_at=now - timedelta(days=3), ends_at=now - timedelta(days=2), room='ExpiredRoom')
+        self.client.force_login(self.users['owner'])
+        p_default = self.client.get(self.url('people'))
+        self.assertNotContains(p_default, 'Alice')
+        self.assertContains(p_default, 'Show all people')
+        a_default = self.client.get(self.url('attendance'))
+        self.assertNotContains(a_default, f'status_{self.student.pk}')
+        self.assertContains(a_default, 'Show all students')
+        s_default = self.client.get(self.url('schedule'))
+        self.assertNotContains(s_default, 'ExpiredRoom')
+        self.assertContains(s_default, 'View past schedule')
+        f_default = self.client.get(self.url('fees'))
+        self.assertNotContains(f_default, self.invoice.number)
+        self.assertContains(f_default, 'Show all invoices')
+
+    def test_multi_provider_gateway_setup_and_upi_direct_qr_utr(self):
+        self.student.phone = '+919876543210'
+        self.student.save(update_fields=['phone'])
+        self.client.force_login(self.users['owner'])
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            cf_res = self.client.post(self.url('gateway_settings'), {
+                'provider': 'cashfree',
+                'cfg_app_id': 'CF123',
+                'cfg_secret_key': 'cfsk_test',
+                'enabled': 'on',
+                'test_mode': 'on',
+                'is_default': 'on',
+            })
+            self.assertRedirects(cf_res, self.url('gateway_settings') + '?provider=cashfree')
+            upi_res = self.client.post(self.url('gateway_settings'), {
+                'provider': 'upi_direct',
+                'cfg_upi_id': 'alpha@icici',
+                'cfg_payee_name': 'Alpha Academy',
+                'enabled': 'on',
+                'is_default': 'on',
+            })
+            self.assertRedirects(upi_res, self.url('gateway_settings') + '?provider=upi_direct')
+            qr_resp = self.client.get(self.url('office_upi_qr', pk=self.invoice.pk))
+            self.assertEqual(qr_resp.status_code, 200)
+            self.assertEqual(qr_resp['Content-Type'], 'image/svg+xml')
+            # Public parent portal UTR submission
+            self.client.logout()
+            self.client.post(reverse('public_fee_profile', kwargs={'slug': self.t.slug, 'pk': self.student.pk}), {'phone': '9876543210'})
+            pub_profile = self.client.get(reverse('public_fee_profile', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+            self.assertContains(pub_profile, 'alpha@icici')
+            utr_res = self.client.post(reverse('public_fee_profile', kwargs={'slug': self.t.slug, 'pk': self.student.pk}), {
+                'action': 'submit_utr',
+                'invoice_id': str(self.invoice.pk),
+                'utr': 'UTR123456789012',
+            })
+            self.assertRedirects(utr_res, reverse('public_fee_profile', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+            p = Payment.objects.get(invoice=self.invoice, reference='UTR123456789012')
+            self.assertEqual(p.status, 'pending_confirmation')
+
+    @override_settings(SANDBOX_ENABLED=False)
+    def test_live_gateway_allowed_while_test_gateway_blocked_in_production(self):
+        from .online_gateway import connection_usable_in_runtime
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            test_conn = PaymentGatewayConnection(institute=self.t, provider='razorpay', key_id='rzp_test_1', encrypted_key_secret=encrypt_secret('s'), encrypted_webhook_secret=encrypt_secret('w'), enabled=True, test_mode=True)
+            live_conn = PaymentGatewayConnection(institute=self.t, provider='cashfree', encrypted_config=encrypt_secret('{"app_id":"CF1","secret_key":"S1"}'), enabled=True, test_mode=False)
+            self.assertFalse(connection_usable_in_runtime(test_conn, sandbox_enabled=False))
+            self.assertTrue(connection_usable_in_runtime(live_conn, sandbox_enabled=False))
+
+    def test_public_landing_page_90_day_signup_and_superadmin_auto_granted_badge(self):
+        self.client.logout()
+        landing = self.client.get(reverse('home'))
+        self.assertEqual(landing.status_code, 200)
+        self.assertContains(landing, 'First 3 months free')
+        self.assertContains(landing, 'id="demo-cinema"')
+        reg = self.client.post(reverse('signup'), {
+            'username': 'myacademy_owner',
+            'email': 'owner@myacademy.in',
+            'institute_name': 'My Academy',
+            'password1': 'StrongPass!2026',
+            'password2': 'StrongPass!2026',
+        })
+        self.assertEqual(reg.status_code, 302)
+        inst = Institute.objects.get(name='My Academy')
+        sub = inst.subscription
+        self.assertEqual(sub.valid_until, self.today + timedelta(days=90))
+        self.assertIn('Auto-granted', sub.offered_note)
+        # Authenticated user on / sees workspaces
+        ws = self.client.get(reverse('home'))
+        self.assertContains(ws, 'My Academy')
+        # Superadmin sees the auto-granted badge on /platform/
+        su = User.objects.create_superuser('super_landing', 'su@example.com', 'SuperPass!2026')
+        self.client.force_login(su)
+        plat = self.client.get(reverse('platform'))
+        self.assertContains(plat, 'Auto-granted by system: First 3 months free')
+        # Superadmin edits official site content & trial days
+        edit_res = self.client.post(reverse('platform_site_edit'), {
+            'announcement_bar': 'New Year Offer',
+            'hero_badge': '60 Days Free',
+            'hero_title': 'Custom Hero Title',
+            'hero_subtitle': 'Custom subtitle text',
+            'primary_cta_label': 'Join Free',
+            'secondary_cta_label': 'Watch Demo',
+            'demo_video_url': 'https://example.com/demo.mp4',
+            'free_trial_days': '60',
+            'offer_title': 'Get 60 Days Free',
+            'offer_subtitle': 'Register now',
+            'show_demo_section': 'on',
+            'show_faq_section': 'on',
+        })
+        self.assertRedirects(edit_res, reverse('platform_site_edit'))
+        self.client.logout()
+        updated_landing = self.client.get(reverse('home'))
+        self.assertContains(updated_landing, 'Custom Hero Title')
+        self.assertContains(updated_landing, 'https://example.com/demo.mp4')
 
 @override_settings(DEBUG=True)
 class DemoTests(TestCase):
