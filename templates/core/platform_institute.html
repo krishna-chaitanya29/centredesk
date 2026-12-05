@@ -31,6 +31,9 @@
   <section class="panel platform-integration-panel">
     <h2>Operational &amp; integration details</h2>
     <dl class="details">
+      <div><dt>Admin / owner name</dt><dd>{{ inst.admin_name|default:'Not recorded' }}</dd></div>
+      <div><dt>Contact phone</dt><dd>{{ inst.contact_phone|default:'Not recorded' }}</dd></div>
+      <div><dt>Institute address</dt><dd>{{ inst.address|default:'Not recorded' }}</dd></div>
       <div><dt>Total people</dt><dd>{{ counts.total_people }} ({{ counts.active_students }} active students, {{ counts.teachers }} teachers, {{ counts.staff }} staff)</dd></div>
       <div><dt>Batches</dt><dd>{{ counts.batches_active }} active · {{ counts.batches_inactive }} inactive</dd></div>
       <div><dt>Scheduled sessions</dt><dd>{{ counts.sessions }}</dd></div>

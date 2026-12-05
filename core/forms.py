@@ -5,21 +5,29 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute
 
 class InstituteForm(forms.Form):
-    institute_name = forms.CharField(max_length=120)
+    institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
+    admin_name = forms.CharField(max_length=120, label='Owner / admin full name')
+    contact_phone = forms.RegexField(r'^\+?[0-9][0-9 ()-]{7,23}$', max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': 'Enter a valid phone number.'})
+    address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
 
 class SignupForm(UserCreationForm):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
+    admin_name = forms.CharField(max_length=120, label='Owner / admin full name')
+    contact_phone = forms.RegexField(r'^\+?[0-9][0-9 ()-]{7,23}$', max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': 'Enter a valid phone number.'})
+    address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
     email = forms.EmailField(required=True, label='Owner email address')
     class Meta:
         model = User
-        fields = ['username', 'email', 'institute_name', 'password1', 'password2']
+        fields = ['username', 'email', 'admin_name', 'contact_phone', 'institute_name', 'address', 'password1', 'password2']
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['username'].help_text = 'Choose your desired login username.'
         self.fields['institute_name'].widget.attrs['placeholder'] = 'e.g. BrightPath Academy'
+        self.fields['contact_phone'].widget.attrs['placeholder'] = '+91 98765 43210'
+        self.fields['address'].widget.attrs['placeholder'] = 'Street, area, city, state'
 
 class TenantForm(forms.ModelForm):
     def __init__(self, *args, tenant, **kwargs):
@@ -341,3 +349,16 @@ class OfficialSiteConfigForm(forms.ModelForm):
             'hero_subtitle': forms.Textarea(attrs={'rows': 3}),
             'offer_subtitle': forms.Textarea(attrs={'rows': 3}),
         }
+
+class PlatformAlertForm(forms.ModelForm):
+    target_institutes = forms.ModelMultipleChoiceField(
+        queryset=Institute.objects.order_by('name'),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label='Selected institutes (used when "Target all institutes" is unchecked)',
+    )
+    class Meta:
+        model = PlatformAlert
+        fields = ['title', 'message', 'level', 'target_all', 'target_institutes', 'active']
+        labels = {'target_all': 'Show to all institutes & users'}
+        widgets = {'message': forms.Textarea(attrs={'rows': 3})}

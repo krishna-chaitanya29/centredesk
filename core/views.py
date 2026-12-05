@@ -27,8 +27,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
 from .access import tenant_view
 from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
@@ -188,6 +188,34 @@ def platform_site_edit(request):
         messages.success(request, 'Official landing page settings saved and published live.')
         return redirect('platform_site_edit')
     return render(request, 'core/platform_site_edit.html', {'title': 'Official landing page', 'form': form, 'site': site})
+
+@login_required(login_url='/platform/login/')
+def platform_alerts(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    form = PlatformAlertForm(request.POST if (request.method == 'POST' and request.POST.get('action') == 'create') else None)
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'create' and form.is_valid():
+            obj = form.save(commit=False)
+            obj.created_by = request.user
+            obj.save()
+            form.save_m2m()
+            messages.success(request, f'Alert "{obj.title}" published.')
+            return redirect('platform_alerts')
+        elif action == 'toggle':
+            alert = get_object_or_404(PlatformAlert, pk=request.POST.get('alert_id'))
+            alert.active = not alert.active
+            alert.save(update_fields=['active'])
+            messages.success(request, f'Alert "{alert.title}" {"activated" if alert.active else "paused"}.')
+            return redirect('platform_alerts')
+        elif action == 'delete':
+            alert = get_object_or_404(PlatformAlert, pk=request.POST.get('alert_id'))
+            alert.delete()
+            messages.success(request, 'Alert deleted.')
+            return redirect('platform_alerts')
+    alerts = list(PlatformAlert.objects.prefetch_related('target_institutes').select_related('created_by'))
+    return render(request, 'core/platform_alerts.html', {'title': 'Broadcast alerts', 'form': form, 'alerts': alerts})
 
 def home(request):
     if not request.user.is_authenticated:
@@ -352,7 +380,13 @@ def signup(request):
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
             user = request.user if request.user.is_authenticated else form.save()
-            tenant = Institute.objects.create(name=form.cleaned_data['institute_name'], slug=f'{slugify(form.cleaned_data["institute_name"])[:40] or "institute"}-{uuid.uuid4().hex[:8]}')
+            tenant = Institute.objects.create(
+                name=form.cleaned_data['institute_name'],
+                slug=f'{slugify(form.cleaned_data["institute_name"])[:40] or "institute"}-{uuid.uuid4().hex[:8]}',
+                admin_name=form.cleaned_data.get('admin_name', ''),
+                contact_phone=form.cleaned_data.get('contact_phone', ''),
+                address=form.cleaned_data.get('address', ''),
+            )
             Membership.objects.create(user=user, institute=tenant, role='owner')
             note = 'Auto-granted by system: First 3 months free' if days == 90 else f'Auto-granted by system: First {days} days free'
             Subscription.objects.create(

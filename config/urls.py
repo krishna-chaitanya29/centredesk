@@ -24,6 +24,7 @@ urlpatterns = [
     path('platform/login/', views.PlatformLoginView.as_view(), name='platform_login'),
     path('platform/', views.platform, name='platform'),
     path('platform/site/', views.platform_site_edit, name='platform_site_edit'),
+    path('platform/alerts/', views.platform_alerts, name='platform_alerts'),
     path('platform/pages/', views.platform_pages, name='platform_pages'),
     path('platform/pages/<slug:page>/', views.platform_page_edit, name='platform_page_edit'),
     path('platform/institute/<int:pk>/', views.platform_institute_detail, name='platform_institute_detail'),

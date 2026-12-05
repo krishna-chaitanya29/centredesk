@@ -1,0 +1,45 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Broadcast alerts</h1>
+    <p class="muted">Show important announcements or maintenance notices to all CentreDesk users or only selected institutes.</p>
+  </div>
+  <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel platform-provision-panel">
+    <h2>Create new alert</h2>
+    <form method="post" class="stack-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      {% include 'core/form_fields.html' %}
+      <button class="button full">Publish alert</button>
+    </form>
+  </section>
+
+  <section class="panel platform-activity-panel">
+    <h2>Existing alerts ({{ alerts|length }})</h2>
+    <div class="compact-records" style="display:grid;gap:10px;">
+      {% for a in alerts %}
+      <article class="compact-record">
+        <div class="compact-record-heading">
+          <div>
+            <strong>{{ a.title }}</strong>
+            <small>{{ a.get_level_display }} · {% if a.target_all %}All institutes{% else %}Selected: {% for i in a.target_institutes.all %}{{ i.name }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</small>
+          </div>
+          <span class="badge {% if a.active %}success{% else %}neutral{% endif %}">{% if a.active %}Active{% else %}Paused{% endif %}</span>
+        </div>
+        <p class="compact-record-meta">{{ a.message }}</p>
+        <div class="actions">
+          <form method="post">{% csrf_token %}<input type="hidden" name="action" value="toggle"><input type="hidden" name="alert_id" value="{{ a.pk }}"><button class="button secondary">{% if a.active %}Pause{% else %}Activate{% endif %}</button></form>
+          <form method="post" data-confirm="Delete this alert?">{% csrf_token %}<input type="hidden" name="action" value="delete"><input type="hidden" name="alert_id" value="{{ a.pk }}"><button class="text-button danger">Delete</button></form>
+        </div>
+      </article>
+      {% empty %}
+      <p class="muted">No alerts created yet.</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

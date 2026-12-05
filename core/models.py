@@ -11,6 +11,9 @@ class Institute(models.Model):
     name = models.CharField(max_length=120)
     slug = models.SlugField(unique=True)
     person_code_prefix = models.CharField(max_length=8, default='CD')
+    admin_name = models.CharField(max_length=120, blank=True, default='')
+    contact_phone = models.CharField(max_length=24, blank=True, default='')
+    address = models.CharField(max_length=300, blank=True, default='')
     require_admin_payment_confirmation = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.name
@@ -49,6 +52,24 @@ class OfficialSiteConfig(models.Model):
     def get_solo(cls):
         obj = cls.objects.first()
         return obj if obj else cls()
+
+class PlatformAlert(models.Model):
+    """Superadmin broadcast alerts shown to all users or selected institutes."""
+    LEVELS = [('info', 'Info'), ('success', 'Success'), ('warning', 'Warning'), ('error', 'Urgent')]
+    title = models.CharField(max_length=120)
+    message = models.TextField(max_length=1000)
+    level = models.CharField(max_length=12, choices=LEVELS, default='info')
+    target_all = models.BooleanField(default=True)
+    target_institutes = models.ManyToManyField(Institute, blank=True, related_name='platform_alerts')
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return self.title
 
 class Membership(models.Model):
     ROLES = [('owner', 'Owner'), ('manager', 'Manager'), ('teacher', 'Teacher'), ('accountant', 'Accountant'), ('viewer', 'Viewer')]

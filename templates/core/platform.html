@@ -11,7 +11,8 @@
   <a href="{% url 'platform_site_edit' %}"><span aria-hidden="true">02</span><strong>Official site</strong><small>Hero, demo &amp; offer</small></a>
   <a href="{% url 'platform_pages' %}"><span aria-hidden="true">03</span><strong>Public pages</strong><small>Terms, privacy, contact</small></a>
   <a href="#platform-provision"><span aria-hidden="true">04</span><strong>Provision</strong><small>New centre or branch</small></a>
-  <a href="#platform-reset"><span aria-hidden="true">05</span><strong>Access</strong><small>Reset a login</small></a>
+  <a href="{% url 'platform_alerts' %}"><span aria-hidden="true">05</span><strong>Alerts</strong><small>Broadcast to users</small></a>
+  <a href="#platform-reset"><span aria-hidden="true">06</span><strong>Access</strong><small>Reset a login</small></a>
 </nav>
 
 <section class="panel spaced platform-institutes" id="platform-institutes">
@@ -23,7 +24,7 @@
         {% for row in rows %}
         {% with inst=row.institute sub=row.institute.subscription %}
         <tr>
-          <td><strong><a href="{% url 'platform_institute_detail' inst.pk %}">{{ inst.name }}</a></strong><small>/i/{{ inst.slug }}/ · /pay/{{ inst.slug }}/</small></td>
+          <td><strong><a href="{% url 'platform_institute_detail' inst.pk %}">{{ inst.name }}</a></strong><small>/i/{{ inst.slug }}/ · /pay/{{ inst.slug }}/</small>{% if inst.admin_name or inst.contact_phone %}<small>{{ inst.admin_name }}{% if inst.contact_phone %} · {{ inst.contact_phone }}{% endif %}</small>{% endif %}{% if inst.address %}<small class="muted">{{ inst.address }}</small>{% endif %}</td>
           <td>{% for u in row.owners %}{{ u }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}<small>{{ row.team_count }} login(s)</small></td>
           <td>{{ row.active_students }} / {{ sub.student_limit }} active students<small>{{ row.total_people }} total people · {{ row.photo_kb }} KB photos</small></td>
           <td><span class="badge {% if not sub.writable %}warning{% endif %}">{{ sub.get_status_display }}</span><small>{{ sub.get_plan_display }} · until {{ sub.valid_until|date:'d M Y' }}</small>{% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}</td>
@@ -49,6 +50,7 @@
     {% for row in rows %}{% with inst=row.institute sub=row.institute.subscription %}
     <article class="platform-institute-record">
       <div class="platform-institute-head"><div><strong>{{ inst.name }}</strong><small>/i/{{ inst.slug }}/</small></div><span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span></div>
+      {% if inst.admin_name or inst.contact_phone or inst.address %}<p><small>{% if inst.admin_name %}{{ inst.admin_name }}{% endif %}{% if inst.contact_phone %} · {{ inst.contact_phone }}{% endif %}{% if inst.address %} · {{ inst.address }}{% endif %}</small></p>{% endif %}
       <p><strong>{{ row.active_students }} / {{ sub.student_limit }}</strong> active students <span aria-hidden="true">·</span> {{ row.team_count }} logins</p>
       <small>{{ sub.get_plan_display }} · through {{ sub.valid_until|date:'d M Y' }}</small>
       {% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}

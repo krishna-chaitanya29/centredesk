@@ -775,7 +775,7 @@ class AppTests(TestCase):
         p=Payment.objects.create(institute=self.other,invoice=self.foreign_invoice,amount=10,method='cash',recorded_by=u)
         self.assertEqual(self.client.get(self.url('receipt',pk=p.pk)).status_code,404)
     def test_signed_in_owner_can_create_second_institute(self):
-        r=self.client.post(reverse('signup'),{'institute_name':'Second Centre'})
+        r=self.client.post(reverse('signup'),{'institute_name':'Second Centre','admin_name':'Owner Two','contact_phone':'+919876543211','address':'Main Road, City'})
         self.assertEqual(r.status_code,302)
         self.assertEqual(Membership.objects.filter(user=self.users['owner']).count(),2)
         self.assertEqual(int(self.client.session['_auth_user_id']),self.users['owner'].pk)
@@ -784,7 +784,7 @@ class AppTests(TestCase):
         self.foreign.refresh_from_db(); self.assertEqual(self.foreign.institute,self.other)
     def test_signup_creates_trial_and_owner(self):
         self.client.logout()
-        r=self.client.post(reverse('signup'),{'username':'founder','email':'f@example.test','institute_name':'New Centre','password1':'FounderSafe!2026','password2':'FounderSafe!2026'})
+        r=self.client.post(reverse('signup'),{'username':'founder','email':'f@example.test','admin_name':'Founder Name','contact_phone':'+919876543212','institute_name':'New Centre','address':'Park Street','password1':'FounderSafe!2026','password2':'FounderSafe!2026'})
         self.assertEqual(r.status_code,302)
         m=Membership.objects.get(user__username='founder'); self.assertEqual(m.role,'owner'); self.assertTrue(m.institute.subscription.writable)
     def test_password_pages_and_console_reset(self):
@@ -1215,12 +1215,18 @@ class AppTests(TestCase):
         reg = self.client.post(reverse('signup'), {
             'username': 'myacademy_owner',
             'email': 'owner@myacademy.in',
+            'admin_name': 'Rahul Verma',
+            'contact_phone': '+91 98765 43210',
             'institute_name': 'My Academy',
+            'address': '12 MG Road, Hyderabad',
             'password1': 'StrongPass!2026',
             'password2': 'StrongPass!2026',
         })
         self.assertEqual(reg.status_code, 302)
         inst = Institute.objects.get(name='My Academy')
+        self.assertEqual(inst.admin_name, 'Rahul Verma')
+        self.assertEqual(inst.contact_phone, '+91 98765 43210')
+        self.assertEqual(inst.address, '12 MG Road, Hyderabad')
         sub = inst.subscription
         self.assertEqual(sub.valid_until, self.today + timedelta(days=90))
         self.assertIn('Auto-granted', sub.offered_note)
@@ -1232,6 +1238,26 @@ class AppTests(TestCase):
         self.client.force_login(su)
         plat = self.client.get(reverse('platform'))
         self.assertContains(plat, 'Auto-granted by system: First 3 months free')
+        self.assertContains(plat, 'Rahul Verma')
+        self.assertContains(plat, '+91 98765 43210')
+        # Superadmin creates global alert and targeted alert
+        self.client.post(reverse('platform_alerts'), {
+            'action': 'create', 'title': 'Global Notice', 'message': 'Maintenance at 11 PM',
+            'level': 'info', 'target_all': 'on', 'active': 'on',
+        }, follow=True)
+        self.client.post(reverse('platform_alerts'), {
+            'action': 'create', 'title': 'Only MyAcademy', 'message': 'Welcome Rahul',
+            'level': 'success', 'target_institutes': [str(inst.pk)], 'active': 'on',
+        }, follow=True)
+        self.client.force_login(self.users['owner'])
+        alpha_dash = self.client.get(self.url('dashboard'))
+        self.assertContains(alpha_dash, 'Global Notice')
+        self.assertNotContains(alpha_dash, 'Only MyAcademy')
+        self.client.force_login(User.objects.get(username='myacademy_owner'))
+        my_dash = self.client.get(reverse('dashboard', kwargs={'slug': inst.slug}))
+        self.assertContains(my_dash, 'Global Notice')
+        self.assertContains(my_dash, 'Only MyAcademy')
+        self.client.force_login(su)
         # Superadmin edits official site content & trial days
         edit_res = self.client.post(reverse('platform_site_edit'), {
             'announcement_bar': 'New Year Offer',
