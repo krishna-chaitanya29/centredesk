@@ -1325,3 +1325,104 @@ class PostgreSQLConcurrencyTests(TransactionTestCase):
         results=self.run_parallel('1000',[key,key])
         self.assertEqual(results[0],results[1]); self.assertNotEqual(results[0],'rejected')
         self.assertEqual(Payment.objects.count(),1)
+
+class QaAuditRegressionTests(TestCase):
+    def setUp(self):
+        self.t = Institute.objects.create(name='QA Academy', slug='qa-academy')
+        Subscription.objects.create(institute=self.t, valid_until=timezone.localdate() + timedelta(days=30))
+        self.owner = User.objects.create_user('qa_owner', password='Password123!')
+        Membership.objects.create(institute=self.t, user=self.owner, role='owner')
+        self.teacher = Person.objects.create(institute=self.t, name='Teacher One', code='QA001', kind='teacher', phone='+919876543210')
+        self.student = Person.objects.create(institute=self.t, name='Student One', code='QA002', kind='student', guardian='Guardian One', phone='+919876543211', standard_fee=Decimal('3500.00'))
+        self.batch_a = Batch.objects.create(institute=self.t, name='Batch A', teacher=self.teacher)
+        self.batch_b = Batch.objects.create(institute=self.t, name='Batch B', teacher=self.teacher)
+        Enrollment.objects.create(institute=self.t, student=self.student, batch=self.batch_a)
+
+    @override_settings(DEBUG=False)
+    def test_404_hides_urlconf_when_debug_false(self):
+        res = self.client.get('/nonexistent-settings-page/')
+        self.assertEqual(res.status_code, 404)
+        self.assertNotContains(res, 'Using the URLconf defined in', status_code=404)
+
+    def test_waived_invoice_excluded_from_batch_billed_and_copy(self):
+        inv_paid = Invoice.objects.create(institute=self.t, student=self.student, description='Fee 1', amount=Decimal('4500.00'), due_date=timezone.localdate())
+        Payment.objects.create(institute=self.t, invoice=inv_paid, amount=Decimal('4500.00'), method='cash', status='confirmed', recorded_by=self.owner)
+        inv_open = Invoice.objects.create(institute=self.t, student=self.student, description='Fee 2', amount=Decimal('3500.00'), due_date=timezone.localdate())
+        inv_waived = Invoice.objects.create(institute=self.t, student=self.student, description='Fee 3', amount=Decimal('3000.00'), due_date=timezone.localdate(), waived=True)
+        self.client.force_login(self.owner)
+        batch_res = self.client.get(reverse('batch_fees', kwargs={'slug': self.t.slug, 'pk': self.batch_a.pk}))
+        self.assertEqual(batch_res.context['batch_billed'], Decimal('8000.00'))
+        self.assertEqual(batch_res.context['collection_pct'], 56)
+        inv_res = self.client.get(reverse('invoice', kwargs={'slug': self.t.slug, 'pk': inv_waived.pk}))
+        self.assertContains(inv_res, 'This invoice has been waived.')
+        self.assertNotContains(inv_res, 'This invoice is fully paid.')
+
+    def test_part_paid_filter_includes_overdue_partially_paid(self):
+        inv = Invoice.objects.create(institute=self.t, student=self.student, description='Overdue Part', amount=Decimal('5000.00'), due_date=timezone.localdate() - timedelta(days=2))
+        Payment.objects.create(institute=self.t, invoice=inv, amount=Decimal('1500.00'), method='cash', status='confirmed', recorded_by=self.owner)
+        self.client.force_login(self.owner)
+        res = self.client.get(reverse('fees', kwargs={'slug': self.t.slug}) + '?state=Part+paid')
+        self.assertContains(res, inv.number)
+
+    def test_billing_terms_form_prefills_saved_schedule(self):
+        BillingSchedule.objects.create(institute=self.t, student=self.student, amount=Decimal('3000.00'), interval_months=1, starts_on=timezone.localdate().replace(year=2027, month=1, day=1))
+        self.client.force_login(self.owner)
+        res = self.client.get(reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+        self.assertEqual(res.context['form'].initial['amount'], Decimal('3000.00'))
+        self.assertContains(res, '3000.00')
+        self.assertContains(res, '2027-01-01')
+
+    def test_attendance_batch_attribution_survives_transfer(self):
+        self.client.force_login(self.owner)
+        day = timezone.localdate()
+        self.client.post(reverse('attendance', kwargs={'slug': self.t.slug}), {
+            'date': day.isoformat(),
+            'kind': 'student',
+            'batch': str(self.batch_a.pk),
+            f'status_{self.student.pk}': 'present',
+        })
+        att = Attendance.objects.get(person=self.student, date=day)
+        self.assertEqual(att.batch_id, self.batch_a.pk)
+        Enrollment.objects.filter(student=self.student).delete()
+        Enrollment.objects.create(institute=self.t, student=self.student, batch=self.batch_b)
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}))
+        batches_map = {row['batch'].pk: row['counts']['marked'] for row in hist.context['batches']}
+        self.assertEqual(batches_map[self.batch_a.pk], 1)
+        self.assertEqual(batches_map[self.batch_b.pk], 0)
+
+    def test_person_phone_validation_duplicate_and_optimistic_lock(self):
+        self.client.force_login(self.owner)
+        bad_phone = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'person'}), {
+            'name': 'Bad Phone', 'kind': 'student', 'code_prefix': 'QA', 'guardian': 'G', 'phone': '12',
+            'joined_on': timezone.localdate().isoformat(), 'active': 'on',
+        })
+        self.assertContains(bad_phone, 'Enter a valid phone number.')
+        dup = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'person'}), {
+            'name': 'Student One', 'kind': 'student', 'code_prefix': 'QA', 'guardian': 'Guardian One', 'phone': '9876543211',
+            'joined_on': timezone.localdate().isoformat(), 'active': 'on',
+        })
+        self.assertContains(dup, 'already exists in this centre')
+        stale_ts = self.student.updated_at.isoformat()
+        self.student.school_roll_number = 'R-100'
+        self.student.save()
+        conflict = self.client.post(reverse('edit', kwargs={'slug': self.t.slug, 'kind': 'person', 'pk': self.student.pk}), {
+            'name': self.student.name, 'kind': 'student', 'guardian': self.student.guardian, 'phone': self.student.phone,
+            'aadhaar_last4': '1234', 'joined_on': self.student.joined_on.isoformat(), 'active': 'on',
+            'loaded_updated_at': stale_ts,
+        })
+        self.assertContains(conflict, 'updated in another tab')
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.aadhaar_last4, '')
+
+    def test_inactive_person_excluded_and_prod_copy_clean(self):
+        inactive = Person.objects.create(institute=self.t, name='Inactive Kid', code='QA099', kind='student', active=False)
+        self.client.force_login(self.owner)
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}))
+        self.assertNotIn(inactive.pk, [row['person'].pk for row in hist.context['detail']])
+        wa = self.client.get(reverse('whatsapp_center', kwargs={'slug': self.t.slug}))
+        self.assertNotIn(inactive.pk, wa.context['consent_form'].fields['person'].queryset.values_list('pk', flat=True))
+        reset = self.client.get(reverse('password_reset'))
+        self.assertNotContains(reset, 'server terminal')
+        self.client.logout()
+        login_res = self.client.get(reverse('login'))
+        self.assertContains(login_res, '<title>Sign in · CentreDesk</title>')

@@ -84,6 +84,8 @@
       {% if sandbox_enabled and not pending_online %}
       <div class="sandbox-box"><strong>Developer sandbox</strong><p>Simulate full balance payment. No real money moves; this creates a labeled sandbox receipt.</p><form method="post" action="{% url 'sandbox_payment' tenant.slug invoice.pk %}"><input type="hidden" name="key" value="{{ sandbox_key }}">{% csrf_token %}<button class="button secondary full">Simulate gateway success</button></form></div>
       {% endif %}
+    {% elif invoice.waived %}
+      <div class="notice neutral">This invoice has been waived.</div>
     {% elif invoice.balance == 0 %}
       <div class="notice success">This invoice is fully paid.</div>
     {% else %}

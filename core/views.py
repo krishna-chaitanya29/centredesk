@@ -44,6 +44,7 @@ def _client_ip(request):
 
 class ThrottledLoginView(LoginView):
     template_name = 'registration/login.html'
+    extra_context = {'title': 'Sign in'}
     def post(self, request, *args, **kwargs):
         self.throttle_key = f'login:{_client_ip(request)}'
         if cache.get(self.throttle_key, 0) >= 10:
@@ -58,6 +59,7 @@ class ThrottledLoginView(LoginView):
 
 class PlatformLoginView(ThrottledLoginView):
     template_name = 'core/platform_login.html'
+    extra_context = {'title': 'Platform sign in'}
     def get_success_url(self):
         return reverse('platform')
     def form_valid(self, form):
@@ -604,7 +606,7 @@ def attendance(request):
                             if not status: continue
                             if status not in dict(Attendance.STATUSES): raise ValidationError('Invalid attendance status.')
                             if status == saved.get(p.pk): continue
-                            obj, _ = Attendance.objects.update_or_create(institute=request.tenant, person=p, date=day, defaults={'status': status, 'recorded_by': request.user})
+                            obj, _ = Attendance.objects.update_or_create(institute=request.tenant, person=p, date=day, defaults={'status': status, 'recorded_by': request.user, 'batch': form.cleaned_data.get('batch')})
                             audit(request.tenant, request.user, 'attendance marked', obj)
                             saved[p.pk] = status
                             changed += 1
@@ -682,12 +684,16 @@ def attendance_history(request):
     days = [start + timedelta(days=offset) for offset in range(length)]
     end = days[-1]
     kind = form.cleaned_data['kind']
-    people = list(Person.objects.filter(institute=request.tenant).filter(kind=kind) if kind else Person.objects.filter(institute=request.tenant))
+    people_qs = Person.objects.filter(institute=request.tenant, active=True)
+    people = list(people_qs.filter(kind=kind) if kind else people_qs)
     people_ids = {person.pk for person in people}
     records = list(Attendance.objects.filter(institute=request.tenant, date__range=(start, end), person_id__in=people_ids))
     lookup = {(record.person_id, record.date): record.status for record in records}
-    def counts(person_ids):
-        relevant = [record for record in records if record.person_id in person_ids]
+    def counts(person_ids, batch_id=None):
+        if batch_id is not None:
+            relevant = [record for record in records if record.batch_id == batch_id or (record.batch_id is None and record.person_id in person_ids)]
+        else:
+            relevant = [record for record in records if record.person_id in person_ids]
         result = {status: sum(record.status == status for record in relevant) for status, _ in Attendance.STATUSES}
         result['marked'] = len(relevant)
         result['rate'] = round(100 * (result['present'] + result['late']) / len(relevant)) if relevant else 0
@@ -696,15 +702,21 @@ def attendance_history(request):
     for batch in Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments'):
         ids = {batch.teacher_id} | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
         ids &= people_ids
-        batches.append({'batch': batch, 'counts': counts(ids), 'people_count': len(ids)})
+        batches.append({'batch': batch, 'counts': counts(ids, batch_id=batch.pk), 'people_count': len(ids)})
     selected = form.cleaned_data['batch']
     detail_ids = None
+    batch_lookup = {}
     if selected:
         detail_ids = {selected.teacher_id} | set(selected.additional_teachers.values_list('pk', flat=True)) | set(selected.staff_members.values_list('pk', flat=True)) | set(selected.enrollments.values_list('student_id', flat=True))
+        for record in records:
+            if record.batch_id == selected.pk or (record.batch_id is None and record.person_id in detail_ids):
+                batch_lookup[(record.person_id, record.date)] = record.status
+        detail_ids |= {record.person_id for record in records if record.batch_id == selected.pk}
     detail = []
     for person in people:
         if detail_ids is not None and person.pk not in detail_ids: continue
-        cells = [{'day': day, 'status': lookup.get((person.pk, day), '')} for day in days]
+        active_lookup = batch_lookup if selected else lookup
+        cells = [{'day': day, 'status': active_lookup.get((person.pk, day), '')} for day in days]
         detail.append({'person': person, 'cells': cells, 'marked': sum(bool(cell['status']) for cell in cells)})
     return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form, 'start': start, 'end': end, 'days': days, 'overall': counts(people_ids), 'batches': batches, 'selected': selected, 'detail': detail, 'period': period})
 
@@ -736,7 +748,8 @@ def fees(request):
     student_totals = {}
     for inv in all_invoices:
         st = student_totals.setdefault(inv.student_id, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None})
-        st['billed'] += inv.amount
+        if not inv.waived:
+            st['billed'] += inv.amount
         st['paid'] += inv.paid
         st['pending'] += inv.balance
         if inv.state == 'Overdue':
@@ -788,7 +801,10 @@ def fees(request):
     if show_ledger:
         invoices = all_invoices
         if q: invoices = [i for i in invoices if q in i.student.name.lower() or q in i.number.lower() or q in i.student.code.lower()]
-        if state: invoices = [i for i in invoices if i.state == state]
+        if state == 'Part paid':
+            invoices = [i for i in invoices if not i.waived and i.paid > 0 and i.balance > 0]
+        elif state:
+            invoices = [i for i in invoices if i.state == state]
         if batch_id in batch_student_ids:
             allowed_students = batch_student_ids[batch_id]
             invoices = [i for i in invoices if i.student_id in allowed_students]
@@ -852,13 +868,15 @@ def batch_fees(request, pk):
     for e in enrollments:
         s = e.student
         s_invs = by_student.get(s.pk, [])
-        billed = sum((i.amount for i in s_invs), Decimal('0'))
+        billed = sum((i.amount for i in s_invs if not i.waived), Decimal('0'))
         paid = sum((i.paid for i in s_invs), Decimal('0'))
         pending = sum((i.balance for i in s_invs), Decimal('0'))
         pending_conf = sum((i.pending_confirmation_amount for i in s_invs), Decimal('0'))
         overdue_cnt = sum(1 for i in s_invs if i.state == 'Overdue')
         if not s_invs:
             status = 'No bills'
+        elif billed == 0 and pending == 0 and any(i.waived for i in s_invs):
+            status = 'Waived'
         elif pending == 0:
             status = 'Paid'
         elif pending_conf > 0 and pending == pending_conf:
@@ -956,7 +974,7 @@ def student_fees(request, pk):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
     schedule = BillingSchedule.objects.filter(institute=request.tenant, student=student).first()
     action = request.POST.get('action') if request.method == 'POST' else None
-    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial={'amount': student.standard_fee, 'starts_on': student.joined_on.replace(day=1)})
+    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': student.joined_on.replace(day=1)})
     waiver = BillingWaiver.objects.filter(institute=request.tenant, schedule=schedule).first() if schedule else None
     waiver_form = BillingWaiverForm(request.POST if action == 'record_waiver' else None, prefix='waiver', initial={'starts_on': student.joined_on, 'ends_on': schedule.starts_on - timedelta(days=1) if schedule else None})
     if request.method == 'POST':

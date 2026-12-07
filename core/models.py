@@ -120,6 +120,7 @@ class Person(TenantModel):
     photo_jpeg = models.BinaryField(blank=True, null=True, editable=False)
     joined_on = models.DateField(default=timezone.localdate)
     active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
     class Meta:
         ordering = ['name']
         constraints = [models.UniqueConstraint(fields=['institute', 'code'], name='unique_person_code')]
@@ -176,6 +177,7 @@ class ClassSession(TenantModel):
 class Attendance(TenantModel):
     STATUSES = [('present', 'Present'), ('absent', 'Absent'), ('late', 'Late'), ('excused', 'Excused')]
     person = models.ForeignKey(Person, on_delete=models.PROTECT)
+    batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='attendance_records')
     date = models.DateField()
     status = models.CharField(max_length=12, choices=STATUSES)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

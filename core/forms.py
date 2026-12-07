@@ -1,22 +1,36 @@
+import re
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
+from django.core.validators import RegexValidator
 from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
 from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute
 
+PHONE_REGEX = r'^\+?[0-9][0-9 ()-]{7,23}$'
+PHONE_ERROR = 'Enter a valid phone number.'
+phone_validator = RegexValidator(PHONE_REGEX, PHONE_ERROR)
+
+def _normalize_phone(value):
+    digits = re.sub(r'\D', '', value or '')
+    if len(digits) == 12 and digits.startswith('91'):
+        return digits[2:]
+    if len(digits) == 11 and digits.startswith('0'):
+        return digits[1:]
+    return digits
+
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
     admin_name = forms.CharField(max_length=120, label='Owner / admin full name')
-    contact_phone = forms.RegexField(r'^\+?[0-9][0-9 ()-]{7,23}$', max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': 'Enter a valid phone number.'})
+    contact_phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
     address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
 
 class SignupForm(UserCreationForm):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
     admin_name = forms.CharField(max_length=120, label='Owner / admin full name')
-    contact_phone = forms.RegexField(r'^\+?[0-9][0-9 ()-]{7,23}$', max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': 'Enter a valid phone number.'})
+    contact_phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
     address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
     email = forms.EmailField(required=True, label='Owner email address')
     class Meta:
@@ -42,12 +56,17 @@ class PersonForm(TenantForm):
     photo_capture = forms.FileField(required=False, label='Take photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}), help_text='On a phone, this opens the camera when supported.')
     photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}), help_text='JPEG, PNG or WebP, up to 12 MB. Stored photos are resized and compressed.')
     remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
+    loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
     class Meta:
         model = Person
         fields = ['name', 'kind', 'email', 'phone', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'joined_on', 'active']
         labels = {'guardian': 'Father / mother / guardian', 'school_roll_number': 'School / college roll number', 'aadhaar_last4': 'Aadhaar last four digits', 'standard_fee': 'Agreed fee (INR)'}
         help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.', 'aadhaar_last4': 'Optional. Do not enter a full Aadhaar number.'}
-        widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
+        widgets = {
+            'joined_on': forms.DateInput(attrs={'type': 'date'}),
+            'phone': forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}),
+            'aadhaar_last4': forms.TextInput(attrs={'inputmode': 'numeric', 'pattern': '[0-9]{4}', 'maxlength': '4'}),
+        }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         tenant = self.instance.institute
@@ -56,6 +75,8 @@ class PersonForm(TenantForm):
         self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True)
         if self.instance.pk:
             self.fields.pop('code_prefix')
+            if self.instance.updated_at:
+                self.fields['loaded_updated_at'].initial = self.instance.updated_at.isoformat()
             student_ids = Enrollment.objects.filter(student=self.instance).values_list('batch_id', flat=True)
             teacher_ids = Batch.objects.filter(institute=tenant).filter(Q(teacher=self.instance) | Q(additional_teachers=self.instance)).values_list('pk', flat=True)
             staff_ids = self.instance.staff_batches.values_list('pk', flat=True)
@@ -65,16 +86,31 @@ class PersonForm(TenantForm):
         else:
             self.fields['code_prefix'].initial = tenant.person_code_prefix
         if not self.instance.photo_jpeg: self.fields.pop('remove_photo')
-        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo'])
+        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean_phone(self):
+        value = (self.cleaned_data.get('phone') or '').strip()
+        if value:
+            phone_validator(value)
+        return value
     def clean(self):
         data = super().clean()
+        if self.instance.pk and self.instance.updated_at:
+            loaded_at = (data.get('loaded_updated_at') or '').strip()
+            if loaded_at and loaded_at != self.instance.updated_at.isoformat():
+                raise forms.ValidationError('This record was updated in another tab or by another user. Reload the page before saving your changes.')
         if data.get('kind') == 'student':
             if not (data.get('guardian') or '').strip(): self.add_error('guardian', 'Enter a father, mother or guardian name for a student.')
         else:
             data['guardian'] = ''
             data['standard_fee'] = None
             data['school_roll_number'] = ''
+        name = (data.get('name') or '').strip()
+        phone_digits = _normalize_phone(data.get('phone'))
+        if name and phone_digits:
+            candidates = Person.objects.filter(institute=self.instance.institute, name__iexact=name).exclude(pk=self.instance.pk).exclude(phone='')
+            if any(_normalize_phone(existing) == phone_digits for existing in candidates.values_list('phone', flat=True)):
+                self.add_error('phone', 'A person with this name and phone number already exists in this centre.')
         if data.get('photo_capture') and data.get('photo_upload'):
             self.add_error('photo_upload', 'Choose either Take photo or Upload photo.')
         if self.instance.pk and data.get('kind') == 'teacher':
@@ -276,7 +312,7 @@ class WhatsAppConsentForm(forms.Form):
     choice = forms.ChoiceField(choices=[('grant', 'Permission recorded'), ('revoke', 'Permission withdrawn')], label='WhatsApp permission')
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['person'].queryset = Person.objects.filter(institute=tenant)
+        self.fields['person'].queryset = Person.objects.filter(institute=tenant, active=True)
 
 class AnnouncementDraftForm(forms.Form):
     person = forms.ModelChoiceField(queryset=Person.objects.none(), label='Recipient')
