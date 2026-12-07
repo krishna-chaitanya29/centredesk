@@ -1,0 +1,60 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Plans &amp; pricing control</h1>
+    <p class="muted">Edit plan names, INR monthly/annual prices, student limits, and feature summaries shown on the landing and subscription pages.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'platform_site_edit' %}">Site content &amp; UPI ID</a>
+    <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+  </div>
+</div>
+
+<div class="card-grid">
+  {% for plan_obj, form in plan_forms %}
+  <section class="panel">
+    <h2>{{ plan_obj.get_code_display }}</h2>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_plan">
+      <input type="hidden" name="code" value="{{ plan_obj.code }}">
+      {% for field in form %}
+        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <button class="button full">Save {{ plan_obj.label }}</button>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+
+<section class="panel spaced">
+  <h2>Self-serve subscription checkout orders</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Order</th><th>Institute</th><th>Plan &amp; Cycle</th><th>Amount</th><th>UTR / Reference</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td><strong>{{ o.number }}</strong><small>{{ o.created_at|date:'d M Y H:i' }}</small></td>
+          <td><a href="{% url 'platform_institute_detail' o.institute.pk %}">{{ o.institute.name }}</a></td>
+          <td>{{ o.get_plan_display }}<small>{{ o.get_billing_cycle_display }}</small></td>
+          <td>₹{{ o.amount_inr }}</td>
+          <td><code>{{ o.utr_reference }}</code></td>
+          <td><span class="badge {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
+          <td>
+            {% if o.status == 'pending_verification' %}
+            <div class="actions">
+              <form method="post">{% csrf_token %}<input type="hidden" name="action" value="approve_order"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button">Activate</button></form>
+              <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel_order"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button secondary">Cancel</button></form>
+            </div>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="empty">No self-serve checkout orders submitted yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

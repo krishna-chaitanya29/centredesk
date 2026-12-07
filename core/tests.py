@@ -1612,3 +1612,43 @@ class QaAuditRegressionTests(TestCase):
         wa_res = self.client.get(reverse('whatsapp_center', kwargs={'slug': self.t.slug}))
         self.assertContains(wa_res, 'WhatsApp Business Desk')
         self.assertContains(wa_res, 'wa-header-bar')
+
+    def test_superadmin_pricing_control_and_order_activation(self):
+        from .models import SubscriptionOrder
+        su = User.objects.create_superuser('super_pricing', 'su@example.com', 'SuperPass!2026')
+        self.client.force_login(su)
+        self.client.get(reverse('platform_pricing'))
+        upd = self.client.post(reverse('platform_pricing'), {
+            'action': 'save_plan',
+            'code': 'starter',
+            'starter-label': 'Starter Plus',
+            'starter-monthly_price_inr': '599',
+            'starter-annual_price_inr': '5990',
+            'starter-student_limit': '150',
+            'starter-summary': 'Updated 150 students tier',
+            'starter-is_active': 'on',
+        })
+        self.assertRedirects(upd, reverse('platform_pricing'))
+        self.client.logout()
+        landing = self.client.get(reverse('home'))
+        self.assertContains(landing, 'Starter Plus')
+        self.assertContains(landing, '₹599')
+        self.client.force_login(self.owner)
+        sub_page = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
+        self.assertContains(sub_page, '150 active students')
+        self.client.post(reverse('subscription', kwargs={'slug': self.t.slug}), {
+            'action': 'checkout',
+            'plan': 'starter',
+            'billing_cycle': 'monthly',
+            'utr_reference': 'UTR9988776655',
+        })
+        order = SubscriptionOrder.objects.get(institute=self.t, utr_reference='UTR9988776655')
+        self.assertEqual(order.amount_inr, 599)
+        self.client.force_login(su)
+        act = self.client.post(reverse('platform_pricing'), {
+            'action': 'approve_order',
+            'order_id': str(order.pk),
+        })
+        self.assertRedirects(act, reverse('platform_pricing'))
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'paid')

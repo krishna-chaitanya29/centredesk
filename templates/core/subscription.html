@@ -9,11 +9,13 @@
 
 <div class="card-grid">
   {% for key, plan in plans.items %}
-  <article class="panel subscription-plan {% if key == 'growth' %}featured{% endif %}">
+  {% if plan.is_active %}
+  <article class="panel subscription-plan {% if plan.is_featured %}featured{% endif %}">
     <h2>{{ plan.label }} · ₹{{ plan.price_inr }}/mo</h2>
     <p class="muted">{{ plan.summary }}</p>
-    <p><strong>{{ plan.students }}</strong> active students included · Annual ₹{{ plan.price_inr|add:plan.price_inr|add:plan.price_inr }}0/yr (2 months free)</p>
+    <p><strong>{{ plan.students }}</strong> active students included · Annual ₹{{ plan.annual_inr }}/yr</p>
   </article>
+  {% endif %}
   {% endfor %}
 </div>
 
@@ -34,6 +36,7 @@
   </section>
 
   <section class="panel" id="self-serve-checkout" data-qr-base="{% url 'subscription_upi_qr' tenant.slug %}">
+    {{ plan_prices|json_script:"sub-plan-prices" }}
     <h2>Self-serve UPI checkout</h2>
     <p class="muted">Scan the UPI QR (or pay to <code>{{ upi_id }}</code>) and enter your 12-digit UTR reference to submit your renewal or upgrade.</p>
     <div class="sub-checkout-qr">

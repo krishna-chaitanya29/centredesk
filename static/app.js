@@ -667,15 +667,14 @@ if (subCheckout) {
   const planSel = subCheckout.querySelector('select[name="plan"]');
   const cycleSel = subCheckout.querySelector('select[name="billing_cycle"]');
   const qrBase = subCheckout.dataset.qrBase || '';
-  const prices = { starter: 499, growth: 999, scale: 1999 };
-  const labels = { starter: 'Starter', growth: 'Growth', scale: 'Scale' };
+  const planPrices = JSON.parse(document.getElementById('sub-plan-prices')?.textContent || '{}');
   const updateCheckoutPreview = () => {
     const plan = planSel?.value || 'starter';
     const cycle = cycleSel?.value || 'monthly';
-    const price = prices[plan] || 499;
-    const total = cycle === 'annual' ? price * 10 : price;
+    const info = planPrices[plan] || { label: plan, monthly: 499, annual: 4990 };
+    const total = cycle === 'annual' ? info.annual : info.monthly;
     if (amountEl) {
-      amountEl.textContent = `${labels[plan] || plan} · ${cycle === 'annual' ? 'Annual' : 'Monthly'} · ₹${total.toLocaleString('en-IN')}`;
+      amountEl.textContent = `${info.label} · ${cycle === 'annual' ? 'Annual' : 'Monthly'} · ₹${Number(total).toLocaleString('en-IN')}`;
     }
     if (qrImg && qrBase) {
       qrImg.src = `${qrBase}?plan=${encodeURIComponent(plan)}&cycle=${encodeURIComponent(cycle)}`;

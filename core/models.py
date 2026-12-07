@@ -54,6 +54,9 @@ class OfficialSiteConfig(models.Model):
     offer_subtitle = models.TextField(max_length=500, default='Register with your desired username and password. Full workspace access is auto-granted immediately—no credit card required.')
     show_demo_section = models.BooleanField(default=True)
     show_faq_section = models.BooleanField(default=True)
+    show_pricing_section = models.BooleanField(default=True)
+    checkout_upi_id = models.CharField(max_length=120, default='centredesk@icici', help_text='Platform UPI ID shown on institute self-serve subscription checkout.')
+    checkout_payee_name = models.CharField(max_length=120, default='CentreDesk SaaS')
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
 
@@ -105,7 +108,41 @@ class Subscription(models.Model):
     @property
     def writable(self): return self.status in ('trial', 'active') and self.valid_until >= timezone.localdate()
     @property
-    def student_limit(self): return self.custom_student_limit or {'starter': 100, 'growth': 500, 'scale': 2000}[self.plan]
+    def student_limit(self):
+        if self.custom_student_limit:
+            return self.custom_student_limit
+        details = self.get_plan_details()
+        return details.get(self.plan, {}).get('students', 100)
+    @classmethod
+    def get_plan_details(cls):
+        details = {k: dict(v, annual_inr=v['price_inr'] * 10, is_featured=(k == 'growth'), is_active=True) for k, v in cls.PLAN_DETAILS.items()}
+        for cfg in PlatformPlanConfig.objects.all():
+            if cfg.code in details:
+                details[cfg.code] = {
+                    'label': cfg.label,
+                    'price_inr': cfg.monthly_price_inr,
+                    'annual_inr': cfg.annual_price_inr,
+                    'students': cfg.student_limit,
+                    'summary': cfg.summary,
+                    'is_featured': cfg.is_featured,
+                    'is_active': cfg.is_active,
+                }
+        return details
+
+class PlatformPlanConfig(models.Model):
+    code = models.CharField(max_length=20, choices=Subscription.PLANS, unique=True)
+    label = models.CharField(max_length=60)
+    monthly_price_inr = models.PositiveIntegerField()
+    annual_price_inr = models.PositiveIntegerField()
+    student_limit = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    summary = models.CharField(max_length=240)
+    is_featured = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        ordering = ['monthly_price_inr', 'pk']
+    def __str__(self):
+        return f'{self.label} (₹{self.monthly_price_inr}/mo)'
 
 class TenantModel(models.Model):
     institute = models.ForeignKey(Institute, on_delete=models.CASCADE)

@@ -175,20 +175,24 @@
 </section>
 
 {% if site.show_faq_section %}
+{% if site.show_pricing_section %}
 <section class="spaced" id="pricing" aria-labelledby="pricing-heading">
   <h2 id="pricing-heading">Simple, transparent INR pricing</h2>
   <p class="muted">Start with {{ site.free_trial_days }} days completely free—no credit card required. Upgrade only when your centre is ready.</p>
   <div class="card-grid spaced">
     {% for key, plan in plans.items %}
-    <article class="panel subscription-plan {% if key == 'growth' %}featured{% endif %}">
+    {% if plan.is_active %}
+    <article class="panel subscription-plan {% if plan.is_featured %}featured{% endif %}">
       <h3>{{ plan.label }}</h3>
-      <p class="landing-price"><strong>₹{{ plan.price_inr }}</strong><small class="muted"> / month</small></p>
+      <p class="landing-price"><strong>₹{{ plan.price_inr }}</strong><small class="muted"> / month · ₹{{ plan.annual_inr }}/yr</small></p>
       <p class="muted">{{ plan.summary }}</p>
-      <a class="button {% if key != 'growth' %}secondary{% endif %} full" href="{% url 'signup' %}">Start {{ site.free_trial_days }}-day free trial</a>
+      <a class="button {% if not plan.is_featured %}secondary{% endif %} full" href="{% url 'signup' %}">Start {{ site.free_trial_days }}-day free trial</a>
     </article>
+    {% endif %}
     {% endfor %}
   </div>
 </section>
+{% endif %}
 
 <section class="spaced" aria-labelledby="faq-heading">
   <h2 id="faq-heading">Frequently asked questions</h2>

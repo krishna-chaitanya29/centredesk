@@ -27,10 +27,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, PACING_PRESETS
@@ -219,10 +219,61 @@ def platform_alerts(request):
     alerts = list(PlatformAlert.objects.prefetch_related('target_institutes').select_related('created_by'))
     return render(request, 'core/platform_alerts.html', {'title': 'Broadcast alerts', 'form': form, 'alerts': alerts})
 
+@login_required(login_url='/platform/login/')
+def platform_pricing(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    defaults = Subscription.PLAN_DETAILS
+    for code, info in defaults.items():
+        PlatformPlanConfig.objects.get_or_create(
+            code=code,
+            defaults={
+                'label': info['label'],
+                'monthly_price_inr': info['price_inr'],
+                'annual_price_inr': info['price_inr'] * 10,
+                'student_limit': info['students'],
+                'summary': info['summary'],
+                'is_featured': code == 'growth',
+                'is_active': True,
+            },
+        )
+    plans_qs = list(PlatformPlanConfig.objects.all().order_by('monthly_price_inr', 'pk'))
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'save_plan':
+            code = request.POST.get('code')
+            obj = get_object_or_404(PlatformPlanConfig, code=code)
+            form = PlatformPlanConfigForm(request.POST, instance=obj, prefix=code)
+            if form.is_valid():
+                form.save()
+                messages.success(request, f'Updated {obj.label} plan pricing and details.')
+                return redirect('platform_pricing')
+        elif action == 'approve_order':
+            try:
+                order = approve_subscription_order(request.user, request.POST.get('order_id'))
+                messages.success(request, f'Activated {order.number} for {order.institute.name}.')
+            except (ValidationError, SubscriptionOrder.DoesNotExist) as error:
+                messages.error(request, '; '.join(error.messages) if isinstance(error, ValidationError) else 'Order not found.')
+            return redirect('platform_pricing')
+        elif action == 'cancel_order':
+            order = get_object_or_404(SubscriptionOrder, pk=request.POST.get('order_id'))
+            if order.status == 'pending_verification':
+                order.status = 'cancelled'
+                order.save(update_fields=['status'])
+                messages.info(request, f'Cancelled {order.number}.')
+            return redirect('platform_pricing')
+    plan_forms = [(obj, PlatformPlanConfigForm(instance=obj, prefix=obj.code)) for obj in plans_qs]
+    orders = list(SubscriptionOrder.objects.select_related('institute', 'created_by')[:50])
+    return render(request, 'core/platform_pricing.html', {
+        'title': 'Platform plans & pricing',
+        'plan_forms': plan_forms,
+        'orders': orders,
+    })
+
 def home(request):
     if not request.user.is_authenticated:
         site = OfficialSiteConfig.get_solo()
-        return render(request, 'core/landing.html', {'title': 'Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.PLAN_DETAILS})
+        return render(request, 'core/landing.html', {'title': 'Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.get_plan_details()})
     memberships = Membership.objects.filter(user=request.user).select_related('institute')
     return render(request, 'core/home.html', {'memberships': memberships, 'title': 'Your workspace'})
 
@@ -1860,29 +1911,36 @@ def subscription(request):
                     messages.success(request, 'Sandbox plan activated for 30 days. No money charged.')
                     return redirect('subscription', slug=request.tenant.slug)
     orders = list(SubscriptionOrder.objects.filter(institute=request.tenant)[:20])
-    upi_id = os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    site = OfficialSiteConfig.get_solo()
+    upi_id = site.checkout_upi_id or os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    plans = Subscription.get_plan_details()
+    plan_prices = {k: {'label': v['label'], 'monthly': v['price_inr'], 'annual': v['annual_inr']} for k, v in plans.items()}
     return render(request, 'core/subscription.html', {
         'title': 'Institute subscription',
         'sub': sub,
         'form': form,
         'checkout_form': checkout_form,
         'orders': orders,
-        'plans': Subscription.PLAN_DETAILS,
+        'plans': plans,
+        'plan_prices': plan_prices,
         'upi_id': upi_id,
     })
 
 @tenant_view('subscription')
 def subscription_upi_qr(request):
+    plans = Subscription.get_plan_details()
     plan = request.GET.get('plan', request.tenant.subscription.plan)
-    if plan not in Subscription.PLAN_DETAILS:
+    if plan not in plans:
         plan = 'starter'
     cycle = request.GET.get('cycle', 'monthly')
-    price = Subscription.PLAN_DETAILS[plan]['price_inr']
-    amount = price * 10 if cycle == 'annual' else price
+    info = plans[plan]
+    amount = info['annual_inr'] if cycle == 'annual' else info['price_inr']
     from urllib.parse import quote
-    upi_id = os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    site = OfficialSiteConfig.get_solo()
+    upi_id = site.checkout_upi_id or os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    payee = site.checkout_payee_name or 'CentreDesk SaaS'
     note = f'{request.tenant.slug} {plan} {cycle}'[:50]
-    uri = f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote('CentreDesk SaaS')}&am={Decimal(amount):.2f}&cu=INR&tn={quote(note)}"
+    uri = f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote(payee)}&am={Decimal(amount):.2f}&cu=INR&tn={quote(note)}"
     qr = QRCode(border=1, box_size=4)
     qr.add_data(uri)
     qr.make(fit=True)

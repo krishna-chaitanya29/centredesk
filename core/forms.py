@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry, AcademicYear, SubscriptionOrder
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
 
 PHONE_REGEX = r'^\+?[0-9][0-9 ()-]{7,23}$'
 PHONE_ERROR = 'Enter a valid phone number.'
@@ -503,17 +503,38 @@ class PlatformPageForm(forms.Form):
         return '\n\n'.join(paragraphs)
 
 class OfficialSiteConfigForm(forms.ModelForm):
+    checkout_upi_id = forms.CharField(max_length=120, required=False, label='Platform checkout UPI ID')
+    checkout_payee_name = forms.CharField(max_length=120, required=False, label='Platform checkout payee name')
     class Meta:
         model = OfficialSiteConfig
         fields = [
             'announcement_bar', 'hero_badge', 'hero_title', 'hero_subtitle',
             'primary_cta_label', 'secondary_cta_label', 'demo_video_url',
             'free_trial_days', 'offer_title', 'offer_subtitle',
-            'show_demo_section', 'show_faq_section',
+            'show_demo_section', 'show_pricing_section', 'show_faq_section',
+            'checkout_upi_id', 'checkout_payee_name',
         ]
         widgets = {
             'hero_subtitle': forms.Textarea(attrs={'rows': 3}),
             'offer_subtitle': forms.Textarea(attrs={'rows': 3}),
+        }
+    def clean_checkout_upi_id(self):
+        return (self.cleaned_data.get('checkout_upi_id') or '').strip() or 'centredesk@icici'
+    def clean_checkout_payee_name(self):
+        return (self.cleaned_data.get('checkout_payee_name') or '').strip() or 'CentreDesk SaaS'
+
+class PlatformPlanConfigForm(forms.ModelForm):
+    class Meta:
+        model = PlatformPlanConfig
+        fields = ['label', 'monthly_price_inr', 'annual_price_inr', 'student_limit', 'summary', 'is_featured', 'is_active']
+        labels = {
+            'label': 'Plan display name',
+            'monthly_price_inr': 'Monthly price (INR)',
+            'annual_price_inr': 'Annual price (INR)',
+            'student_limit': 'Active student limit',
+            'summary': 'Plan summary / features shown to users',
+            'is_featured': 'Highlight as featured / popular',
+            'is_active': 'Visible on public & checkout pages',
         }
 
 class PlatformAlertForm(forms.ModelForm):

@@ -624,15 +624,16 @@ def rollover_academic_year(tenant, user, *, source_year, target_year, copy_enrol
 
 @transaction.atomic
 def submit_subscription_order(tenant, user, *, plan, billing_cycle, utr_reference):
-    if plan not in Subscription.PLAN_DETAILS:
+    plan_details = Subscription.get_plan_details()
+    if plan not in plan_details:
         raise ValidationError('Select a valid subscription plan.')
     if billing_cycle not in dict(SubscriptionOrder.CYCLES):
         raise ValidationError('Select a valid billing cycle.')
     utr = (utr_reference or '').strip()
     if len(utr) < 6:
         raise ValidationError('Enter a valid UPI / transaction reference (at least 6 characters).')
-    monthly_price = Subscription.PLAN_DETAILS[plan]['price_inr']
-    amount_inr = monthly_price * 10 if billing_cycle == 'annual' else monthly_price
+    info = plan_details[plan]
+    amount_inr = info['annual_inr'] if billing_cycle == 'annual' else info['price_inr']
     order = SubscriptionOrder.objects.create(
         institute=tenant,
         plan=plan,
@@ -643,4 +644,23 @@ def submit_subscription_order(tenant, user, *, plan, billing_cycle, utr_referenc
         created_by=user,
     )
     audit(tenant, user, 'subscription checkout submitted', order)
+    return order
+
+@transaction.atomic
+def approve_subscription_order(user, order_id):
+    order = SubscriptionOrder.objects.select_for_update().select_related('institute__subscription').get(pk=order_id)
+    if order.status != 'pending_verification':
+        raise ValidationError('Only pending orders can be activated.')
+    sub = order.institute.subscription
+    days = 365 if order.billing_cycle == 'annual' else 30
+    base_date = max(timezone.localdate(), sub.valid_until)
+    sub.plan = order.plan
+    sub.status = 'active'
+    sub.sandbox = False
+    sub.valid_until = base_date + timedelta(days=days)
+    sub.save(update_fields=['plan', 'status', 'sandbox', 'valid_until'])
+    order.status = 'paid'
+    order.verified_at = timezone.now()
+    order.save(update_fields=['status', 'verified_at'])
+    audit(order.institute, user, 'subscription order activated', order)
     return order
