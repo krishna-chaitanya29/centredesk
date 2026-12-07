@@ -28,12 +28,12 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
 from .access import tenant_view
 from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
-from .whatsapp import click_to_chat
+from .whatsapp import click_to_chat, build_whatsapp_queue, PACING_PRESETS
 
 def _client_ip(request):
     if os.getenv('TRUST_PROXY') == '1':
@@ -1589,7 +1589,7 @@ def receipt(request, pk):
     connection = WhatsAppConnection.objects.filter(institute=request.tenant, enabled=True).first()
     student = p.invoice.student
     whatsapp_link = None
-    if connection and request.tenant.subscription.writable and student.whatsapp_opt_in and student.phone:
+    if connection and request.tenant.subscription.writable and student.phone:
         body = f'{request.tenant.name} payment receipt {p.number}. INR {p.amount:.2f} received for {p.invoice.number}. Contact the centre for a copy of the receipt.'
         try: whatsapp_link = click_to_chat(student.phone, body)
         except ValidationError: pass
@@ -1601,8 +1601,26 @@ def whatsapp_center(request):
     connection_form = WhatsAppConnectionForm(instance=connection)
     consent_form = WhatsAppConsentForm(tenant=request.tenant)
     draft_form = AnnouncementDraftForm(tenant=request.tenant)
+    campaign_form = WhatsAppCampaignForm(tenant=request.tenant, initial={
+        'message': f'Hi {{name}}, update from {request.tenant.name}: ',
+    })
     draft_url = None
     draft_text = None
+    campaign_queue = []
+    campaign_skipped = []
+    campaign_pacing = None
+    fee_map = {}
+    for inv in Invoice.objects.filter(institute=request.tenant, waived=False).select_related('student').prefetch_related('payments'):
+        bal = inv.balance
+        if bal <= 0:
+            continue
+        entry = fee_map.setdefault(inv.student_id, {'amount': Decimal('0'), 'overdue_amount': Decimal('0'), 'due_date': inv.due_date})
+        entry['amount'] += bal
+        if inv.state == 'Overdue':
+            entry['overdue_amount'] += bal
+        if inv.due_date < entry['due_date']:
+            entry['due_date'] = inv.due_date
+    fee_due_count = len(fee_map)
     if request.method == 'POST' and request.POST.get('action') == 'settings':
         if 'messaging_settings' not in request.permissions: raise PermissionDenied
         connection_form = WhatsAppConnectionForm(request.POST, instance=connection)
@@ -1643,10 +1661,89 @@ def whatsapp_center(request):
             if draft_text:
                 draft_url = click_to_chat(person.phone, draft_text)
             else: draft_form.add_error('message', 'Write a message before opening WhatsApp.')
+    elif request.method == 'POST' and request.POST.get('action') == 'campaign':
+        campaign_form = WhatsAppCampaignForm(request.POST, tenant=request.tenant)
+        if not request.tenant.subscription.writable:
+            campaign_form.add_error(None, 'This centre is read-only. Ask the owner to renew before preparing messages.')
+        elif not connection or not connection.enabled:
+            campaign_form.add_error(None, 'Ask the owner to enable this centre’s WhatsApp number first.')
+        elif campaign_form.is_valid():
+            cd = campaign_form.cleaned_data
+            mode = cd['mode']
+            selected_batches = list(cd['batches'])
+            selected_students = list(cd['students'])
+            selected_teachers = list(cd['teachers'])
+            roles = set(cd['include_roles'] or [])
+            target_people = []
+            if mode == 'all':
+                target_people = list(Person.objects.filter(institute=request.tenant, active=True).order_by('kind', 'name'))
+            elif mode == 'custom':
+                person_ids = {p.pk for p in selected_students} | {p.pk for p in selected_teachers}
+                if selected_batches:
+                    batch_q = Q()
+                    if 'student' in roles:
+                        batch_q |= Q(kind='student', enrollments__batch__in=selected_batches)
+                    if 'teacher' in roles:
+                        batch_q |= Q(kind='teacher', teaching_batches__in=selected_batches) | Q(kind='teacher', additional_teaching_batches__in=selected_batches)
+                    if 'staff' in roles:
+                        batch_q |= Q(kind='staff', staff_batches__in=selected_batches)
+                    if batch_q:
+                        person_ids |= set(Person.objects.filter(institute=request.tenant, active=True).filter(batch_q).values_list('pk', flat=True))
+                target_people = list(Person.objects.filter(institute=request.tenant, active=True, pk__in=person_ids).order_by('kind', 'name'))
+            elif mode == 'fee_due':
+                overdue_only = cd.get('fee_scope') == 'overdue_only'
+                due_ids = {
+                    sid for sid, info in fee_map.items()
+                    if (info['overdue_amount'] > 0 if overdue_only else info['amount'] > 0)
+                }
+                filter_ids = set()
+                if selected_batches:
+                    filter_ids |= set(Enrollment.objects.filter(institute=request.tenant, batch__in=selected_batches).values_list('student_id', flat=True))
+                if selected_students:
+                    filter_ids |= {p.pk for p in selected_students}
+                if selected_batches or selected_students:
+                    due_ids &= filter_ids
+                target_people = list(Person.objects.filter(institute=request.tenant, active=True, kind='student', pk__in=due_ids).order_by('name'))
+            portal_base_url = request.build_absolute_uri('/').rstrip('/')
+            campaign_queue, campaign_skipped = build_whatsapp_queue(
+                target_people,
+                institute=request.tenant,
+                template_text=cd['message'],
+                fee_map=fee_map,
+                portal_base_url=portal_base_url,
+            )
+            pacing_key = cd['pacing']
+            if pacing_key in PACING_PRESETS:
+                campaign_pacing = dict(PACING_PRESETS[pacing_key])
+            else:
+                campaign_pacing = {
+                    'min_delay': max(3, cd.get('min_delay_sec') or 5),
+                    'max_delay': max(3, cd.get('max_delay_sec') or 9),
+                    'pause_every': max(5, cd.get('batch_pause_every') or 20),
+                    'pause_sec': max(10, cd.get('batch_pause_sec') or 45),
+                    'label': f"Custom ({cd.get('min_delay_sec') or 5}–{cd.get('max_delay_sec') or 9}s)",
+                }
+            if not campaign_queue:
+                campaign_form.add_error(None, 'No eligible recipients with a valid phone number matched your selection.')
     elif request.method == 'POST':
         raise Http404
     eligible_count = draft_form.fields['person'].queryset.count()
-    return render(request, 'core/whatsapp.html', {'title': 'WhatsApp', 'connection': connection, 'connection_form': connection_form, 'consent_form': consent_form, 'draft_form': draft_form, 'draft_url': draft_url, 'draft_text': draft_text, 'eligible_count': eligible_count, 'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable)})
+    return render(request, 'core/whatsapp.html', {
+        'title': 'WhatsApp',
+        'connection': connection,
+        'connection_form': connection_form,
+        'consent_form': consent_form,
+        'draft_form': draft_form,
+        'campaign_form': campaign_form,
+        'draft_url': draft_url,
+        'draft_text': draft_text,
+        'campaign_queue': campaign_queue,
+        'campaign_skipped': campaign_skipped,
+        'campaign_pacing': campaign_pacing,
+        'fee_due_count': fee_due_count,
+        'eligible_count': eligible_count,
+        'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable),
+    })
 
 @tenant_view('finance')
 def export_ledger(request):

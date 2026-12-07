@@ -319,13 +319,66 @@ class AnnouncementDraftForm(forms.Form):
     message = forms.CharField(max_length=500, widget=forms.Textarea(attrs={'rows': 4}), help_text='A draft opens in WhatsApp. Review and press Send there yourself.')
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['person'].queryset = Person.objects.filter(institute=tenant, active=True, whatsapp_opt_in=True).exclude(phone='')
+        self.fields['person'].queryset = Person.objects.filter(institute=tenant, active=True).exclude(phone='')
     def clean_person(self):
         from .whatsapp import whatsapp_digits
         person = self.cleaned_data['person']
         try: whatsapp_digits(person.phone)
         except forms.ValidationError: raise forms.ValidationError('This person needs a valid phone number before opening WhatsApp.')
         return person
+
+class WhatsAppCampaignForm(forms.Form):
+    MODES = [
+        ('all', 'Announce to all (students, teachers & staff)'),
+        ('custom', 'Announce to selected batches, students or teachers'),
+        ('fee_due', 'Pay fee reminder (pending / overdue fees)'),
+    ]
+    FEE_SCOPES = [
+        ('all_due', 'All students with pending or overdue fees'),
+        ('overdue_only', 'Overdue fees only'),
+    ]
+    PACING_CHOICES = [
+        ('safe', 'Safe anti-ban (5–9s random delay + 45s break every 20 msgs)'),
+        ('balanced', 'Balanced (3–6s random delay + 30s break every 25 msgs)'),
+        ('custom', 'Custom interval (min 3s per message)'),
+    ]
+    ROLE_CHOICES = [('student', 'Students'), ('teacher', 'Teachers'), ('staff', 'Other staff')]
+    mode = forms.ChoiceField(choices=MODES, initial='all', label='Campaign type', widget=forms.RadioSelect)
+    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches')
+    include_roles = forms.MultipleChoiceField(choices=ROLE_CHOICES, initial=['student', 'teacher'], required=False, widget=forms.CheckboxSelectMultiple, label='Include from selected batches')
+    students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Specific students')
+    teachers = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Specific teachers / staff')
+    fee_scope = forms.ChoiceField(choices=FEE_SCOPES, initial='all_due', required=False, label='Fee due filter')
+    pacing = forms.ChoiceField(choices=PACING_CHOICES, initial='safe', label='Anti-ban pacing')
+    min_delay_sec = forms.IntegerField(min_value=3, max_value=60, initial=5, required=False, label='Min delay (sec)')
+    max_delay_sec = forms.IntegerField(min_value=3, max_value=90, initial=9, required=False, label='Max delay (sec)')
+    batch_pause_every = forms.IntegerField(min_value=5, max_value=50, initial=20, required=False, label='Cooldown every (msgs)')
+    batch_pause_sec = forms.IntegerField(min_value=10, max_value=180, initial=45, required=False, label='Cooldown duration (sec)')
+    message = forms.CharField(
+        max_length=1000,
+        widget=forms.Textarea(attrs={'rows': 4}),
+        label='Message template',
+        help_text='Personalization variables: {name}, {code}, {institute}, {amount}, {due_date}, {portal_url}. Unique messages reduce spam flags.',
+    )
+    def __init__(self, *args, tenant, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True).order_by('name')
+        self.fields['students'].queryset = Person.objects.filter(institute=tenant, active=True, kind='student').order_by('name')
+        self.fields['teachers'].queryset = Person.objects.filter(institute=tenant, active=True, kind__in=('teacher', 'staff')).order_by('name')
+    def clean(self):
+        data = super().clean()
+        mode = data.get('mode')
+        if mode == 'custom':
+            if not data.get('batches') and not data.get('students') and not data.get('teachers'):
+                raise forms.ValidationError('Select at least one batch, student, or teacher.')
+            if data.get('batches') and not data.get('include_roles') and not data.get('students') and not data.get('teachers'):
+                raise forms.ValidationError('Choose whether to include students, teachers, or staff from the selected batches.')
+        if data.get('pacing') == 'custom':
+            min_d = data.get('min_delay_sec') or 5
+            max_d = data.get('max_delay_sec') or 9
+            if max_d < min_d:
+                self.add_error('max_delay_sec', 'Max delay must be greater than or equal to min delay.')
+        return data
 
 class PlatformProvisionForm(forms.Form):
     institute_name = forms.CharField(max_length=120, label='Institute / branch name')

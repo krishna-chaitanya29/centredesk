@@ -1,6 +1,224 @@
 {% extends 'base.html' %}{% block content %}
-<div class="page-heading"><div><h1>WhatsApp</h1><p class="muted">Prepare receipts and announcements for staff to send in WhatsApp.</p></div></div>
-<div class="dashboard-grid"><section class="panel whatsapp-connection-panel"><h2>Centre number</h2>{% if 'messaging_settings' in permissions %}<p class="muted">Enter your centre’s WhatsApp Business number. CentreDesk opens chats but cannot send messages automatically.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="settings">{% include 'core/whatsapp_connection_fields.html' %}<button class="button">Save number</button></form>{% else %}<p>{% if connection and connection.enabled %}Manual links are enabled for this centre.{% else %}Ask the owner to enable manual WhatsApp links.{% endif %}</p>{% endif %}</section>
-<section class="panel whatsapp-draft-panel"><h2>Prepare an announcement</h2><p class="muted">Choose a person with recorded permission, write a message, then review and send it in WhatsApp. One person at a time. OTPs need a verified provider.</p>{% if not eligible_count %}<div class="notice warning">No person with recorded permission and a phone number is available. The owner can record permission below.</div>{% endif %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="draft">{% if draft_form.non_field_errors %}<div class="notice error">{{ draft_form.non_field_errors }}</div>{% endif %}{% for field in draft_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>{% endfor %}<button class="button secondary" {% if not can_draft %}disabled{% endif %}>Preview WhatsApp draft</button></form>{% if draft_url %}<div class="notice warning spaced"><strong>Ready for review</strong><p>{{ draft_text }}</p><a class="button" href="{{ draft_url }}" target="_blank" rel="noopener noreferrer">Open draft in WhatsApp</a><p class="help">Sending happens only after you press Send in WhatsApp. Use the centre’s signed-in WhatsApp device.</p></div>{% endif %}</section></div>
-{% if 'messaging_settings' in permissions %}<section class="panel form-panel spaced whatsapp-permission-panel"><h2>Recipient permission</h2><p class="muted">Record a person's WhatsApp permission here, separate from their registration form. Ask them or their guardian first.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="consent">{% if consent_form.non_field_errors %}<div class="notice error">{{ consent_form.non_field_errors }}</div>{% endif %}{% for field in consent_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}<button class="button">Save permission</button></form></section>{% endif %}
+<div class="page-heading">
+  <div>
+    <h1>WhatsApp</h1>
+    <p class="muted">Send announcements and fee reminders safely using paced WhatsApp links, personalized messages, and anti-ban cooldown timers.</p>
+  </div>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel whatsapp-connection-panel">
+    <h2>Centre number</h2>
+    {% if 'messaging_settings' in permissions %}
+      <p class="muted">Enter your centre’s WhatsApp Business number. All active students, teachers, and staff with a registered phone are automatically eligible—no separate opt-in needed.</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="settings">
+        {% include 'core/whatsapp_connection_fields.html' %}
+        <button class="button">Save number</button>
+      </form>
+    {% else %}
+      <p>{% if connection and connection.enabled %}WhatsApp links are enabled for this centre.{% else %}Ask the owner to enable WhatsApp links in settings.{% endif %}</p>
+    {% endif %}
+  </section>
+
+  <section class="panel whatsapp-safety-panel">
+    <h2>Anti-ban protection</h2>
+    <p class="muted">Unofficial auto-send bots trigger WhatsApp bans by firing identical messages at fixed intervals. CentreDesk protects your number:</p>
+    <ul class="wa-safety-list">
+      <li><strong>Randomized human delay:</strong> Waits 5–9 seconds (with random jitter) between chats instead of robotic bursts.</li>
+      <li><strong>Batch cooldowns:</strong> Automatically pauses 45 seconds after every 20 messages.</li>
+      <li><strong>Unique personalization:</strong> Inserts each recipient’s <code>{name}</code>, <code>{amount}</code>, and <code>{portal_url}</code> so messages aren’t identical spam hashes.</li>
+      <li><strong>Phone deduplication:</strong> Skips duplicate or invalid phone numbers automatically.</li>
+    </ul>
+  </section>
+</div>
+
+<section class="panel spaced whatsapp-campaign-panel" id="wa-campaign-builder" data-institute-name="{{ tenant.name }}">
+  <div class="panel-heading">
+    <div>
+      <h2>Bulk announcements &amp; fee reminders</h2>
+      <p class="muted"><strong>{{ eligible_count }}</strong> active people with phone numbers · <strong>{{ fee_due_count }}</strong> students with pending fees.</p>
+    </div>
+  </div>
+  <form method="post" id="wa-campaign-form">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="campaign">
+    {% if campaign_form.non_field_errors %}<div class="notice error">{{ campaign_form.non_field_errors }}</div>{% endif %}
+
+    <div class="wa-form-grid">
+      <div class="field wa-mode-field">
+        <label>{{ campaign_form.mode.label }}</label>
+        <div class="wa-radio-group">{{ campaign_form.mode }}</div>
+        {{ campaign_form.mode.errors }}
+      </div>
+
+      <div class="field wa-fee-scope-field" data-wa-section="fee_due">
+        <label for="{{ campaign_form.fee_scope.id_for_label }}">{{ campaign_form.fee_scope.label }}</label>
+        {{ campaign_form.fee_scope }}
+        {{ campaign_form.fee_scope.errors }}
+      </div>
+
+      <div class="field wa-target-box" data-wa-section="batches">
+        <label>{{ campaign_form.batches.label }} <small class="muted">(optional in Fee reminder mode)</small></label>
+        <div class="wa-check-grid">{{ campaign_form.batches }}</div>
+        {{ campaign_form.batches.errors }}
+      </div>
+
+      <div class="field wa-target-box" data-wa-section="roles">
+        <label>{{ campaign_form.include_roles.label }}</label>
+        <div class="wa-check-inline">{{ campaign_form.include_roles }}</div>
+        {{ campaign_form.include_roles.errors }}
+      </div>
+
+      <div class="field wa-target-box" data-wa-section="students">
+        <label>{{ campaign_form.students.label }}</label>
+        <div class="wa-check-grid wa-scroll-box">{{ campaign_form.students }}</div>
+        {{ campaign_form.students.errors }}
+      </div>
+
+      <div class="field wa-target-box" data-wa-section="teachers">
+        <label>{{ campaign_form.teachers.label }}</label>
+        <div class="wa-check-grid wa-scroll-box">{{ campaign_form.teachers }}</div>
+        {{ campaign_form.teachers.errors }}
+      </div>
+
+      <div class="field wa-pacing-field">
+        <label for="{{ campaign_form.pacing.id_for_label }}">{{ campaign_form.pacing.label }}</label>
+        {{ campaign_form.pacing }}
+        {{ campaign_form.pacing.errors }}
+      </div>
+
+      <div class="wa-custom-pacing" data-wa-section="custom_pacing">
+        <div class="field"><label for="{{ campaign_form.min_delay_sec.id_for_label }}">{{ campaign_form.min_delay_sec.label }}</label>{{ campaign_form.min_delay_sec }}{{ campaign_form.min_delay_sec.errors }}</div>
+        <div class="field"><label for="{{ campaign_form.max_delay_sec.id_for_label }}">{{ campaign_form.max_delay_sec.label }}</label>{{ campaign_form.max_delay_sec }}{{ campaign_form.max_delay_sec.errors }}</div>
+        <div class="field"><label for="{{ campaign_form.batch_pause_every.id_for_label }}">{{ campaign_form.batch_pause_every.label }}</label>{{ campaign_form.batch_pause_every }}{{ campaign_form.batch_pause_every.errors }}</div>
+        <div class="field"><label for="{{ campaign_form.batch_pause_sec.id_for_label }}">{{ campaign_form.batch_pause_sec.label }}</label>{{ campaign_form.batch_pause_sec }}{{ campaign_form.batch_pause_sec.errors }}</div>
+      </div>
+
+      <div class="field wa-message-field">
+        <div class="wa-message-header">
+          <label for="{{ campaign_form.message.id_for_label }}">{{ campaign_form.message.label }}</label>
+          <div class="wa-token-buttons">
+            <button type="button" class="button secondary wa-token-btn" data-token="{name}">+ Name</button>
+            <button type="button" class="button secondary wa-token-btn" data-token="{amount}">+ Amount</button>
+            <button type="button" class="button secondary wa-token-btn" data-token="{due_date}">+ Due date</button>
+            <button type="button" class="button secondary wa-token-btn" data-token="{portal_url}">+ Pay link</button>
+          </div>
+        </div>
+        {{ campaign_form.message }}
+        <p class="help">{{ campaign_form.message.help_text }}</p>
+        {{ campaign_form.message.errors }}
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="button" {% if not can_draft %}disabled{% endif %}>Build paced WhatsApp queue</button>
+      {% if not connection or not connection.enabled %}<span class="muted">Enable and save your Centre WhatsApp number above first.</span>{% endif %}
+    </div>
+  </form>
+</section>
+
+{% if campaign_queue %}
+<section class="panel spaced wa-runner-panel" id="wa-queue-runner">
+  {{ campaign_queue|json_script:"wa-queue-data" }}
+  {{ campaign_pacing|json_script:"wa-pacing-data" }}
+  <div class="panel-heading">
+    <div>
+      <h2>Live paced queue · <span id="wa-total-count">{{ campaign_queue|length }}</span> recipients</h2>
+      <p class="muted">Pacing: <strong>{{ campaign_pacing.label }}</strong>{% if campaign_skipped %} · {{ campaign_skipped|length }} skipped (missing/invalid/duplicate phone){% endif %}</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="button" id="wa-start-btn">Start paced timer</button>
+      <button type="button" class="button secondary" id="wa-pause-btn" disabled>Pause</button>
+    </div>
+  </div>
+
+  {% if campaign_queue|length > 100 %}
+  <div class="notice warning">Large batch ({{ campaign_queue|length }} recipients): WhatsApp recommends keeping a single-session broadcast under 100–150 contacts on a new or standard number, or splitting across the day.</div>
+  {% endif %}
+
+  <div class="wa-timer-dashboard">
+    <div class="wa-timer-card">
+      <small>Countdown timer</small>
+      <strong id="wa-countdown-display">Ready</strong>
+      <span id="wa-timer-phase" class="muted">Press Start paced timer to begin</span>
+    </div>
+    <div class="wa-timer-card">
+      <small>Progress</small>
+      <strong><span id="wa-sent-count">0</span> / {{ campaign_queue|length }}</strong>
+      <span id="wa-remaining-eta" class="muted">Est. total: calculating…</span>
+    </div>
+    <div class="wa-timer-card">
+      <small>Popup mode</small>
+      <label class="wa-autoopen-toggle"><input type="checkbox" id="wa-auto-open" checked> Auto-open WhatsApp chat when timer hits 0</label>
+      <span id="wa-popup-hint" class="muted">Allow popups for this site if your browser blocks auto-open.</span>
+    </div>
+  </div>
+
+  <div class="progress-track wa-progress-track"><div class="progress-fill" id="wa-progress-fill" style="width: 0%;"></div></div>
+
+  <div class="wa-current-card" id="wa-current-card">
+    <div class="wa-current-meta">
+      <span class="badge info" id="wa-current-index">1 of {{ campaign_queue|length }}</span>
+      <strong id="wa-current-name">{{ campaign_queue.0.name }}</strong>
+      <span class="muted" id="wa-current-sub">{{ campaign_queue.0.code }} · {{ campaign_queue.0.kind }} · {{ campaign_queue.0.phone }}</span>
+    </div>
+    <p class="wa-current-msg" id="wa-current-msg">{{ campaign_queue.0.message }}</p>
+    <div class="actions">
+      <a class="button" id="wa-open-current-btn" href="{{ campaign_queue.0.url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open in WhatsApp ↗</a>
+      <button type="button" class="button secondary" id="wa-mark-next-btn">Mark opened &amp; start next timer</button>
+      <button type="button" class="button secondary" id="wa-skip-btn">Skip</button>
+    </div>
+  </div>
+
+  <details class="spaced">
+    <summary class="wa-queue-summary">View all {{ campaign_queue|length }} queued messages{% if campaign_skipped %} &amp; {{ campaign_skipped|length }} skipped{% endif %}</summary>
+    <div class="table-wrap spaced">
+      <table>
+        <thead><tr><th>#</th><th>Recipient</th><th>Phone</th><th>Message preview</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody id="wa-queue-tbody">
+          {% for item in campaign_queue %}
+          <tr data-wa-row="{{ forloop.counter0 }}">
+            <td>{{ forloop.counter }}</td>
+            <td><strong>{{ item.name }}</strong><small>{{ item.code }} · {{ item.kind }}</small></td>
+            <td>{{ item.phone }}</td>
+            <td class="break-word">{{ item.message }}</td>
+            <td><span class="badge neutral" data-wa-status="{{ forloop.counter0 }}">Queued</span></td>
+            <td><a class="button secondary" href="{{ item.url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if campaign_skipped %}
+    <div class="notice warning spaced">
+      <strong>Skipped ({{ campaign_skipped|length }}):</strong>
+      {% for sk in campaign_skipped %}{{ sk.name }} ({{ sk.code }} — {{ sk.reason }}){% if not forloop.last %}, {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+  </details>
+</section>
+{% endif %}
+
+<details class="panel spaced whatsapp-draft-panel" {% if draft_url or draft_form.errors %}open{% endif %}>
+  <summary class="wa-queue-summary">Quick 1-on-1 WhatsApp draft</summary>
+  <p class="muted spaced">Send a quick message to one person without building a queue.</p>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="draft">
+    {% if draft_form.non_field_errors %}<div class="notice error">{{ draft_form.non_field_errors }}</div>{% endif %}
+    {% for field in draft_form %}
+      <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}{{ field.errors }}</div>
+    {% endfor %}
+    <button class="button secondary" {% if not can_draft %}disabled{% endif %}>Preview WhatsApp draft</button>
+  </form>
+  {% if draft_url %}
+  <div class="notice warning spaced">
+    <strong>Ready for review</strong>
+    <p>{{ draft_text }}</p>
+    <a class="button" href="{{ draft_url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open draft in WhatsApp</a>
+  </div>
+  {% endif %}
+</details>
 {% endblock %}

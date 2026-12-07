@@ -391,19 +391,18 @@ class AppTests(TestCase):
         self.assertEqual(self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'+911234567890','enabled':'on'}).status_code, 403)
         connection.refresh_from_db()
         self.assertEqual(connection.phone, '+919876543210')
-    def test_whatsapp_requires_opt_in_and_valid_number(self):
+    def test_whatsapp_allows_registered_without_opt_in_and_validates_number(self):
         self.assertEqual(self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'123','enabled':'on'}).status_code, 200)
         self.assertNotContains(self.client.get(reverse('payment_portal', kwargs={'slug':'alpha'})), 'Ask the centre on WhatsApp')
         self.client.post(self.url('whatsapp_center'), {'action':'settings','phone':'+919876543210','enabled':'on'})
         self.student.phone = '9876543210'
         self.student.save(update_fields=['phone'])
         payment = self.pay('100')
-        self.assertNotContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
+        self.assertContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
         response = self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.student.pk,'message':'Hello'})
-        self.assertNotContains(response, 'Open draft in WhatsApp')
-        self.student.whatsapp_opt_in = True
+        self.assertContains(response, 'Open draft in WhatsApp')
         self.student.phone = 'bad-number'
-        self.student.save(update_fields=['whatsapp_opt_in', 'phone'])
+        self.student.save(update_fields=['phone'])
         response = self.client.post(self.url('whatsapp_center'), {'action':'draft','person':self.student.pk,'message':'Hello'})
         self.assertContains(response, 'needs a valid phone number')
         self.assertNotContains(self.client.get(self.url('receipt', pk=payment.pk)), 'Open WhatsApp receipt draft')
@@ -1426,3 +1425,41 @@ class QaAuditRegressionTests(TestCase):
         self.client.logout()
         login_res = self.client.get(reverse('login'))
         self.assertContains(login_res, '<title>Sign in · CentreDesk</title>')
+
+    def test_whatsapp_bulk_campaigns_all_custom_and_fee_due(self):
+        from .models import WhatsAppConnection
+        WhatsAppConnection.objects.create(institute=self.t, phone='+919876500000', enabled=True)
+        student2 = Person.objects.create(institute=self.t, name='Paid Student', code='QA003', kind='student', guardian='G2', phone='+919876543212')
+        Enrollment.objects.create(institute=self.t, student=student2, batch=self.batch_b)
+        Invoice.objects.create(institute=self.t, student=self.student, description='Tuition', amount=Decimal('2500.00'), due_date=timezone.localdate())
+        self.client.force_login(self.owner)
+        # 1. Announce all (teacher + student + student2 = 3)
+        all_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+            'action': 'campaign',
+            'mode': 'all',
+            'pacing': 'safe',
+            'message': 'Hi {name}, class update from {institute}.',
+        })
+        self.assertEqual(len(all_res.context['campaign_queue']), 3)
+        self.assertContains(all_res, 'Live paced queue')
+        # 2. Custom batch A (student + teacher = 2)
+        custom_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+            'action': 'campaign',
+            'mode': 'custom',
+            'batches': [str(self.batch_a.pk)],
+            'include_roles': ['student', 'teacher'],
+            'pacing': 'balanced',
+            'message': 'Batch A notice for {name}',
+        })
+        self.assertEqual(len(custom_res.context['campaign_queue']), 2)
+        # 3. Fee due reminder (only self.student has pending invoice; student2 has 0 due)
+        fee_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+            'action': 'campaign',
+            'mode': 'fee_due',
+            'fee_scope': 'all_due',
+            'pacing': 'safe',
+            'message': 'Hi {name}, pending INR {amount} at {portal_url}',
+        })
+        self.assertEqual(len(fee_res.context['campaign_queue']), 1)
+        self.assertIn('2500.00', fee_res.context['campaign_queue'][0]['message'])
+        self.assertIn(f'/pay/{self.t.slug}/student/{self.student.pk}/', fee_res.context['campaign_queue'][0]['message'])
