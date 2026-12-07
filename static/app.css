@@ -2861,3 +2861,29 @@ section[id], .landing-cinema { scroll-margin-top: 84px; min-width: 0; max-width:
 @media (max-width: 600px) {
   .id-card-body { grid-template-columns: 1fr; text-align: center; justify-items: center; }
 }
+
+.bulk-id-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+@media print {
+  .bulk-id-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .id-card-sheet { break-inside: avoid; page-break-inside: avoid; }
+}
+
+.sub-checkout-qr { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); margin-top: 10px; }
+.sub-checkout-qr img { border-radius: 8px; background: #fff; padding: 6px; border: 1px solid var(--border); }
+
+.wa-header-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 18px; border-radius: 12px; background: linear-gradient(135deg, #075e54, #128c7e); color: #fff; margin-bottom: 16px; }
+.wa-header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.wa-header-bar h1 { margin: 0; font-size: 1.35rem; color: #fff; }
+.wa-header-bar p { margin: 2px 0 0; font-size: .84rem; color: rgba(255, 255, 255, .86); }
+.wa-avatar { width: 42px; height: 42px; border-radius: 999px; background: #25d366; color: #052e16; display: grid; place-items: center; font-weight: 800; font-size: .95rem; flex-shrink: 0; }
+.wa-btn-green { background: #16a34a; border-color: #16a34a; color: #fff; }
+.wa-btn-green:hover { background: #15803d; border-color: #15803d; color: #fff; }
+.wa-theme-shell .whatsapp-campaign-panel, .wa-theme-shell .wa-runner-panel { border-top: 3px solid #128c7e; }
+.wa-chat-canvas { background: #efeae2; border-color: #cbd5c0; }
+.wa-bubble { background: #d9fdd3; color: #111b21; padding: 12px 14px; border-radius: 12px 12px 2px 12px; border: 1px solid #b7e4b0; display: grid; gap: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+.wa-bubble .wa-current-msg { background: transparent; border: 0; padding: 0; color: #111b21; }
+.wa-ticks { justify-self: end; font-size: .72rem; font-weight: 600; color: #0284c7; }
+[data-theme="dark"] .wa-chat-canvas { background: #0b141a; border-color: #202c33; }
+[data-theme="dark"] .wa-bubble { background: #005c4b; color: #e9edef; border-color: #02735e; }
+[data-theme="dark"] .wa-bubble .wa-current-msg { color: #e9edef; }
+[data-theme="dark"] .wa-ticks { color: #53bdeb; }

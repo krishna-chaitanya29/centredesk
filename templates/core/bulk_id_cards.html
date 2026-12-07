@@ -1,0 +1,66 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading no-print">
+  <div>
+    <h1>Student ID cards</h1>
+    <p class="muted">Printable ID cards with Parent Fee Portal QR codes ({{ cards|length }} shown).</p>
+  </div>
+  <div class="actions">
+    <button class="button" type="button" onclick="window.print()">Print all ID cards</button>
+    <a class="button secondary" href="{% url 'people' tenant.slug %}">Back to people</a>
+  </div>
+</div>
+
+<form class="filters no-print" method="get">
+  <div>
+    <label for="q">Search student</label>
+    <input id="q" type="search" name="q" value="{{ q }}" placeholder="Name, code or phone...">
+  </div>
+  <div>
+    <label for="batch">Batch</label>
+    <select id="batch" name="batch">
+      <option value="">All batches</option>
+      {% for b in batches_list %}
+        <option value="{{ b.pk }}" {% if batch_id == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="button secondary">Filter</button>
+</form>
+
+<div class="bulk-id-grid spaced">
+  {% for item in cards %}
+  <article class="panel id-card-sheet">
+    <header class="id-card-header">
+      <div>
+        <strong>{{ tenant.name }}</strong>
+        {% if tenant.city %}<small>{{ tenant.city }}</small>{% endif %}
+        {% if tenant.contact_phone %}<small>{{ tenant.contact_phone }}</small>{% endif %}
+      </div>
+      <span class="badge info">{{ item.person.code }}</span>
+    </header>
+    <div class="id-card-body">
+      <div class="id-card-photo">
+        {% if item.person.photo_jpeg %}
+          <img src="{% url 'attendance_person_photo' tenant.slug item.person.pk %}" alt="{{ item.person.name }}">
+        {% else %}
+          <span class="id-card-monogram">{{ item.person.name|first|upper }}</span>
+        {% endif %}
+      </div>
+      <div class="id-card-info">
+        <h2>{{ item.person.name }}</h2>
+        <p><strong>Guardian:</strong> {{ item.person.guardian|default:'—' }}</p>
+        <p><strong>Phone:</strong> {{ item.person.phone|default:'—' }}</p>
+        {% if item.person.school_roll_number %}<p><strong>Roll:</strong> {{ item.person.school_roll_number }}</p>{% endif %}
+        <p><strong>Batches:</strong> {% for b in item.batches %}{{ b }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</p>
+      </div>
+      <div class="id-card-qr" aria-label="Fee portal QR">
+        {{ item.qr_svg|safe }}
+        <small>Scan for fees</small>
+      </div>
+    </div>
+  </article>
+  {% empty %}
+  <div class="panel empty"><p>No active students matched this filter.</p></div>
+  {% endfor %}
+</div>
+{% endblock %}

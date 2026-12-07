@@ -27,10 +27,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, StudentImportForm, WeeklyScheduleForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, PACING_PRESETS
@@ -1832,8 +1832,18 @@ def revoke_member(request, pk):
 @tenant_view('subscription')
 def subscription(request):
     sub = request.tenant.subscription
-    form = PlanForm(request.POST or None, initial={'plan': sub.plan})
-    if request.method == 'POST':
+    form = PlanForm(request.POST if request.method == 'POST' and request.POST.get('action') != 'checkout' else None, initial={'plan': sub.plan})
+    checkout_form = SubscriptionCheckoutForm(request.POST if request.method == 'POST' and request.POST.get('action') == 'checkout' else None, initial={'plan': sub.plan, 'billing_cycle': 'monthly'})
+    if request.method == 'POST' and request.POST.get('action') == 'checkout':
+        if checkout_form.is_valid():
+            cd = checkout_form.cleaned_data
+            try:
+                order = submit_subscription_order(request.tenant, request.user, plan=cd['plan'], billing_cycle=cd['billing_cycle'], utr_reference=cd['utr_reference'])
+                messages.success(request, f'Checkout {order.number} (₹{order.amount_inr}) submitted! Your subscription will be activated once the UTR is verified.')
+                return redirect('subscription', slug=request.tenant.slug)
+            except ValidationError as error:
+                checkout_form.add_error(None, '; '.join(error.messages))
+    elif request.method == 'POST':
         if not settings.SANDBOX_ENABLED: raise PermissionDenied
         if form.is_valid():
             with transaction.atomic():
@@ -1849,7 +1859,108 @@ def subscription(request):
                     audit(request.tenant, request.user, 'sandbox plan changed', sub)
                     messages.success(request, 'Sandbox plan activated for 30 days. No money charged.')
                     return redirect('subscription', slug=request.tenant.slug)
-    return render(request, 'core/subscription.html', {'title': 'Institute subscription', 'sub': sub, 'form': form, 'plans': Subscription.PLAN_DETAILS})
+    orders = list(SubscriptionOrder.objects.filter(institute=request.tenant)[:20])
+    upi_id = os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    return render(request, 'core/subscription.html', {
+        'title': 'Institute subscription',
+        'sub': sub,
+        'form': form,
+        'checkout_form': checkout_form,
+        'orders': orders,
+        'plans': Subscription.PLAN_DETAILS,
+        'upi_id': upi_id,
+    })
+
+@tenant_view('subscription')
+def subscription_upi_qr(request):
+    plan = request.GET.get('plan', request.tenant.subscription.plan)
+    if plan not in Subscription.PLAN_DETAILS:
+        plan = 'starter'
+    cycle = request.GET.get('cycle', 'monthly')
+    price = Subscription.PLAN_DETAILS[plan]['price_inr']
+    amount = price * 10 if cycle == 'annual' else price
+    from urllib.parse import quote
+    upi_id = os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    note = f'{request.tenant.slug} {plan} {cycle}'[:50]
+    uri = f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote('CentreDesk SaaS')}&am={Decimal(amount):.2f}&cu=INR&tn={quote(note)}"
+    qr = QRCode(border=1, box_size=4)
+    qr.add_data(uri)
+    qr.make(fit=True)
+    return HttpResponse(qr.make_image(image_factory=SvgPathImage).to_string(), content_type='image/svg+xml')
+
+@tenant_view('records')
+def academic_years(request):
+    year_form = AcademicYearForm(request.POST if request.method == 'POST' and request.POST.get('action') == 'create_year' else None, tenant=request.tenant)
+    rollover_form = SessionRolloverForm(request.POST if request.method == 'POST' and request.POST.get('action') == 'rollover' else None, tenant=request.tenant)
+    if request.method == 'POST' and request.POST.get('action') == 'create_year':
+        if year_form.is_valid():
+            try:
+                with transaction.atomic():
+                    lock_writable(request.tenant)
+                    obj = year_form.save(commit=False)
+                    obj.institute = request.tenant
+                    obj.full_clean()
+                    obj.save()
+                    if obj.is_current:
+                        AcademicYear.objects.filter(institute=request.tenant).exclude(pk=obj.pk).update(is_current=False)
+                    audit(request.tenant, request.user, 'academic year created', obj)
+                messages.success(request, f'Academic year {obj.name} saved.')
+                return redirect('academic_years', slug=request.tenant.slug)
+            except ValidationError as error:
+                year_form.add_error(None, '; '.join(error.messages))
+    elif request.method == 'POST' and request.POST.get('action') == 'rollover':
+        if rollover_form.is_valid():
+            cd = rollover_form.cleaned_data
+            try:
+                created_batches, copied_enr = rollover_academic_year(
+                    request.tenant, request.user,
+                    source_year=cd['source_year'],
+                    target_year=cd['target_year'],
+                    copy_enrollments=cd['copy_enrollments'],
+                )
+                messages.success(request, f'Session rollover complete: created {created_batches} batch(es) and copied {copied_enr} student enrollment(s) into {cd["target_year"].name}.')
+                return redirect('academic_years', slug=request.tenant.slug)
+            except ValidationError as error:
+                rollover_form.add_error(None, '; '.join(error.messages))
+    years = list(AcademicYear.objects.filter(institute=request.tenant))
+    return render(request, 'core/academic_years.html', {
+        'title': 'Academic years & rollover',
+        'year_form': year_form,
+        'rollover_form': rollover_form,
+        'years': years,
+    })
+
+@tenant_view()
+def bulk_id_cards(request):
+    batch_id = request.GET.get('batch', '')
+    q = request.GET.get('q', '').strip()
+    qs = Person.objects.filter(institute=request.tenant, active=True, kind='student').prefetch_related('enrollments__batch').order_by('name')
+    if batch_id.isdigit():
+        qs = qs.filter(enrollments__batch_id=int(batch_id)).distinct()
+    else:
+        batch_id = ''
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(phone__icontains=q))
+    students = list(qs[:100])
+    cards = []
+    for person in students:
+        portal_url = request.build_absolute_uri(reverse('public_fee_profile', kwargs={'slug': request.tenant.slug, 'pk': person.pk}))
+        qr = QRCode(border=1, box_size=3)
+        qr.add_data(portal_url)
+        qr.make(fit=True)
+        cards.append({
+            'person': person,
+            'batches': [e.batch.name for e in person.enrollments.all()],
+            'qr_svg': qr.make_image(image_factory=SvgPathImage).to_string(encoding='unicode'),
+        })
+    batches_list = Batch.objects.filter(institute=request.tenant, active=True).order_by('name')
+    return render(request, 'core/bulk_id_cards.html', {
+        'title': 'Student ID cards',
+        'cards': cards,
+        'batches_list': batches_list,
+        'batch_id': batch_id,
+        'q': q,
+    })
 
 @tenant_view('records')
 def institute_settings(request):

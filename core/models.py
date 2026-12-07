@@ -153,9 +153,26 @@ class WhatsAppConnection(models.Model):
     enabled = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
+class AcademicYear(TenantModel):
+    name = models.CharField(max_length=40)
+    starts_on = models.DateField()
+    ends_on = models.DateField()
+    is_current = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-starts_on', '-pk']
+        constraints = [models.UniqueConstraint(fields=['institute', 'name'], name='unique_academic_year_name')]
+    def clean(self):
+        super().clean()
+        if self.starts_on and self.ends_on and self.ends_on <= self.starts_on:
+            raise ValidationError('End date must be after start date.')
+    def __str__(self):
+        return self.name
+
 class Batch(TenantModel):
     name = models.CharField(max_length=100)
     course = models.CharField(max_length=120)
+    academic_year = models.ForeignKey(AcademicYear, on_delete=models.SET_NULL, null=True, blank=True, related_name='batches')
     teacher = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='teaching_batches')
     additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
     staff_members = models.ManyToManyField(Person, blank=True, related_name='staff_batches')
@@ -379,3 +396,21 @@ class Enquiry(TenantModel):
         ordering = ['-created_at']
     def __str__(self):
         return f'{self.student_name} ({self.get_status_display()})'
+
+class SubscriptionOrder(models.Model):
+    CYCLES = [('monthly', 'Monthly'), ('annual', 'Annual (10 months · 2 months free)')]
+    STATUSES = [('pending_verification', 'Pending verification'), ('paid', 'Activated / Paid'), ('cancelled', 'Cancelled')]
+    institute = models.ForeignKey(Institute, on_delete=models.CASCADE, related_name='subscription_orders')
+    plan = models.CharField(max_length=20, choices=Subscription.PLANS)
+    billing_cycle = models.CharField(max_length=12, choices=CYCLES, default='monthly')
+    amount_inr = models.PositiveIntegerField()
+    utr_reference = models.CharField(max_length=80)
+    status = models.CharField(max_length=24, choices=STATUSES, default='pending_verification')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
+    class Meta:
+        ordering = ['-created_at']
+    @property
+    def number(self):
+        return f'SUB-{self.pk:05d}'

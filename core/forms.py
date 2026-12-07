@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry, AcademicYear, SubscriptionOrder
 
 PHONE_REGEX = r'^\+?[0-9][0-9 ()-]{7,23}$'
 PHONE_ERROR = 'Enter a valid phone number.'
@@ -160,7 +160,7 @@ class BatchForm(TenantForm):
     students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Enrolled students')
     class Meta:
         model = Batch
-        fields = ['name', 'course', 'teacher', 'additional_teachers', 'active']
+        fields = ['name', 'course', 'academic_year', 'teacher', 'additional_teachers', 'active']
         labels = {'teacher': 'Lead teacher', 'additional_teachers': 'Other teachers'}
         widgets = {'additional_teachers': forms.CheckboxSelectMultiple}
     def __init__(self, *args, **kwargs):
@@ -322,6 +322,28 @@ class WeeklyScheduleForm(forms.Form):
         if data.get('start_time') and data.get('end_time') and data['end_time'] <= data['start_time']:
             self.add_error('end_time', 'End time must be after start time.')
         return data
+
+class AcademicYearForm(TenantForm):
+    class Meta:
+        model = AcademicYear
+        fields = ['name', 'starts_on', 'ends_on', 'is_current']
+        labels = {'name': 'Academic year (e.g. 2026-27)', 'is_current': 'Set as active academic year'}
+        widgets = {'starts_on': forms.DateInput(attrs={'type': 'date'}), 'ends_on': forms.DateInput(attrs={'type': 'date'})}
+
+class SessionRolloverForm(forms.Form):
+    source_year = forms.ModelChoiceField(queryset=AcademicYear.objects.none(), required=False, empty_label='Unassigned / Current active batches', label='Copy batches from')
+    target_year = forms.ModelChoiceField(queryset=AcademicYear.objects.none(), label='Roll over into')
+    copy_enrollments = forms.BooleanField(required=False, initial=True, label='Promote / copy active student enrollments into new batches')
+    def __init__(self, *args, tenant, **kwargs):
+        super().__init__(*args, **kwargs)
+        qs = AcademicYear.objects.filter(institute=tenant)
+        self.fields['source_year'].queryset = qs
+        self.fields['target_year'].queryset = qs
+
+class SubscriptionCheckoutForm(forms.Form):
+    plan = forms.ChoiceField(choices=Subscription.PLANS, label='Select plan')
+    billing_cycle = forms.ChoiceField(choices=SubscriptionOrder.CYCLES, initial='monthly', label='Billing cycle')
+    utr_reference = forms.CharField(max_length=80, label='UPI / Transaction reference (UTR)', widget=forms.TextInput(attrs={'placeholder': 'e.g. UTR412345678901'}))
 
 class AttendanceFilter(forms.Form):
     date = forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}))

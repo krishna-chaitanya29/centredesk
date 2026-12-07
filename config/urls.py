@@ -30,8 +30,10 @@ urlpatterns = [
     path('platform/institute/<int:pk>/', views.platform_institute_detail, name='platform_institute_detail'),
     path('i/<slug:slug>/', views.dashboard, name='dashboard'),
     path('i/<slug:slug>/settings/', views.institute_settings, name='institute_settings'),
+    path('i/<slug:slug>/academic-years/', views.academic_years, name='academic_years'),
     path('i/<slug:slug>/enquiries/', views.enquiries, name='enquiries'),
     path('i/<slug:slug>/enquiries/<int:pk>/convert/', views.convert_enquiry, name='convert_enquiry'),
+    path('i/<slug:slug>/id-cards/', views.bulk_id_cards, name='bulk_id_cards'),
     path('i/<slug:slug>/people/', views.people, name='people'),
     path('i/<slug:slug>/people/import/', views.student_import, name='student_import'),
     path('i/<slug:slug>/people/import/sample.csv', views.student_import_sample, name='student_import_sample'),
@@ -70,5 +72,6 @@ urlpatterns = [
     path('i/<slug:slug>/team/', views.team, name='team'),
     path('i/<slug:slug>/team/<int:pk>/revoke/', views.revoke_member, name='revoke_member'),
     path('i/<slug:slug>/subscription/', views.subscription, name='subscription'),
+    path('i/<slug:slug>/subscription/upi-qr.svg', views.subscription_upi_qr, name='subscription_upi_qr'),
     path('i/<slug:slug>/activity/', views.audit_log, name='audit'),
 ]

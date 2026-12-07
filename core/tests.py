@@ -1564,3 +1564,51 @@ class QaAuditRegressionTests(TestCase):
             'joined_on': self.student.joined_on.isoformat(), 'active': 'on',
         })
         self.assertRedirects(edit_res, reverse('people', kwargs={'slug': self.t.slug}))
+
+    def test_self_serve_checkout_academic_rollover_bulk_id_cards_and_wa_theme(self):
+        from .models import AcademicYear, SubscriptionOrder
+        self.client.force_login(self.owner)
+        # 1. Self-serve subscription checkout & UPI QR (works even when SANDBOX_ENABLED=False)
+        with override_settings(SANDBOX_ENABLED=False):
+            qr_res = self.client.get(reverse('subscription_upi_qr', kwargs={'slug': self.t.slug}) + '?plan=growth&cycle=annual')
+            self.assertEqual(qr_res.status_code, 200)
+            self.assertEqual(qr_res['Content-Type'], 'image/svg+xml')
+            chk_res = self.client.post(reverse('subscription', kwargs={'slug': self.t.slug}), {
+                'action': 'checkout',
+                'plan': 'growth',
+                'billing_cycle': 'annual',
+                'utr_reference': 'UTR412345678901',
+            })
+            self.assertRedirects(chk_res, reverse('subscription', kwargs={'slug': self.t.slug}))
+            order = SubscriptionOrder.objects.get(institute=self.t, utr_reference='UTR412345678901')
+            self.assertEqual(order.amount_inr, 9990)
+        # 2. Academic year & session rollover
+        y1 = AcademicYear.objects.create(institute=self.t, name='2025-26', starts_on=timezone.localdate().replace(year=2025, month=4, day=1), ends_on=timezone.localdate().replace(year=2026, month=3, day=31), is_current=True)
+        self.batch_a.academic_year = y1
+        self.batch_a.save(update_fields=['academic_year'])
+        self.client.post(reverse('academic_years', kwargs={'slug': self.t.slug}), {
+            'action': 'create_year',
+            'name': '2026-27',
+            'starts_on': '2026-04-01',
+            'ends_on': '2027-03-31',
+        })
+        y2 = AcademicYear.objects.get(institute=self.t, name='2026-27')
+        roll_res = self.client.post(reverse('academic_years', kwargs={'slug': self.t.slug}), {
+            'action': 'rollover',
+            'source_year': str(y1.pk),
+            'target_year': str(y2.pk),
+            'copy_enrollments': 'on',
+        })
+        self.assertRedirects(roll_res, reverse('academic_years', kwargs={'slug': self.t.slug}))
+        y2.refresh_from_db()
+        self.assertTrue(y2.is_current)
+        new_batch = Batch.objects.get(institute=self.t, academic_year=y2, name=self.batch_a.name)
+        self.assertTrue(Enrollment.objects.filter(batch=new_batch, student=self.student).exists())
+        # 3. Bulk /id-cards/ directory
+        bulk_res = self.client.get(reverse('bulk_id_cards', kwargs={'slug': self.t.slug}))
+        self.assertContains(bulk_res, self.student.code)
+        self.assertContains(bulk_res, 'Print all ID cards')
+        # 4. WhatsApp Business theme
+        wa_res = self.client.get(reverse('whatsapp_center', kwargs={'slug': self.t.slug}))
+        self.assertContains(wa_res, 'WhatsApp Business Desk')
+        self.assertContains(wa_res, 'wa-header-bar')

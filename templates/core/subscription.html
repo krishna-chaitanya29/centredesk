@@ -2,7 +2,7 @@
 <div class="page-heading">
   <div>
     <h1>Institute subscription</h1>
-    <p class="muted">Transparent INR plans after your free trial. No per-transaction fees on Direct UPI QR.</p>
+    <p class="muted">Transparent INR plans after your free trial. Upgrade or renew directly via UPI checkout below.</p>
   </div>
   <span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span>
 </div>
@@ -12,25 +12,70 @@
   <article class="panel subscription-plan {% if key == 'growth' %}featured{% endif %}">
     <h2>{{ plan.label }} · ₹{{ plan.price_inr }}/mo</h2>
     <p class="muted">{{ plan.summary }}</p>
-    <p><strong>{{ plan.students }}</strong> active students included</p>
+    <p><strong>{{ plan.students }}</strong> active students included · Annual ₹{{ plan.price_inr|add:plan.price_inr|add:plan.price_inr }}0/yr (2 months free)</p>
   </article>
   {% endfor %}
 </div>
 
-<section class="panel form-panel spaced current-plan-panel">
-  <h2>Your current plan</h2>
-  <dl class="details">
-    <div><dt>Plan</dt><dd>{{ sub.get_plan_display }}</dd></div>
-    <div><dt>Student limit</dt><dd>{{ sub.student_limit }} active students</dd></div>
-    {% if sub.offered_note %}<div><dt>Offered terms</dt><dd>{{ sub.offered_note }}</dd></div>{% endif %}
-    <div><dt>Access through</dt><dd>{{ sub.valid_until|date:'d M Y' }}</dd></div>
-    <div><dt>Billing</dt><dd>{% if sub.status == 'trial' %}Free trial active{% else %}Active CentreDesk subscription{% endif %}</dd></div>
-  </dl>
-  {% if sandbox_enabled %}
-  <div class="notice warning">Testing mode: plan switches below simulate 30 days of access with no charge.</div>
-  <form method="post">{% csrf_token %}{% include 'core/form_fields.html' %}<button class="button">Switch plan (test)</button></form>
-  {% else %}
-  <p class="muted">Your workspace includes full access through <strong>{{ sub.valid_until|date:'d M Y' }}</strong>. To upgrade or renew, contact CentreDesk support from the <a href="{% url 'contact' %}">Contact page</a>.</p>
-  {% endif %}
+<div class="dashboard-grid spaced">
+  <section class="panel current-plan-panel">
+    <h2>Your current plan</h2>
+    <dl class="details">
+      <div><dt>Plan</dt><dd>{{ sub.get_plan_display }}</dd></div>
+      <div><dt>Student limit</dt><dd>{{ sub.student_limit }} active students</dd></div>
+      {% if sub.offered_note %}<div><dt>Offered terms</dt><dd>{{ sub.offered_note }}</dd></div>{% endif %}
+      <div><dt>Access through</dt><dd>{{ sub.valid_until|date:'d M Y' }}</dd></div>
+      <div><dt>Billing</dt><dd>{% if sub.status == 'trial' %}Free trial active{% else %}Active CentreDesk subscription{% endif %}</dd></div>
+    </dl>
+    {% if sandbox_enabled %}
+    <div class="notice warning spaced">Testing mode: sandbox plan switch simulates 30 days with no charge.</div>
+    <form method="post">{% csrf_token %}{% include 'core/form_fields.html' %}<button class="button secondary">Switch plan (test)</button></form>
+    {% endif %}
+  </section>
+
+  <section class="panel" id="self-serve-checkout" data-qr-base="{% url 'subscription_upi_qr' tenant.slug %}">
+    <h2>Self-serve UPI checkout</h2>
+    <p class="muted">Scan the UPI QR (or pay to <code>{{ upi_id }}</code>) and enter your 12-digit UTR reference to submit your renewal or upgrade.</p>
+    <div class="sub-checkout-qr">
+      <img id="sub-upi-qr-img" src="{% url 'subscription_upi_qr' tenant.slug %}?plan={{ sub.plan }}&amp;cycle=monthly" alt="CentreDesk subscription UPI QR" width="150" height="150">
+      <div>
+        <strong id="sub-checkout-amount">Starter · Monthly</strong>
+        <p class="muted">Annual billing gives 2 months free (10× monthly price).</p>
+      </div>
+    </div>
+    <form method="post" class="spaced">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="checkout">
+      {% if checkout_form.non_field_errors %}<div class="notice error">{{ checkout_form.non_field_errors }}</div>{% endif %}
+      {% for field in checkout_form %}
+        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <button class="button">Submit payment &amp; activate request</button>
+    </form>
+  </section>
+</div>
+
+{% if orders %}
+<section class="panel spaced">
+  <h2>Subscription checkout history</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Order</th><th>Plan</th><th>Cycle</th><th>Amount</th><th>UTR / Reference</th><th>Status</th><th>Date</th></tr></thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td><strong>{{ o.number }}</strong></td>
+          <td>{{ o.get_plan_display }}</td>
+          <td>{{ o.get_billing_cycle_display }}</td>
+          <td>₹{{ o.amount_inr }}</td>
+          <td><code>{{ o.utr_reference }}</code></td>
+          <td><span class="badge {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
+          <td>{{ o.created_at|date:'d M Y' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
+{% endif %}
 {% endblock %}

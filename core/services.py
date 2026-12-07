@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
-from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry
+from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
 from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready, get_active_connection, is_connection_ready
 
 def add_months(first, count):
@@ -586,3 +586,61 @@ def convert_enquiry_to_student(tenant, user, enquiry_id):
     enquiry.save(update_fields=['status', 'converted_person'])
     audit(tenant, user, 'enquiry converted to student', enquiry)
     return person
+
+@transaction.atomic
+def rollover_academic_year(tenant, user, *, source_year, target_year, copy_enrollments=True):
+    lock_writable(tenant)
+    if source_year and target_year.pk == source_year.pk:
+        raise ValidationError('Source and target academic years must be different.')
+    source_batches = Batch.objects.filter(institute=tenant, active=True)
+    if source_year:
+        source_batches = source_batches.filter(academic_year=source_year)
+    else:
+        source_batches = source_batches.filter(academic_year__isnull=True)
+    created_batches = 0
+    copied_enrollments = 0
+    for src in source_batches.select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments__student'):
+        new_batch, created = Batch.objects.get_or_create(
+            institute=tenant,
+            name=src.name,
+            academic_year=target_year,
+            defaults={'course': src.course, 'teacher': src.teacher, 'active': True},
+        )
+        if created:
+            new_batch.additional_teachers.set(src.additional_teachers.all())
+            new_batch.staff_members.set(src.staff_members.all())
+            created_batches += 1
+        if copy_enrollments:
+            for enr in src.enrollments.all():
+                if enr.student.active:
+                    _, e_created = Enrollment.objects.get_or_create(institute=tenant, student=enr.student, batch=new_batch)
+                    if e_created:
+                        copied_enrollments += 1
+    AcademicYear.objects.filter(institute=tenant).exclude(pk=target_year.pk).update(is_current=False)
+    target_year.is_current = True
+    target_year.save(update_fields=['is_current'])
+    audit(tenant, user, 'academic year rollover completed', target_year)
+    return created_batches, copied_enrollments
+
+@transaction.atomic
+def submit_subscription_order(tenant, user, *, plan, billing_cycle, utr_reference):
+    if plan not in Subscription.PLAN_DETAILS:
+        raise ValidationError('Select a valid subscription plan.')
+    if billing_cycle not in dict(SubscriptionOrder.CYCLES):
+        raise ValidationError('Select a valid billing cycle.')
+    utr = (utr_reference or '').strip()
+    if len(utr) < 6:
+        raise ValidationError('Enter a valid UPI / transaction reference (at least 6 characters).')
+    monthly_price = Subscription.PLAN_DETAILS[plan]['price_inr']
+    amount_inr = monthly_price * 10 if billing_cycle == 'annual' else monthly_price
+    order = SubscriptionOrder.objects.create(
+        institute=tenant,
+        plan=plan,
+        billing_cycle=billing_cycle,
+        amount_inr=amount_inr,
+        utr_reference=utr,
+        status='pending_verification',
+        created_by=user,
+    )
+    audit(tenant, user, 'subscription checkout submitted', order)
+    return order

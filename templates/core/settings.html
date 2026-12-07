@@ -4,7 +4,10 @@
     <h1>Institute profile</h1>
     <p class="muted">Update your coaching centre’s name, type, city, contact details, and default student code prefix.</p>
   </div>
-  <a class="button secondary" href="{% url 'dashboard' tenant.slug %}">Back to overview</a>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'academic_years' tenant.slug %}">Academic years &amp; rollover</a>
+    <a class="button secondary" href="{% url 'dashboard' tenant.slug %}">Back to overview</a>
+  </div>
 </div>
 
 <section class="panel form-panel">

@@ -1,0 +1,59 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Academic years &amp; session rollover</h1>
+    <p class="muted">Organize batches by academic session (e.g. 2026–27) and promote active students into the new year in one click.</p>
+  </div>
+  <a class="button secondary" href="{% url 'institute_settings' tenant.slug %}">Back to settings</a>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>Add academic year</h2>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_year">
+      {% if year_form.non_field_errors %}<div class="notice error">{{ year_form.non_field_errors }}</div>{% endif %}
+      {% for field in year_form %}
+        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <button class="button">Save academic year</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Session rollover</h2>
+    <p class="muted">Clone active batches and optionally copy active student enrollments into a new academic year.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="rollover">
+      {% if rollover_form.non_field_errors %}<div class="notice error">{{ rollover_form.non_field_errors }}</div>{% endif %}
+      {% for field in rollover_form %}
+        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+      {% endfor %}
+      <button class="button">Run session rollover</button>
+    </form>
+  </section>
+</div>
+
+<section class="panel spaced">
+  <h2>Configured academic years</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Name</th><th>Start date</th><th>End date</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for y in years %}
+        <tr>
+          <td><strong>{{ y.name }}</strong></td>
+          <td>{{ y.starts_on|date:'d M Y' }}</td>
+          <td>{{ y.ends_on|date:'d M Y' }}</td>
+          <td>{% if y.is_current %}<span class="badge success">Active</span>{% else %}<span class="badge neutral">Archived</span>{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="empty">No academic years added yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

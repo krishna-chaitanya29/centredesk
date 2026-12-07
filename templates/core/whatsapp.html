@@ -1,9 +1,14 @@
 {% extends 'base.html' %}{% block content %}
-<div class="page-heading">
-  <div>
-    <h1>WhatsApp</h1>
-    <p class="muted">Send announcements and fee reminders safely using paced WhatsApp links, personalized messages, and anti-ban cooldown timers.</p>
+<div class="wa-theme-shell">
+<div class="wa-header-bar">
+  <div class="wa-header-left">
+    <span class="wa-avatar" aria-hidden="true">WA</span>
+    <div>
+      <h1>WhatsApp Business Desk</h1>
+      <p>Paced announcements &amp; fee reminders with anti-ban cooldown timers</p>
+    </div>
   </div>
+  <span class="badge {% if connection and connection.enabled %}success{% else %}neutral{% endif %}">{% if connection and connection.enabled %}Connected · {{ connection.phone }}{% else %}Not configured{% endif %}</span>
 </div>
 
 <div class="dashboard-grid">
@@ -113,7 +118,7 @@
     </div>
 
     <div class="actions">
-      <button class="button" {% if not can_draft %}disabled{% endif %}>Build paced WhatsApp queue</button>
+      <button class="button wa-btn-green" {% if not can_draft %}disabled{% endif %}>Build paced WhatsApp queue</button>
       {% if not connection or not connection.enabled %}<span class="muted">Enable and save your Centre WhatsApp number above first.</span>{% endif %}
     </div>
   </form>
@@ -158,15 +163,18 @@
 
   <div class="progress-track wa-progress-track"><div class="progress-fill" id="wa-progress-fill" style="width: 0%;"></div></div>
 
-  <div class="wa-current-card" id="wa-current-card">
+  <div class="wa-current-card wa-chat-canvas" id="wa-current-card">
     <div class="wa-current-meta">
       <span class="badge info" id="wa-current-index">1 of {{ campaign_queue|length }}</span>
       <strong id="wa-current-name">{{ campaign_queue.0.name }}</strong>
       <span class="muted" id="wa-current-sub">{{ campaign_queue.0.code }} · {{ campaign_queue.0.kind }} · {{ campaign_queue.0.phone }}</span>
     </div>
-    <p class="wa-current-msg" id="wa-current-msg">{{ campaign_queue.0.message }}</p>
+    <div class="wa-bubble">
+      <p class="wa-current-msg" id="wa-current-msg">{{ campaign_queue.0.message }}</p>
+      <span class="wa-ticks" aria-hidden="true">Ready to send ✓✓</span>
+    </div>
     <div class="actions">
-      <a class="button" id="wa-open-current-btn" href="{{ campaign_queue.0.url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open in WhatsApp ↗</a>
+      <a class="button wa-btn-green" id="wa-open-current-btn" href="{{ campaign_queue.0.url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open in WhatsApp ↗</a>
       <button type="button" class="button secondary" id="wa-mark-next-btn">Mark opened &amp; start next timer</button>
       <button type="button" class="button secondary" id="wa-skip-btn">Skip</button>
     </div>
@@ -217,8 +225,9 @@
   <div class="notice warning spaced">
     <strong>Ready for review</strong>
     <p>{{ draft_text }}</p>
-    <a class="button" href="{{ draft_url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open draft in WhatsApp</a>
+    <a class="button wa-btn-green" href="{{ draft_url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open draft in WhatsApp</a>
   </div>
   {% endif %}
 </details>
+</div>
 {% endblock %}
