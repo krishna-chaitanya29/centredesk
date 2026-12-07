@@ -111,8 +111,8 @@ class PersonForm(TenantForm):
             data['school_roll_number'] = ''
         name = (data.get('name') or '').strip()
         phone_digits = _normalize_phone(data.get('phone'))
-        if name and phone_digits:
-            candidates = Person.objects.filter(institute=self.instance.institute, name__iexact=name).exclude(pk=self.instance.pk).exclude(phone='')
+        if name and phone_digits and data.get('active', True):
+            candidates = Person.objects.filter(institute=self.instance.institute, active=True, name__iexact=name).exclude(pk=self.instance.pk).exclude(phone='')
             if any(_normalize_phone(existing) == phone_digits for existing in candidates.values_list('phone', flat=True)):
                 self.add_error('phone', 'A person with this name and phone number already exists in this centre.')
         if data.get('photo_capture') and data.get('photo_upload'):

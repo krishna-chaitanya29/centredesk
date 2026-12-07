@@ -222,7 +222,7 @@ def platform_alerts(request):
 def home(request):
     if not request.user.is_authenticated:
         site = OfficialSiteConfig.get_solo()
-        return render(request, 'core/landing.html', {'title': 'CentreDesk · Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.PLAN_DETAILS})
+        return render(request, 'core/landing.html', {'title': 'Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.PLAN_DETAILS})
     memberships = Membership.objects.filter(user=request.user).select_related('institute')
     return render(request, 'core/home.html', {'memberships': memberships, 'title': 'Your workspace'})
 
@@ -711,9 +711,18 @@ def attendance_history(request):
     people_ids = {person.pk for person in people}
     records = list(Attendance.objects.filter(institute=request.tenant, date__range=(start, end), person_id__in=people_ids))
     lookup = {(record.person_id, record.date): record.status for record in records}
+    batches_qs = list(Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments').order_by('pk'))
+    legacy_primary_batch = {}
+    batch_member_ids = {}
+    for batch in batches_qs:
+        ids = {batch.teacher_id} | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
+        ids &= people_ids
+        batch_member_ids[batch.pk] = ids
+        for pid in ids:
+            legacy_primary_batch.setdefault(pid, batch.pk)
     def counts(person_ids, batch_id=None):
         if batch_id is not None:
-            relevant = [record for record in records if record.batch_id == batch_id or (record.batch_id is None and record.person_id in person_ids)]
+            relevant = [record for record in records if record.batch_id == batch_id or (record.batch_id is None and legacy_primary_batch.get(record.person_id) == batch_id)]
         else:
             relevant = [record for record in records if record.person_id in person_ids]
         result = {status: sum(record.status == status for record in relevant) for status, _ in Attendance.STATUSES}
@@ -721,17 +730,16 @@ def attendance_history(request):
         result['rate'] = round(100 * (result['present'] + result['late']) / len(relevant)) if relevant else 0
         return result
     batches = []
-    for batch in Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments'):
-        ids = {batch.teacher_id} | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
-        ids &= people_ids
+    for batch in batches_qs:
+        ids = batch_member_ids[batch.pk]
         batches.append({'batch': batch, 'counts': counts(ids, batch_id=batch.pk), 'people_count': len(ids)})
     selected = form.cleaned_data['batch']
     detail_ids = None
     batch_lookup = {}
     if selected:
-        detail_ids = {selected.teacher_id} | set(selected.additional_teachers.values_list('pk', flat=True)) | set(selected.staff_members.values_list('pk', flat=True)) | set(selected.enrollments.values_list('student_id', flat=True))
+        detail_ids = batch_member_ids.get(selected.pk, set()).copy()
         for record in records:
-            if record.batch_id == selected.pk or (record.batch_id is None and record.person_id in detail_ids):
+            if record.batch_id == selected.pk or (record.batch_id is None and legacy_primary_batch.get(record.person_id) == selected.pk):
                 batch_lookup[(record.person_id, record.date)] = record.status
         detail_ids |= {record.person_id for record in records if record.batch_id == selected.pk}
     detail = []

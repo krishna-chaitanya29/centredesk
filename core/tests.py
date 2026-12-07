@@ -1551,3 +1551,15 @@ class QaAuditRegressionTests(TestCase):
         })
         self.assertRedirects(team_res, reverse('team', kwargs={'slug': self.t.slug}))
         self.assertTrue(Person.objects.filter(institute=self.t, name='Linked Teacher', kind='teacher').exists())
+        # 9. Legacy batch=None attendance is not double-counted across multi-batch enrollments, and inactive duplicate doesn't block active edit
+        Enrollment.objects.create(institute=self.t, student=self.student, batch=self.batch_b)
+        Attendance.objects.create(institute=self.t, person=self.student, batch=None, date=timezone.localdate() - timedelta(days=1), status='present', recorded_by=self.owner)
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}))
+        total_by_batch = sum(row['counts']['marked'] for row in hist.context['batches'])
+        self.assertEqual(total_by_batch, hist.context['overall']['marked'])
+        Person.objects.create(institute=self.t, name=self.student.name, code='QA998', kind='student', phone=self.student.phone, active=False)
+        edit_res = self.client.post(reverse('edit', kwargs={'slug': self.t.slug, 'kind': 'person', 'pk': self.student.pk}), {
+            'name': self.student.name, 'kind': 'student', 'guardian': self.student.guardian, 'phone': self.student.phone,
+            'joined_on': self.student.joined_on.isoformat(), 'active': 'on',
+        })
+        self.assertRedirects(edit_res, reverse('people', kwargs={'slug': self.t.slug}))

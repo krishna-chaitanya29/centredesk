@@ -464,6 +464,8 @@ code {
 main {
   width: 100%;
   max-width: 1360px;
+  min-width: 0;
+  overflow-x: clip;
   margin: 0 auto;
   padding: 28px 32px 48px;
   flex: 1;
@@ -1749,10 +1751,10 @@ th:last-child, td:last-child { padding-right: 20px; }
 }
 
 /* Compact records keep the primary action and identity in view on narrow screens. */
-.compact-records { display: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-.compact-record { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.compact-records { display: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; max-width: 100%; min-width: 0; }
+.compact-record { padding: 14px 16px; border-bottom: 1px solid var(--border); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .compact-record:last-child { border-bottom: 0; }
-.compact-record-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.compact-record-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; max-width: 100%; }
 .compact-record-heading > div { min-width: 0; flex: 1; }
 .compact-record-heading strong { display: block; font-size: .9375rem; overflow-wrap: anywhere; word-break: break-word; }
 .compact-record-heading small, .compact-record-batches { overflow-wrap: anywhere; word-break: break-word; }
@@ -2795,13 +2797,14 @@ html[data-theme="dark"] {
 .demo-check-label { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 0; }
 .demo-check-label input { width: 17px; height: 17px; margin: 0; flex-shrink: 0; }
 .landing-feature-grid code { white-space: nowrap; }
-section[id], .landing-cinema { scroll-margin-top: 84px; }
+section[id], .landing-cinema { scroll-margin-top: 84px; min-width: 0; max-width: 100%; overflow-x: clip; }
 @media (max-width: 760px) {
   .landing-cinema .panel-heading { flex-direction: column; align-items: flex-start; gap: 12px; }
   .landing-cinema .panel-heading .actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .landing-cinema .panel-heading .actions .button { justify-content: center; text-align: center; }
+  .demo-browser-frame, .demo-browser-top, .demo-mini-main, .demo-mock-list, .demo-mock-card, .demo-mock-row { min-width: 0; max-width: 100%; }
   .demo-browser-top .badge { display: none; }
-  .demo-app-body { grid-template-columns: 1fr; }
+  .demo-app-body { grid-template-columns: minmax(0, 1fr); }
   .demo-mini-sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .demo-mini-brand { grid-column: 1 / -1; margin-bottom: 2px; }
   .demo-mini-main { padding: 14px; }
