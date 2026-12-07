@@ -2841,3 +2841,20 @@ section[id], .landing-cinema { scroll-margin-top: 84px; }
   .wa-runner-panel .panel-heading { flex-direction: column; align-items: stretch; gap: 10px; }
   .wa-runner-panel .panel-heading .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.landing-price strong { font-size: 1.75rem; color: var(--ink); }
+.id-card-sheet { max-width: 520px; margin: 0 auto; border: 2px solid var(--border-strong); border-radius: 14px; overflow: hidden; }
+.id-card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.id-card-header strong { display: block; font-size: 1.05rem; }
+.id-card-header small { display: block; color: var(--muted); }
+.id-card-body { display: grid; grid-template-columns: 84px minmax(0, 1fr) 110px; gap: 16px; align-items: center; padding-top: 14px; }
+.id-card-photo img { width: 84px; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
+.id-card-monogram { display: grid; place-items: center; width: 84px; height: 96px; border-radius: 10px; background: var(--teal); color: #fff; font-size: 2rem; font-weight: 700; }
+.id-card-info h2 { margin: 0 0 6px; font-size: 1.1rem; }
+.id-card-info p { margin: 2px 0; font-size: .84rem; }
+.id-card-qr { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.id-card-qr svg { width: 96px; height: 96px; }
+.id-card-qr small { color: var(--muted); font-size: .72rem; }
+@media (max-width: 600px) {
+  .id-card-body { grid-template-columns: 1fr; text-align: center; justify-items: center; }
+}

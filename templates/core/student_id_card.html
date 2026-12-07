@@ -1,0 +1,43 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading no-print">
+  <div>
+    <h1>Student ID card</h1>
+    <p class="muted">Print or save as PDF. The QR code opens {{ person.name }}’s parent fee portal.</p>
+  </div>
+  <div class="actions">
+    <button class="button" type="button" onclick="window.print()">Print ID card</button>
+    <a class="button secondary" href="{% url 'people' tenant.slug %}">Back to people</a>
+  </div>
+</div>
+
+<article class="panel id-card-sheet">
+  <header class="id-card-header">
+    <div>
+      <strong>{{ tenant.name }}</strong>
+      {% if tenant.city %}<small>{{ tenant.city }}</small>{% endif %}
+      {% if tenant.contact_phone %}<small>{{ tenant.contact_phone }}</small>{% endif %}
+    </div>
+    <span class="badge info">{{ person.code }}</span>
+  </header>
+  <div class="id-card-body">
+    <div class="id-card-photo">
+      {% if person.photo_jpeg %}
+        <img src="{% url 'attendance_person_photo' tenant.slug person.pk %}" alt="{{ person.name }}">
+      {% else %}
+        <span class="id-card-monogram">{{ person.name|first|upper }}</span>
+      {% endif %}
+    </div>
+    <div class="id-card-info">
+      <h2>{{ person.name }}</h2>
+      <p><strong>Guardian:</strong> {{ person.guardian|default:'—' }}</p>
+      <p><strong>Phone:</strong> {{ person.phone|default:'—' }}</p>
+      {% if person.school_roll_number %}<p><strong>School roll:</strong> {{ person.school_roll_number }}</p>{% endif %}
+      <p><strong>Batches:</strong> {% for b in batches %}{{ b.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</p>
+    </div>
+    <div class="id-card-qr" aria-label="Fee portal QR">
+      {{ qr_svg|safe }}
+      <small>Scan for fees</small>
+    </div>
+  </div>
+</article>
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Import students (CSV)</h1>
+    <p class="muted">Upload a UTF-8 CSV file to register multiple students at once and assign batches automatically.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'student_import_sample' tenant.slug %}">Download sample CSV</a>
+    <a class="button secondary" href="{% url 'people' tenant.slug %}">Back to people</a>
+  </div>
+</div>
+
+<section class="panel form-panel">
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {% include 'core/form_fields.html' %}
+    <button class="button">Import students</button>
+  </form>
+  {% if skipped_rows %}
+  <div class="notice warning spaced">
+    <strong>Skipped rows ({{ skipped_rows|length }}):</strong>
+    <ul>
+      {% for item in skipped_rows %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

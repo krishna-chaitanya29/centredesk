@@ -1,0 +1,62 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Admissions &amp; enquiries</h1>
+    <p class="muted">Track prospective student enquiries, follow-up dates, and convert leads into enrolled students in one click.</p>
+  </div>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>New enquiry</h2>
+    <form method="post">
+      {% csrf_token %}
+      {% include 'core/form_fields.html' %}
+      <button class="button">Save enquiry</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="panel-heading">
+      <h2>Enquiry pipeline</h2>
+      <form method="get" class="actions">
+        <select name="status" aria-label="Filter by status" onchange="this.form.submit()">
+          <option value="">All statuses</option>
+          {% for value, label in statuses %}
+            <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
+
+    {% for row in rows %}
+      <article class="compact-record">
+        <div class="compact-record-heading">
+          <div>
+            <strong>{{ row.student_name }}</strong>
+            <small>{{ row.phone }}{% if row.guardian_name %} · Guardian: {{ row.guardian_name }}{% endif %}</small>
+            {% if row.course_interest or row.preferred_batch %}
+              <small>{% if row.course_interest %}{{ row.course_interest }}{% endif %}{% if row.preferred_batch %} · Batch: {{ row.preferred_batch.name }}{% endif %}</small>
+            {% endif %}
+            {% if row.follow_up_date %}<small>Follow-up: {{ row.follow_up_date|date:'d M Y' }}</small>{% endif %}
+            {% if row.notes %}<small class="muted">{{ row.notes }}</small>{% endif %}
+          </div>
+          <span class="badge {% if row.status == 'converted' %}success{% elif row.status == 'follow_up' %}warning{% else %}neutral{% endif %}">{{ row.get_status_display }}</span>
+        </div>
+        <div class="actions spaced">
+          {% if row.converted_person %}
+            <a class="button secondary" href="{% url 'student_fees' tenant.slug row.converted_person.pk %}">Open student ({{ row.converted_person.code }})</a>
+          {% else %}
+            <form method="post" action="{% url 'convert_enquiry' tenant.slug row.pk %}">
+              {% csrf_token %}
+              <button class="button">Convert to student</button>
+            </form>
+          {% endif %}
+        </div>
+      </article>
+    {% empty %}
+      <div class="empty"><p>No enquiries recorded yet. Add your first walk-in or phone enquiry on the left.</p></div>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

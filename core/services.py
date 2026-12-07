@@ -1,14 +1,16 @@
 """Business writes: tenant checks, locking, validation and audit in one transaction."""
-from decimal import Decimal
-from datetime import date, timedelta
+import csv
+import io
 import re
 import uuid
+from decimal import Decimal, InvalidOperation
+from datetime import date, datetime, timedelta
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
-from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent
+from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry
 from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready, get_active_connection, is_connection_ready
 
 def add_months(first, count):
@@ -443,3 +445,144 @@ def provision_institute_for_owner(*, institute_name, owner_username, owner_email
     Subscription.objects.create(institute=tenant, plan=plan, status=status, valid_until=timezone.localdate() + timedelta(days=days), custom_student_limit=custom_student_limit or None, offered_note=(offered_note or '').strip(), sandbox=False)
     audit(tenant, user, 'institute provisioned by operator', tenant)
     return tenant, user
+
+@transaction.atomic
+def refund_payment(tenant, user, payment_id, reason=''):
+    lock_writable(tenant)
+    payment = Payment.objects.select_for_update().select_related('invoice').get(pk=payment_id, institute=tenant)
+    if payment.status != 'confirmed':
+        raise ValidationError('Only confirmed payments can be refunded or reversed.')
+    payment.status = 'refunded'
+    payment.refunded_by = user
+    payment.refunded_at = timezone.now()
+    payment.refund_reason = (reason or '').strip()[:240]
+    payment.save(update_fields=['status', 'refunded_by', 'refunded_at', 'refund_reason'])
+    audit(tenant, user, 'payment refunded', payment)
+    return payment
+
+@transaction.atomic
+def generate_weekly_sessions(tenant, user, *, batch, room, weekdays, start_time, end_time, start_date, weeks):
+    lock_writable(tenant)
+    if not weekdays:
+        raise ValidationError('Select at least one weekday.')
+    if end_time <= start_time:
+        raise ValidationError('End time must be after start time.')
+    if not 1 <= weeks <= 12:
+        raise ValidationError('Choose between 1 and 12 weeks.')
+    tz = timezone.get_current_timezone()
+    weekday_set = {int(d) for d in weekdays}
+    created = 0
+    skipped = 0
+    for offset in range(weeks * 7):
+        day = start_date + timedelta(days=offset)
+        if day.weekday() not in weekday_set:
+            continue
+        starts_at = timezone.make_aware(datetime.combine(day, start_time), tz)
+        ends_at = timezone.make_aware(datetime.combine(day, end_time), tz)
+        if ClassSession.objects.filter(institute=tenant, batch=batch, starts_at=starts_at).exists():
+            skipped += 1
+            continue
+        session = ClassSession(institute=tenant, batch=batch, starts_at=starts_at, ends_at=ends_at, room=room.strip())
+        session.full_clean()
+        session.save()
+        audit(tenant, user, 'session created', session)
+        created += 1
+    return created, skipped
+
+def _norm_phone(value):
+    digits = re.sub(r'\D', '', value or '')
+    if len(digits) == 12 and digits.startswith('91'):
+        return digits[2:]
+    if len(digits) == 11 and digits.startswith('0'):
+        return digits[1:]
+    return digits
+
+@transaction.atomic
+def import_students_csv(tenant, user, csv_file):
+    lock_writable(tenant)
+    raw = csv_file.read()
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        raise ValidationError('Upload a UTF-8 CSV file.')
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValidationError('The CSV file is empty or missing a header row.')
+    existing_pairs = {
+        (p.name.strip().lower(), _norm_phone(p.phone))
+        for p in Person.objects.filter(institute=tenant).exclude(phone='')
+    }
+    batches_by_name = {b.name.strip().lower(): b for b in Batch.objects.filter(institute=tenant, active=True)}
+    created = 0
+    skipped = []
+    for idx, row in enumerate(reader, start=2):
+        if idx > 502:
+            skipped.append(f'Row {idx}: limit of 500 rows per upload reached.')
+            break
+        norm_row = {(k or '').strip().lower(): (v or '').strip() for k, v in row.items()}
+        name = norm_row.get('name', '')
+        guardian = norm_row.get('guardian') or norm_row.get('father_name') or ''
+        phone = norm_row.get('phone', '')
+        email = norm_row.get('email', '')
+        roll = norm_row.get('school_roll_number') or norm_row.get('roll') or ''
+        fee_raw = norm_row.get('standard_fee') or norm_row.get('fee') or ''
+        batch_name = norm_row.get('batch') or norm_row.get('batch_name') or ''
+        if not name or not guardian:
+            skipped.append(f'Row {idx}: name and guardian are required.')
+            continue
+        if phone and not re.fullmatch(r'^\+?[0-9][0-9 ()-]{7,23}$', phone):
+            skipped.append(f'Row {idx} ({name}): invalid phone "{phone}".')
+            continue
+        norm_p = _norm_phone(phone)
+        if norm_p and (name.lower(), norm_p) in existing_pairs:
+            skipped.append(f'Row {idx} ({name}): duplicate name and phone.')
+            continue
+        fee = None
+        if fee_raw:
+            try:
+                fee = Decimal(fee_raw)
+                if fee <= 0:
+                    raise InvalidOperation
+            except (InvalidOperation, ValueError):
+                skipped.append(f'Row {idx} ({name}): invalid fee "{fee_raw}".')
+                continue
+        person = Person(
+            institute=tenant,
+            kind='student',
+            name=name[:120],
+            guardian=guardian[:120],
+            phone=phone[:24],
+            email=email[:254],
+            school_roll_number=roll[:40],
+            standard_fee=fee,
+        )
+        save_record(person, tenant, user, code_prefix=tenant.person_code_prefix)
+        if norm_p:
+            existing_pairs.add((name.lower(), norm_p))
+        if batch_name and batch_name.lower() in batches_by_name:
+            Enrollment.objects.get_or_create(institute=tenant, student=person, batch=batches_by_name[batch_name.lower()])
+        created += 1
+    return created, skipped
+
+@transaction.atomic
+def convert_enquiry_to_student(tenant, user, enquiry_id):
+    lock_writable(tenant)
+    enquiry = Enquiry.objects.select_for_update().select_related('preferred_batch').get(pk=enquiry_id, institute=tenant)
+    if enquiry.converted_person_id:
+        raise ValidationError('This enquiry has already been converted to a student.')
+    person = Person(
+        institute=tenant,
+        kind='student',
+        name=enquiry.student_name,
+        guardian=enquiry.guardian_name or 'Guardian',
+        phone=enquiry.phone,
+        email=enquiry.email,
+    )
+    save_record(person, tenant, user, code_prefix=tenant.person_code_prefix)
+    if enquiry.preferred_batch_id:
+        Enrollment.objects.get_or_create(institute=tenant, student=person, batch=enquiry.preferred_batch)
+    enquiry.status = 'converted'
+    enquiry.converted_person = person
+    enquiry.save(update_fields=['status', 'converted_person'])
+    audit(tenant, user, 'enquiry converted to student', enquiry)
+    return person

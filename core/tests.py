@@ -1463,3 +1463,91 @@ class QaAuditRegressionTests(TestCase):
         self.assertEqual(len(fee_res.context['campaign_queue']), 1)
         self.assertIn('2500.00', fee_res.context['campaign_queue'][0]['message'])
         self.assertIn(f'/pay/{self.t.slug}/student/{self.student.pk}/', fee_res.context['campaign_queue'][0]['message'])
+
+    def test_settings_enquiries_import_id_card_weekly_refund_and_team_link(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .models import Enquiry
+        self.client.force_login(self.owner)
+        # 1. Landing & subscription INR pricing
+        self.client.logout()
+        landing = self.client.get(reverse('home'))
+        self.assertContains(landing, '₹499')
+        self.assertContains(landing, '₹999')
+        self.client.force_login(self.owner)
+        sub_res = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
+        self.assertContains(sub_res, '₹499/mo')
+        # 2. Institute settings
+        set_res = self.client.post(reverse('institute_settings', kwargs={'slug': self.t.slug}), {
+            'name': 'QA Academy Updated',
+            'institute_type': 'coaching',
+            'city': 'Hyderabad',
+            'admin_name': 'Owner Admin',
+            'contact_phone': '+919876543210',
+            'address': 'Main Road',
+            'person_code_prefix': 'QA',
+        })
+        self.assertRedirects(set_res, reverse('institute_settings', kwargs={'slug': self.t.slug}))
+        self.t.refresh_from_db()
+        self.assertEqual(self.t.city, 'Hyderabad')
+        # 3. Enquiries & 1-click conversion
+        enq_res = self.client.post(reverse('enquiries', kwargs={'slug': self.t.slug}), {
+            'student_name': 'Lead Kid',
+            'guardian_name': 'Lead Parent',
+            'phone': '+919876543299',
+            'preferred_batch': str(self.batch_a.pk),
+            'source': 'Walk-in',
+            'status': 'new',
+        })
+        self.assertRedirects(enq_res, reverse('enquiries', kwargs={'slug': self.t.slug}))
+        enq = Enquiry.objects.get(institute=self.t, student_name='Lead Kid')
+        conv_res = self.client.post(reverse('convert_enquiry', kwargs={'slug': self.t.slug, 'pk': enq.pk}))
+        self.assertRedirects(conv_res, reverse('enquiries', kwargs={'slug': self.t.slug}))
+        enq.refresh_from_db()
+        self.assertEqual(enq.status, 'converted')
+        self.assertIsNotNone(enq.converted_person)
+        self.assertTrue(Enrollment.objects.filter(student=enq.converted_person, batch=self.batch_a).exists())
+        # 4. CSV import
+        csv_bytes = b'name,guardian,phone,email,school_roll_number,standard_fee,batch\nCSV Student,CSV Guard,+919876543288,csv@example.com,R99,2000,Batch A\n'
+        imp_res = self.client.post(reverse('student_import', kwargs={'slug': self.t.slug}), {
+            'csv_file': SimpleUploadedFile('students.csv', csv_bytes, content_type='text/csv'),
+        })
+        self.assertRedirects(imp_res, reverse('people', kwargs={'slug': self.t.slug}))
+        self.assertTrue(Person.objects.filter(institute=self.t, name='CSV Student').exists())
+        # 5. Student ID card
+        id_res = self.client.get(reverse('student_id_card', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+        self.assertContains(id_res, self.student.code)
+        self.assertContains(id_res, 'Scan for fees')
+        # 6. Weekly schedule generator
+        sched_res = self.client.post(reverse('schedule', kwargs={'slug': self.t.slug}), {
+            'action': 'weekly',
+            'batch': str(self.batch_a.pk),
+            'room': 'Room 101',
+            'weekdays': ['0', '2'],
+            'start_time': '09:00',
+            'end_time': '10:30',
+            'start_date': timezone.localdate().isoformat(),
+            'weeks': '2',
+        })
+        self.assertRedirects(sched_res, reverse('schedule', kwargs={'slug': self.t.slug}))
+        self.assertGreaterEqual(ClassSession.objects.filter(institute=self.t, batch=self.batch_a, room='Room 101').count(), 3)
+        # 7. Payment refund
+        inv = Invoice.objects.create(institute=self.t, student=self.student, description='Refundable', amount=Decimal('1000.00'), due_date=timezone.localdate())
+        pay = Payment.objects.create(institute=self.t, invoice=inv, amount=Decimal('1000.00'), method='cash', status='confirmed', recorded_by=self.owner)
+        ref_res = self.client.post(reverse('refund_payment', kwargs={'slug': self.t.slug, 'pk': pay.pk}), {'reason': 'Duplicate entry'})
+        self.assertRedirects(ref_res, reverse('invoice', kwargs={'slug': self.t.slug, 'pk': inv.pk}))
+        pay.refresh_from_db(); inv.refresh_from_db()
+        self.assertEqual(pay.status, 'refunded')
+        self.assertEqual(inv.balance, Decimal('1000.00'))
+        # 8. Team member auto-creates People profile
+        team_res = self.client.post(reverse('team', kwargs={'slug': self.t.slug}), {
+            'username': 'qa_new_teacher',
+            'email': 'teacher@example.com',
+            'role': 'teacher',
+            'full_name': 'Linked Teacher',
+            'phone': '+919876543277',
+            'create_staff_profile': 'on',
+            'password1': 'StrongPass!2026',
+            'password2': 'StrongPass!2026',
+        })
+        self.assertRedirects(team_res, reverse('team', kwargs={'slug': self.t.slug}))
+        self.assertTrue(Person.objects.filter(institute=self.t, name='Linked Teacher', kind='teacher').exists())

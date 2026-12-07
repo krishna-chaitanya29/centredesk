@@ -27,10 +27,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
+from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, StudentImportForm, WeeklyScheduleForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, PACING_PRESETS
@@ -222,7 +222,7 @@ def platform_alerts(request):
 def home(request):
     if not request.user.is_authenticated:
         site = OfficialSiteConfig.get_solo()
-        return render(request, 'core/landing.html', {'title': 'CentreDesk · Institute Operations, Attendance & Fees', 'site': site})
+        return render(request, 'core/landing.html', {'title': 'CentreDesk · Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.PLAN_DETAILS})
     memberships = Membership.objects.filter(user=request.user).select_related('institute')
     return render(request, 'core/home.html', {'memberships': memberships, 'title': 'Your workspace'})
 
@@ -385,6 +385,8 @@ def signup(request):
             tenant = Institute.objects.create(
                 name=form.cleaned_data['institute_name'],
                 slug=f'{slugify(form.cleaned_data["institute_name"])[:40] or "institute"}-{uuid.uuid4().hex[:8]}',
+                institute_type=form.cleaned_data.get('institute_type') or 'coaching',
+                city=form.cleaned_data.get('city', ''),
                 admin_name=form.cleaned_data.get('admin_name', ''),
                 contact_phone=form.cleaned_data.get('contact_phone', ''),
                 address=form.cleaned_data.get('address', ''),
@@ -520,6 +522,26 @@ def batches(request):
 
 @tenant_view()
 def schedule(request):
+    weekly_form = WeeklyScheduleForm(request.POST if request.method == 'POST' and request.POST.get('action') == 'weekly' else None, tenant=request.tenant, initial={'start_date': timezone.localdate()})
+    if request.method == 'POST' and request.POST.get('action') == 'weekly':
+        if 'records' not in request.permissions:
+            raise PermissionDenied
+        if weekly_form.is_valid():
+            cd = weekly_form.cleaned_data
+            try:
+                created, skipped = generate_weekly_sessions(
+                    request.tenant, request.user,
+                    batch=cd['batch'], room=cd['room'],
+                    weekdays=cd['weekdays'], start_time=cd['start_time'],
+                    end_time=cd['end_time'], start_date=cd['start_date'], weeks=cd['weeks'],
+                )
+                msg = f'Created {created} recurring class session(s).'
+                if skipped:
+                    msg += f' Skipped {skipped} existing slot(s).'
+                messages.success(request, msg)
+                return redirect('schedule', slug=request.tenant.slug)
+            except ValidationError as error:
+                weekly_form.add_error(None, '; '.join(error.messages))
     base_qs = ClassSession.objects.filter(institute=request.tenant).select_related('batch', 'batch__teacher').prefetch_related('batch__additional_teachers')
     when = request.GET.get('when', 'upcoming')
     batch_id = request.GET.get('batch', '')
@@ -547,7 +569,7 @@ def schedule(request):
         teachers = [session.batch.teacher, *session.batch.additional_teachers.all()]
         rows.append({'session': session, 'teachers': [{'person': teacher, 'status': marked.get((teacher.pk, day), 'not marked')} for teacher in teachers]})
     batches_list = Batch.objects.filter(institute=request.tenant).order_by('name')
-    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows, 'when': when, 'batch_id': batch_id, 'batches_list': batches_list, 'upcoming_count': upcoming_count, 'past_count': past_count})
+    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows, 'when': when, 'batch_id': batch_id, 'batches_list': batches_list, 'upcoming_count': upcoming_count, 'past_count': past_count, 'weekly_form': weekly_form})
 
 @require_POST
 @tenant_view('records')
@@ -1768,6 +1790,18 @@ def team(request):
                 user = form.save()
                 obj = Membership.objects.create(institute=request.tenant, user=user, role=form.cleaned_data['role'])
                 audit(request.tenant, request.user, 'access granted', obj)
+                if form.cleaned_data.get('create_staff_profile'):
+                    kind = 'teacher' if form.cleaned_data['role'] == 'teacher' else 'staff'
+                    display_name = (form.cleaned_data.get('full_name') or '').strip() or user.username
+                    if not Person.objects.filter(institute=request.tenant, name__iexact=display_name).exists():
+                        staff_person = Person(
+                            institute=request.tenant,
+                            name=display_name,
+                            kind=kind,
+                            email=user.email,
+                            phone=form.cleaned_data.get('phone', ''),
+                        )
+                        save_record(staff_person, request.tenant, request.user, code_prefix=request.tenant.person_code_prefix)
         except ValidationError as e: form.add_error(None, '; '.join(e.messages))
         else:
             messages.success(request, 'Team account created. Share its temporary password securely; the user can change it after signing in.')
@@ -1807,7 +1841,115 @@ def subscription(request):
                     audit(request.tenant, request.user, 'sandbox plan changed', sub)
                     messages.success(request, 'Sandbox plan activated for 30 days. No money charged.')
                     return redirect('subscription', slug=request.tenant.slug)
-    return render(request, 'core/subscription.html', {'title': 'Institute subscription', 'sub': sub, 'form': form})
+    return render(request, 'core/subscription.html', {'title': 'Institute subscription', 'sub': sub, 'form': form, 'plans': Subscription.PLAN_DETAILS})
+
+@tenant_view('records')
+def institute_settings(request):
+    form = InstituteSettingsForm(request.POST or None, instance=request.tenant)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                obj = form.save()
+                audit(request.tenant, request.user, 'institute settings updated', obj)
+            messages.success(request, 'Institute profile saved.')
+            return redirect('institute_settings', slug=request.tenant.slug)
+        except ValidationError as error:
+            form.add_error(None, '; '.join(error.messages))
+    return render(request, 'core/settings.html', {'title': 'Institute profile', 'form': form})
+
+@tenant_view('records')
+def enquiries(request):
+    form = EnquiryForm(request.POST or None, tenant=request.tenant)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                obj = form.save(commit=False)
+                obj.institute = request.tenant
+                obj.full_clean()
+                obj.save()
+                audit(request.tenant, request.user, 'enquiry recorded', obj)
+            messages.success(request, 'Enquiry saved.')
+            return redirect('enquiries', slug=request.tenant.slug)
+        except ValidationError as error:
+            form.add_error(None, '; '.join(error.messages))
+    status = request.GET.get('status', '')
+    qs = Enquiry.objects.filter(institute=request.tenant).select_related('preferred_batch', 'converted_person')
+    if status:
+        qs = qs.filter(status=status)
+    return render(request, 'core/enquiries.html', {
+        'title': 'Admissions & enquiries',
+        'form': form,
+        'rows': list(qs[:150]),
+        'status': status,
+        'statuses': Enquiry.STATUSES,
+    })
+
+@require_POST
+@tenant_view('records')
+def convert_enquiry(request, pk):
+    enquiry = get_object_or_404(Enquiry, institute=request.tenant, pk=pk)
+    try:
+        person = convert_enquiry_to_student(request.tenant, request.user, enquiry.pk)
+        messages.success(request, f'Converted {person.name} ({person.code}) into an enrolled student.')
+    except ValidationError as error:
+        messages.error(request, '; '.join(error.messages))
+    return redirect('enquiries', slug=request.tenant.slug)
+
+@tenant_view('records')
+def student_import(request):
+    form = StudentImportForm(request.POST or None, request.FILES or None)
+    skipped_rows = []
+    if request.method == 'POST' and form.is_valid():
+        try:
+            created, skipped_rows = import_students_csv(request.tenant, request.user, form.cleaned_data['csv_file'])
+            if created:
+                messages.success(request, f'Imported {created} student(s) successfully.')
+            if not created and skipped_rows:
+                messages.warning(request, 'No students were imported. Review the skipped rows below.')
+            elif not skipped_rows:
+                return redirect('people', slug=request.tenant.slug)
+        except ValidationError as error:
+            form.add_error(None, '; '.join(error.messages))
+    return render(request, 'core/people_import.html', {'title': 'Import students (CSV)', 'form': form, 'skipped_rows': skipped_rows})
+
+@tenant_view('records')
+def student_import_sample(request):
+    response = HttpResponse(content_type='text/csv')
+    response['Content-Disposition'] = 'attachment; filename="centredesk-students-sample.csv"'
+    writer = csv.writer(response)
+    writer.writerow(['name', 'guardian', 'phone', 'email', 'school_roll_number', 'standard_fee', 'batch'])
+    writer.writerow(['Aarav Sharma', 'Rajesh Sharma', '+919876543210', 'aarav@example.com', '101', '3500', 'Morning Batch'])
+    return response
+
+@tenant_view()
+def student_id_card(request, pk):
+    person = get_object_or_404(Person, institute=request.tenant, pk=pk, kind='student')
+    batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=person).order_by('name'))
+    portal_url = request.build_absolute_uri(reverse('public_fee_profile', kwargs={'slug': request.tenant.slug, 'pk': person.pk}))
+    qr = QRCode(border=1, box_size=4)
+    qr.add_data(portal_url)
+    qr.make(fit=True)
+    qr_svg = qr.make_image(image_factory=SvgPathImage).to_string(encoding='unicode')
+    return render(request, 'core/student_id_card.html', {
+        'title': f'ID Card · {person.name}',
+        'person': person,
+        'batches': batches,
+        'portal_url': portal_url,
+        'qr_svg': qr_svg,
+    })
+
+@require_POST
+@tenant_view('finance')
+def refund_payment_view(request, pk):
+    payment = get_object_or_404(Payment, institute=request.tenant, pk=pk)
+    try:
+        refund_payment(request.tenant, request.user, payment.pk, request.POST.get('reason', ''))
+        messages.success(request, f'Receipt {payment.number} marked as refunded. Invoice balance updated.')
+    except ValidationError as error:
+        messages.error(request, '; '.join(error.messages))
+    return redirect('invoice', slug=request.tenant.slug, pk=payment.invoice_id)
 
 @tenant_view('audit')
 def audit_log(request):

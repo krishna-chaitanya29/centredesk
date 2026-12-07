@@ -8,8 +8,17 @@ from django.db import models
 from django.utils import timezone
 
 class Institute(models.Model):
+    INSTITUTE_TYPES = [
+        ('coaching', 'Coaching / Competitive Exams'),
+        ('tuition', 'School / Tuition Centre'),
+        ('skill', 'Skill / Coding / Arts Academy'),
+        ('school', 'School / College'),
+        ('other', 'Other'),
+    ]
     name = models.CharField(max_length=120)
     slug = models.SlugField(unique=True)
+    institute_type = models.CharField(max_length=24, choices=INSTITUTE_TYPES, default='coaching', blank=True)
+    city = models.CharField(max_length=80, blank=True, default='')
     person_code_prefix = models.CharField(max_length=8, default='CD')
     admin_name = models.CharField(max_length=120, blank=True, default='')
     contact_phone = models.CharField(max_length=24, blank=True, default='')
@@ -81,6 +90,11 @@ class Membership(models.Model):
 
 class Subscription(models.Model):
     PLANS = [('starter', 'Starter · 100 students'), ('growth', 'Growth · 500 students'), ('scale', 'Scale · 2,000 students')]
+    PLAN_DETAILS = {
+        'starter': {'price_inr': 499, 'students': 100, 'label': 'Starter', 'summary': 'Up to 100 active students · Unlimited batches & attendance'},
+        'growth': {'price_inr': 999, 'students': 500, 'label': 'Growth', 'summary': 'Up to 500 active students · Multi-staff roles, UPI QR & WhatsApp'},
+        'scale': {'price_inr': 1999, 'students': 2000, 'label': 'Scale', 'summary': 'Up to 2,000 active students · Priority support & full scale'},
+    }
     institute = models.OneToOneField(Institute, on_delete=models.CASCADE)
     plan = models.CharField(max_length=20, choices=PLANS, default='starter')
     status = models.CharField(max_length=20, choices=[('trial', 'Trial'), ('active', 'Active'), ('past_due', 'Past due'), ('cancelled', 'Cancelled')], default='trial')
@@ -295,7 +309,7 @@ class Invoice(TenantModel):
 
 class Payment(TenantModel):
     METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway'), ('gateway_test', 'Test gateway'), ('gateway_live', 'Online gateway')]
-    STATUSES = [('confirmed', 'Confirmed'), ('pending_confirmation', 'Pending admin confirmation'), ('rejected', 'Rejected')]
+    STATUSES = [('confirmed', 'Confirmed'), ('pending_confirmation', 'Pending admin confirmation'), ('rejected', 'Rejected'), ('refunded', 'Refunded')]
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     method = models.CharField(max_length=16, choices=METHODS)
@@ -306,6 +320,9 @@ class Payment(TenantModel):
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='confirmed_payments')
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    refunded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='refunded_payments')
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refund_reason = models.CharField(max_length=240, blank=True, default='')
     class Meta:
         ordering = ['-created_at']
         constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='payment_positive')]
@@ -343,3 +360,22 @@ class AuditEvent(TenantModel):
     object_id = models.CharField(max_length=80)
     created_at = models.DateTimeField(auto_now_add=True)
     class Meta: ordering = ['-created_at']
+
+class Enquiry(TenantModel):
+    STATUSES = [('new', 'New'), ('contacted', 'Contacted'), ('follow_up', 'Follow-up'), ('converted', 'Converted'), ('lost', 'Closed / Lost')]
+    student_name = models.CharField(max_length=120)
+    guardian_name = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=24)
+    email = models.EmailField(blank=True)
+    course_interest = models.CharField(max_length=120, blank=True)
+    preferred_batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='enquiries')
+    source = models.CharField(max_length=60, blank=True, default='Walk-in')
+    status = models.CharField(max_length=20, choices=STATUSES, default='new')
+    follow_up_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(max_length=500, blank=True)
+    converted_person = models.ForeignKey(Person, on_delete=models.SET_NULL, null=True, blank=True, related_name='source_enquiries')
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-created_at']
+    def __str__(self):
+        return f'{self.student_name} ({self.get_status_display()})'

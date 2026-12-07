@@ -7,7 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute
+from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry
 
 PHONE_REGEX = r'^\+?[0-9][0-9 ()-]{7,23}$'
 PHONE_ERROR = 'Enter a valid phone number.'
@@ -23,19 +23,23 @@ def _normalize_phone(value):
 
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
+    institute_type = forms.ChoiceField(choices=Institute.INSTITUTE_TYPES, initial='coaching', required=False, label='Institute type')
+    city = forms.CharField(max_length=80, required=False, label='City')
     admin_name = forms.CharField(max_length=120, label='Owner / admin full name')
     contact_phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
     address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
 
 class SignupForm(UserCreationForm):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
+    institute_type = forms.ChoiceField(choices=Institute.INSTITUTE_TYPES, initial='coaching', required=False, label='Institute type')
+    city = forms.CharField(max_length=80, required=False, label='City')
     admin_name = forms.CharField(max_length=120, label='Owner / admin full name')
     contact_phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
     address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
     email = forms.EmailField(required=True, label='Owner email address')
     class Meta:
         model = User
-        fields = ['username', 'email', 'admin_name', 'contact_phone', 'institute_name', 'address', 'password1', 'password2']
+        fields = ['username', 'email', 'admin_name', 'contact_phone', 'institute_name', 'institute_type', 'city', 'address', 'password1', 'password2']
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['username'].help_text = 'Choose your desired login username.'
@@ -261,12 +265,63 @@ class OnlineAmountForm(forms.Form):
 class MemberForm(UserCreationForm):
     role = forms.ChoiceField(choices=[r for r in Membership.ROLES if r[0] != 'owner'])
     email = forms.EmailField(required=True)
+    full_name = forms.CharField(max_length=120, required=False, label='Full name (for People / Batches)')
+    phone = forms.RegexField(PHONE_REGEX, max_length=24, required=False, label='Phone (optional)', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
+    create_staff_profile = forms.BooleanField(required=False, initial=True, label='Also create a People profile so they can be assigned to batches')
     class Meta:
         model = User
-        fields = ['username', 'email', 'role', 'password1', 'password2']
+        fields = ['username', 'email', 'role', 'full_name', 'phone', 'create_staff_profile', 'password1', 'password2']
 
 class PlanForm(forms.Form):
     plan = forms.ChoiceField(choices=Subscription.PLANS)
+
+class InstituteSettingsForm(forms.ModelForm):
+    contact_phone = forms.RegexField(PHONE_REGEX, max_length=24, required=False, label='Phone / WhatsApp number', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
+    person_code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Default student code prefix')
+    class Meta:
+        model = Institute
+        fields = ['name', 'institute_type', 'city', 'admin_name', 'contact_phone', 'address', 'person_code_prefix']
+        labels = {
+            'name': 'Institute or coaching centre name',
+            'institute_type': 'Institute type',
+            'city': 'City',
+            'admin_name': 'Owner / admin full name',
+            'address': 'Centre address',
+        }
+        widgets = {'address': forms.Textarea(attrs={'rows': 2})}
+    def clean_person_code_prefix(self):
+        return self.cleaned_data['person_code_prefix'].upper()
+
+class EnquiryForm(TenantForm):
+    phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}))
+    class Meta:
+        model = Enquiry
+        fields = ['student_name', 'guardian_name', 'phone', 'email', 'course_interest', 'preferred_batch', 'source', 'status', 'follow_up_date', 'notes']
+        widgets = {
+            'follow_up_date': forms.DateInput(attrs={'type': 'date'}),
+            'notes': forms.Textarea(attrs={'rows': 2}),
+        }
+
+class StudentImportForm(forms.Form):
+    csv_file = forms.FileField(label='Student CSV file', widget=forms.ClearableFileInput(attrs={'accept': '.csv,text/csv'}), help_text='UTF-8 CSV with columns: name, guardian, phone, email, school_roll_number, standard_fee, batch')
+
+class WeeklyScheduleForm(forms.Form):
+    WEEKDAYS = [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')]
+    batch = forms.ModelChoiceField(queryset=Batch.objects.none(), label='Batch')
+    room = forms.CharField(max_length=80, label='Room / Hall')
+    weekdays = forms.MultipleChoiceField(choices=WEEKDAYS, widget=forms.CheckboxSelectMultiple, label='Repeat on days')
+    start_time = forms.TimeField(widget=forms.TimeInput(attrs={'type': 'time'}), label='Start time')
+    end_time = forms.TimeField(widget=forms.TimeInput(attrs={'type': 'time'}), label='End time')
+    start_date = forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}), label='Starting from')
+    weeks = forms.IntegerField(min_value=1, max_value=12, initial=4, label='Number of weeks')
+    def __init__(self, *args, tenant, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['batch'].queryset = Batch.objects.filter(institute=tenant, active=True).order_by('name')
+    def clean(self):
+        data = super().clean()
+        if data.get('start_time') and data.get('end_time') and data['end_time'] <= data['start_time']:
+            self.add_error('end_time', 'End time must be after start time.')
+        return data
 
 class AttendanceFilter(forms.Form):
     date = forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}))

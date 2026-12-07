@@ -39,10 +39,21 @@
 
     <h3>Payment history</h3>
     {% for p in invoice.payments.all %}
-    <a class="compact-row" href="{% url 'receipt' tenant.slug p.pk %}">
-      <span>{{ p.number }} <span class="badge {% if p.status == 'pending_confirmation' %}warning{% elif p.status == 'rejected' %}neutral{% endif %}">{{ p.get_status_display }}</span><small>{{ p.get_method_display }} · {{ p.created_at|date:'d M Y' }}{% if p.confirmed_by %} · confirmed by {{ p.confirmed_by.username }}{% endif %}</small></span>
-      <strong>₹{{ p.amount|floatformat:2 }}</strong>
-    </a>
+    <div class="compact-row">
+      <a href="{% url 'receipt' tenant.slug p.pk %}">
+        <span>{{ p.number }} <span class="badge {% if p.status == 'pending_confirmation' %}warning{% elif p.status == 'rejected' or p.status == 'refunded' %}neutral{% endif %}">{{ p.get_status_display }}</span><small>{{ p.get_method_display }} · {{ p.created_at|date:'d M Y' }}{% if p.confirmed_by %} · confirmed by {{ p.confirmed_by.username }}{% endif %}{% if p.status == 'refunded' and p.refund_reason %} · {{ p.refund_reason }}{% endif %}</small></span>
+      </a>
+      <div class="actions">
+        <strong>₹{{ p.amount|floatformat:2 }}</strong>
+        {% if p.status == 'confirmed' %}
+        <form method="post" action="{% url 'refund_payment' tenant.slug p.pk %}" data-confirm="Refund / reverse this payment? The invoice balance will reopen.">
+          {% csrf_token %}
+          <input type="hidden" name="reason" value="Refunded by office">
+          <button class="text-button danger">Refund</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
     {% empty %}
     <p class="muted">No payments recorded yet.</p>
     {% endfor %}

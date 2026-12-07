@@ -101,7 +101,7 @@
 {% endif %}
 
 <section class="spaced" aria-labelledby="batch-fees-heading">
-  <div class="section-heading"><h2 id="batch-fees-heading">Batch-wise fee collection</h2><span class="muted">Click any batch to view student-by-student fee details and collect</span></div>
+  <div class="section-heading"><h2 id="batch-fees-heading">Batch-wise fee collection</h2><span class="muted">Click any batch to view student-by-student fee details. Multi-batch students appear in each batch card; Centre Totals above are deduplicated.</span></div>
   <div class="fee-batch-list">
     {% for entry in batch_overview %}
     <a class="batch-fee-card" href="{% url 'batch_fees' tenant.slug entry.batch.pk %}">
