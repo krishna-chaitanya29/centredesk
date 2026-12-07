@@ -1893,6 +1893,10 @@ th:last-child, td:last-child { padding-right: 20px; }
   }
 
   .attendance-roster[data-layout="grid"] {
+    grid-template-columns: repeat(var(--attendance-columns, 3), minmax(0, 1fr));
+  }
+
+  .attendance-roster[data-layout="grid"] .attendance-person-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
