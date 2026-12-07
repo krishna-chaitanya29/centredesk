@@ -1341,6 +1341,7 @@ class QaAuditRegressionTests(TestCase):
     def test_404_hides_urlconf_when_debug_false(self):
         res = self.client.get('/nonexistent-settings-page/')
         self.assertEqual(res.status_code, 404)
+        self.assertContains(res, '<title>Page not found · CentreDesk</title>', status_code=404)
         self.assertNotContains(res, 'Using the URLconf defined in', status_code=404)
 
     def test_waived_invoice_excluded_from_batch_billed_and_copy(self):
