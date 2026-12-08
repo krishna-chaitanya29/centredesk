@@ -2895,3 +2895,132 @@ code { background: var(--surface-subtle); padding: 2px 6px; border-radius: 5px; 
 [data-theme="dark"] .wa-bubble { background: #005c4b; color: #e9edef; border-color: #02735e; }
 [data-theme="dark"] .wa-bubble .wa-current-msg { color: #e9edef; }
 [data-theme="dark"] .wa-ticks { color: #53bdeb; }
+
+/* Modern SaaS UI polish: grouped sidebar, pill toggles, interactive chips, photo processing feedback */
+.nav-group-label {
+  display: block;
+  padding: 12px 12px 4px;
+  font-size: .68rem;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+@media (max-width: 1024px) {
+  .nav-group-label { display: none; }
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+.checkbox-field input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--border-strong);
+  border: 0;
+  cursor: pointer;
+  transition: background-color .18s ease;
+}
+.checkbox-field input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .24);
+  transition: transform .18s ease;
+}
+.checkbox-field input[type="checkbox"]:checked {
+  background: var(--teal);
+}
+.checkbox-field input[type="checkbox"]:checked::after {
+  transform: translateX(18px);
+}
+.checkbox-field label {
+  margin: 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.wa-radio-group ul, .wa-check-grid ul, .wa-check-inline ul,
+.form-panel ul#id_batches, .form-panel ul#id_additional_teachers, .form-panel ul#id_students {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wa-radio-group label, .wa-check-grid label, .wa-check-inline label,
+.form-panel ul#id_batches label, .form-panel ul#id_additional_teachers label, .form-panel ul#id_students label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: .84rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
+}
+.wa-radio-group label:has(input:checked),
+.wa-check-grid label:has(input:checked),
+.wa-check-inline label:has(input:checked),
+.form-panel ul#id_batches label:has(input:checked),
+.form-panel ul#id_additional_teachers label:has(input:checked),
+.form-panel ul#id_students label:has(input:checked) {
+  border-color: var(--teal);
+  background: var(--mint);
+  color: var(--mint-ink);
+  font-weight: 650;
+}
+
+.photo-status-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--teal);
+  border-radius: 12px;
+  background: var(--mint);
+}
+.photo-status-box img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.photo-status-box strong { display: block; font-size: .92rem; }
+.photo-status-box.is-processing { border-color: var(--warning-border); background: var(--warning-bg); }
+
+.btn-spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin-right: 8px;
+  border: 2px solid rgba(255, 255, 255, .35);
+  border-top-color: #fff;
+  border-radius: 999px;
+  animation: cdSpin .75s linear infinite;
+}
+@keyframes cdSpin { to { transform: rotate(360deg); } }

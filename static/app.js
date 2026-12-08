@@ -684,3 +684,46 @@ if (subCheckout) {
   cycleSel?.addEventListener('change', updateCheckoutPreview);
   updateCheckoutPreview();
 }
+
+const photoStatusBox = document.getElementById('photo-processing-status');
+if (photoStatusBox) {
+  const form = photoStatusBox.closest('form');
+  const previewImg = document.getElementById('photo-preview-img');
+  const titleEl = document.getElementById('photo-status-title');
+  const subEl = document.getElementById('photo-status-sub');
+  const submitBtn = document.getElementById('record-submit-btn');
+  const fileInputs = form ? [...form.querySelectorAll('input[type="file"]')] : [];
+
+  fileInputs.forEach(input => {
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      photoStatusBox.hidden = false;
+      photoStatusBox.classList.add('is-processing');
+      if (titleEl) titleEl.textContent = 'Processing photo preview…';
+      if (subEl) subEl.textContent = `${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB) · Preparing thumbnail…`;
+      const reader = new FileReader();
+      reader.onload = e => {
+        if (previewImg && e.target?.result) previewImg.src = e.target.result;
+        photoStatusBox.classList.remove('is-processing');
+        if (titleEl) titleEl.textContent = 'Photo ready to save';
+        if (subEl) subEl.textContent = `${file.name} (${Math.round(file.size / 1024)} KB) · Will be compressed automatically on save.`;
+      };
+      reader.readAsDataURL(file);
+    });
+  });
+
+  form?.addEventListener('submit', () => {
+    const hasFile = fileInputs.some(inp => inp.files && inp.files.length > 0);
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> ${hasFile ? 'Processing photo & saving…' : 'Saving…'}`;
+    }
+    if (hasFile) {
+      photoStatusBox.hidden = false;
+      photoStatusBox.classList.add('is-processing');
+      if (titleEl) titleEl.textContent = 'Compressing & uploading photo…';
+      if (subEl) subEl.textContent = 'Please wait a moment while we optimize the image.';
+    }
+  });
+}

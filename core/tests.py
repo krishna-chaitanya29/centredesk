@@ -431,22 +431,21 @@ class AppTests(TestCase):
         self.assertEqual(AuditEvent.objects.filter(object_type='Person',object_id=str(p.pk)).count(),2)
         self.assertEqual(list(p.status_events.values_list('active', flat=True)), [False, True])
         self.assertContains(self.client.get(self.url('people'), {'show': '1'}), 'History')
-    def test_person_prefix_guardian_fee_and_aadhaar_last4(self):
-        base={'kind':'student','guardian':'Mother','joined_on':str(self.today),'active':'on','code_prefix':'BG','standard_fee':'1250.00','school_roll_number':'COL-7','aadhaar_last4':'1234'}
+    def test_person_prefix_guardian_fee_and_no_aadhaar_field(self):
+        add_page = self.client.get(self.url('add', kind='person'))
+        self.assertNotContains(add_page, 'aadhaar_last4')
+        self.assertContains(add_page, 'photo-processing-status')
+        base={'kind':'student','guardian':'Mother','joined_on':str(self.today),'active':'on','code_prefix':'BG','standard_fee':'1250.00','school_roll_number':'COL-7'}
         self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'One',**base}).status_code,302)
         self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'Two',**base}).status_code,302)
         one=Person.objects.get(name='One'); two=Person.objects.get(name='Two')
         self.assertEqual((one.code,two.code),('BG001','BG002'))
         self.assertEqual(one.standard_fee,Decimal('1250.00'))
         self.assertEqual(one.school_roll_number,'COL-7')
-        self.assertEqual(one.aadhaar_last4,'1234')
         self.t.refresh_from_db()
         self.assertEqual(self.t.person_code_prefix,'BG')
         missing=self.client.post(self.url('add',kind='person'),{'name':'Missing',**{**base,'guardian':''}})
         self.assertContains(missing,'Enter a father, mother or guardian name')
-        full=self.client.post(self.url('add',kind='person'),{'name':'Full ID',**{**base,'aadhaar_last4':'123456789012'}})
-        self.assertEqual(full.status_code,200)
-        self.assertFalse(Person.objects.filter(name='Full ID').exists())
         staff=self.client.post(self.url('add',kind='person'),{'name':'Support','kind':'staff','code_prefix':'BG','joined_on':str(self.today),'active':'on','standard_fee':'500','guardian':'Should clear'})
         self.assertEqual(staff.status_code,302)
         self.assertIsNone(Person.objects.get(name='Support').standard_fee)
@@ -1652,3 +1651,47 @@ class QaAuditRegressionTests(TestCase):
         self.assertRedirects(act, reverse('platform_pricing'))
         order.refresh_from_db()
         self.assertEqual(order.status, 'paid')
+
+    def test_batch_without_teacher_and_official_whatsapp_api(self):
+        from .models import WhatsAppConnection
+        self.client.force_login(self.owner)
+        # 1. Create batch without assigning a lead teacher
+        batch_res = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'batch'}), {
+            'name': 'Unassigned Batch',
+            'course': 'Physics',
+            'active': 'on',
+        })
+        self.assertRedirects(batch_res, reverse('batches', kwargs={'slug': self.t.slug}))
+        b = Batch.objects.get(institute=self.t, name='Unassigned Batch')
+        self.assertIsNone(b.teacher)
+        self.assertContains(self.client.get(reverse('batches', kwargs={'slug': self.t.slug})), 'Unassigned Batch')
+        # 2. Configure Official WhatsApp Cloud API & dispatch campaign
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            cfg_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+                'action': 'settings',
+                'phone': '+919876500000',
+                'send_mode': 'official_api',
+                'phone_number_id': '109876543210',
+                'access_token': 'EAAB_TEST_TOKEN',
+                'default_template_name': 'fee_reminder',
+                'default_template_lang': 'en_US',
+                'enabled': 'on',
+            })
+            self.assertRedirects(cfg_res, reverse('whatsapp_center', kwargs={'slug': self.t.slug}))
+            conn = WhatsAppConnection.objects.get(institute=self.t)
+            self.assertTrue(conn.has_official_api)
+            class FakeResp:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self): return b'{"messages":[{"id":"wamid.TEST123"}]}'
+            with patch('urllib.request.urlopen', return_value=FakeResp()) as mock_open:
+                send_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+                    'action': 'campaign',
+                    'mode': 'all',
+                    'pacing': 'safe',
+                    'message': 'Hello {name} from {institute}',
+                    'dispatch_official': '1',
+                })
+                self.assertEqual(send_res.status_code, 200)
+                self.assertTrue(mock_open.called)
+                self.assertContains(send_res, 'wamid.TEST123')

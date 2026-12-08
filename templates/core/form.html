@@ -6,7 +6,16 @@
     {% csrf_token %}
     {% if person_code %}<div class="notice">Centre code: <strong>{{ person_code }}</strong>. The code stays with this person.</div>{% endif %}
     {% include 'core/form_fields.html' %}
-    <div class="actions"><button class="button" type="submit">{{ submit_label|default:'Save record' }}</button>{% if cancel_url %}<a class="button secondary" href="{{ cancel_url }}">Cancel</a>{% endif %}</div>
+    {% if person_form %}
+    <div id="photo-processing-status" class="photo-status-box" hidden>
+      <img id="photo-preview-img" src="" alt="Selected photo preview">
+      <div>
+        <strong id="photo-status-title">Photo ready</strong>
+        <small id="photo-status-sub" class="muted">Will be resized and compressed when you save.</small>
+      </div>
+    </div>
+    {% endif %}
+    <div class="actions"><button class="button" type="submit" id="record-submit-btn">{{ submit_label|default:'Save record' }}</button>{% if cancel_url %}<a class="button secondary" href="{{ cancel_url }}">Cancel</a>{% endif %}</div>
   </form>
 </section>
 {% if editing_batch %}

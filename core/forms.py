@@ -63,13 +63,12 @@ class PersonForm(TenantForm):
     loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
     class Meta:
         model = Person
-        fields = ['name', 'kind', 'email', 'phone', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'joined_on', 'active']
-        labels = {'guardian': 'Father / mother / guardian', 'school_roll_number': 'School / college roll number', 'aadhaar_last4': 'Aadhaar last four digits', 'standard_fee': 'Agreed fee (INR)'}
-        help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.', 'aadhaar_last4': 'Optional. Do not enter a full Aadhaar number.'}
+        fields = ['name', 'kind', 'email', 'phone', 'guardian', 'school_roll_number', 'standard_fee', 'joined_on', 'active']
+        labels = {'guardian': 'Father / mother / guardian', 'school_roll_number': 'School / college roll number', 'standard_fee': 'Agreed fee (INR)'}
+        help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.'}
         widgets = {
             'joined_on': forms.DateInput(attrs={'type': 'date'}),
             'phone': forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}),
-            'aadhaar_last4': forms.TextInput(attrs={'inputmode': 'numeric', 'pattern': '[0-9]{4}', 'maxlength': '4'}),
         }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -90,7 +89,7 @@ class PersonForm(TenantForm):
         else:
             self.fields['code_prefix'].initial = tenant.person_code_prefix
         if not self.instance.photo_jpeg: self.fields.pop('remove_photo')
-        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'aadhaar_last4', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
+        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
     def clean_phone(self):
         value = (self.cleaned_data.get('phone') or '').strip()
@@ -165,6 +164,8 @@ class BatchForm(TenantForm):
         widgets = {'additional_teachers': forms.CheckboxSelectMultiple}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['teacher'].required = False
+        self.fields['teacher'].empty_label = 'No lead teacher assigned yet'
         self.fields['teacher'].queryset = self.fields['teacher'].queryset.filter(kind='teacher').filter(Q(active=True) | Q(pk=self.instance.teacher_id))
         self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher', active=True)
         self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student', active=True)
@@ -174,7 +175,8 @@ class BatchForm(TenantForm):
             self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student').filter(Q(active=True) | Q(pk__in=self.instance.enrollments.values_list('student_id', flat=True)))
         assigned = {}
         for batch in Batch.objects.filter(institute=self.instance.institute).select_related('teacher').prefetch_related('additional_teachers'):
-            assigned.setdefault(batch.teacher_id, []).append(batch.name)
+            if batch.teacher_id:
+                assigned.setdefault(batch.teacher_id, []).append(batch.name)
             for teacher in batch.additional_teachers.all(): assigned.setdefault(teacher.pk, []).append(batch.name)
         def teacher_label(person):
             names = assigned.get(person.pk, [])
@@ -378,11 +380,31 @@ class PublicFeeVerifyForm(forms.Form):
     phone = forms.CharField(max_length=24, label='Registered phone number')
 
 class WhatsAppConnectionForm(forms.ModelForm):
+    send_mode = forms.ChoiceField(choices=WhatsAppConnection.MODES, required=False, initial='official_api', label='Sending method')
+    access_token = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(render_value=False, attrs={'placeholder': 'Paste Meta Cloud API permanent token (leave blank to keep existing)'}),
+        label='Meta Cloud API Access Token',
+    )
+    def clean_send_mode(self):
+        return self.cleaned_data.get('send_mode') or 'official_api'
     class Meta:
         model = WhatsAppConnection
-        fields = ['phone', 'enabled']
-        labels = {'phone': 'Centre WhatsApp number', 'enabled': 'Show WhatsApp contact and enable manual drafts'}
-        help_texts = {'phone': 'Use international format, such as +919876543210. Open drafts on a device signed in to this number.'}
+        fields = ['phone', 'send_mode', 'phone_number_id', 'business_account_id', 'default_template_name', 'default_template_lang', 'enabled']
+        labels = {
+            'phone': 'Centre WhatsApp Business number',
+            'send_mode': 'Sending method',
+            'phone_number_id': 'Meta Phone Number ID',
+            'business_account_id': 'WhatsApp Business Account ID (optional)',
+            'default_template_name': 'Approved Meta template name (optional)',
+            'default_template_lang': 'Template language code',
+            'enabled': 'Enable WhatsApp messaging for this centre',
+        }
+        help_texts = {
+            'phone': 'International format, e.g. +919876543210.',
+            'phone_number_id': 'Found in Meta Developers → WhatsApp → API Setup.',
+            'default_template_name': 'Required for first-time outbound messages outside the 24h window (e.g. fee_reminder or hello_world). Leave blank for 24h session text.',
+        }
 
 class WhatsAppConsentForm(forms.Form):
     person = forms.ModelChoiceField(queryset=Person.objects.none(), label='Person')

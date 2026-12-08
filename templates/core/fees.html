@@ -106,7 +106,7 @@
     {% for entry in batch_overview %}
     <a class="batch-fee-card" href="{% url 'batch_fees' tenant.slug entry.batch.pk %}">
       <div class="panel-heading">
-        <div><strong>{{ entry.batch.name }}</strong><small>{{ entry.batch.course }} · {{ entry.batch.teacher.name }}</small></div>
+        <div><strong>{{ entry.batch.name }}</strong><small>{{ entry.batch.course }} · {{ entry.batch.teacher.name|default:'Unassigned' }}</small></div>
         <span class="badge {% if entry.pending > 0 %}warning{% elif entry.billed > 0 %}success{% else %}neutral{% endif %}">{{ entry.collection_pct }}% collected</span>
       </div>
       <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:{{ entry.collection_pct }}%"></div></div>

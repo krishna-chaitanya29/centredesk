@@ -185,10 +185,23 @@ class PersonStatusEvent(TenantModel):
     class Meta: ordering = ['-changed_at', '-pk']
 
 class WhatsAppConnection(models.Model):
+    MODES = [
+        ('official_api', 'Official WhatsApp Cloud API (Meta)'),
+        ('click_to_chat', 'Paced WhatsApp Web / App links'),
+    ]
     institute = models.OneToOneField(Institute, on_delete=models.CASCADE, related_name='whatsapp_connection')
     phone = models.CharField(max_length=16, validators=[RegexValidator(r'^\+?[1-9]\d{7,14}$', 'Enter an international phone number, for example +919876543210.')])
     enabled = models.BooleanField(default=False)
+    send_mode = models.CharField(max_length=20, choices=MODES, default='official_api')
+    phone_number_id = models.CharField(max_length=80, blank=True, default='')
+    business_account_id = models.CharField(max_length=80, blank=True, default='')
+    access_token_encrypted = models.TextField(blank=True, default='')
+    default_template_name = models.CharField(max_length=120, blank=True, default='')
+    default_template_lang = models.CharField(max_length=20, blank=True, default='en_US')
     updated_at = models.DateTimeField(auto_now=True)
+    @property
+    def has_official_api(self):
+        return bool(self.enabled and self.send_mode == 'official_api' and self.phone_number_id.strip() and self.access_token_encrypted.strip())
 
 class AcademicYear(TenantModel):
     name = models.CharField(max_length=40)
@@ -210,7 +223,7 @@ class Batch(TenantModel):
     name = models.CharField(max_length=100)
     course = models.CharField(max_length=120)
     academic_year = models.ForeignKey(AcademicYear, on_delete=models.SET_NULL, null=True, blank=True, related_name='batches')
-    teacher = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='teaching_batches')
+    teacher = models.ForeignKey(Person, on_delete=models.SET_NULL, null=True, blank=True, related_name='teaching_batches')
     additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
     staff_members = models.ManyToManyField(Person, blank=True, related_name='staff_batches')
     active = models.BooleanField(default=True)

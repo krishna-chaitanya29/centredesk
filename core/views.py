@@ -33,7 +33,7 @@ from .access import tenant_view
 from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
-from .whatsapp import click_to_chat, build_whatsapp_queue, PACING_PRESETS
+from .whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
 
 def _client_ip(request):
     if os.getenv('TRUST_PROXY') == '1':
@@ -566,7 +566,7 @@ def batches(request):
             account['periods_paid' if item.balance == 0 else 'periods_pending'] += 1
     rows = []
     for batch in batch_list:
-        teachers = [batch.teacher, *batch.additional_teachers.all()]
+        teachers = [t for t in (batch.teacher, *batch.additional_teachers.all()) if t]
         students = [{'person': e.student, 'account': fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})} for e in batch.enrollments.all()]
         rows.append({'batch': batch, 'teachers': [{'person': teacher, 'status': marked.get(teacher.pk, 'not marked')} for teacher in teachers], 'students': students})
     return render(request, 'core/batches.html', {'title': 'Batches', 'rows': rows})
@@ -617,7 +617,7 @@ def schedule(request):
     rows = []
     for session in sessions:
         day = timezone.localtime(session.starts_at).date()
-        teachers = [session.batch.teacher, *session.batch.additional_teachers.all()]
+        teachers = [t for t in (session.batch.teacher, *session.batch.additional_teachers.all()) if t]
         rows.append({'session': session, 'teachers': [{'person': teacher, 'status': marked.get((teacher.pk, day), 'not marked')} for teacher in teachers]})
     batches_list = Batch.objects.filter(institute=request.tenant).order_by('name')
     return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows, 'when': when, 'batch_id': batch_id, 'batches_list': batches_list, 'upcoming_count': upcoming_count, 'past_count': past_count, 'weekly_form': weekly_form})
@@ -766,7 +766,7 @@ def attendance_history(request):
     legacy_primary_batch = {}
     batch_member_ids = {}
     for batch in batches_qs:
-        ids = {batch.teacher_id} | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
+        ids = ({batch.teacher_id} if batch.teacher_id else set()) | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
         ids &= people_ids
         batch_member_ids[batch.pk] = ids
         for pid in ids:
@@ -1711,12 +1711,15 @@ def whatsapp_center(request):
                     lock_writable(request.tenant)
                     obj = connection_form.save(commit=False)
                     obj.institute = request.tenant
+                    token = (connection_form.cleaned_data.get('access_token') or '').strip()
+                    if token:
+                        obj.access_token_encrypted = encrypt_secret(token)
                     obj.full_clean()
                     obj.save()
                     audit(request.tenant, request.user, 'WhatsApp settings updated', obj)
             except ValidationError as e: connection_form.add_error(None, '; '.join(e.messages))
             else:
-                messages.success(request, 'Manual WhatsApp links are configured. No message was sent.')
+                messages.success(request, 'WhatsApp configuration saved.')
                 return redirect('whatsapp_center', slug=request.tenant.slug)
     elif request.method == 'POST' and request.POST.get('action') == 'consent':
         if 'messaging_settings' not in request.permissions: raise PermissionDenied
@@ -1806,6 +1809,16 @@ def whatsapp_center(request):
                 }
             if not campaign_queue:
                 campaign_form.add_error(None, 'No eligible recipients with a valid phone number matched your selection.')
+            elif request.POST.get('dispatch_official') == '1' and connection.has_official_api:
+                sent_ok = 0
+                for item in campaign_queue:
+                    ok, detail = send_official_whatsapp_message(connection, to_phone=item['wa_number'], message_text=item['message'])
+                    item['api_status'] = 'Sent' if ok else 'Failed'
+                    item['api_detail'] = detail
+                    if ok:
+                        sent_ok += 1
+                audit(request.tenant, request.user, f'whatsapp official api sent ({sent_ok}/{len(campaign_queue)})', connection)
+                messages.success(request, f'Dispatched {sent_ok} of {len(campaign_queue)} message(s) via Official WhatsApp Cloud API.')
     elif request.method == 'POST':
         raise Http404
     eligible_count = draft_form.fields['person'].queryset.count()

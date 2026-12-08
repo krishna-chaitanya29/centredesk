@@ -8,33 +8,34 @@
       <p>Paced announcements &amp; fee reminders with anti-ban cooldown timers</p>
     </div>
   </div>
-  <span class="badge {% if connection and connection.enabled %}success{% else %}neutral{% endif %}">{% if connection and connection.enabled %}Connected · {{ connection.phone }}{% else %}Not configured{% endif %}</span>
+  <span class="badge {% if connection and connection.has_official_api %}success{% elif connection and connection.enabled %}info{% else %}neutral{% endif %}">{% if connection and connection.has_official_api %}Official Cloud API · {{ connection.phone }}{% elif connection and connection.enabled %}Paced Links · {{ connection.phone }}{% else %}Not configured{% endif %}</span>
 </div>
 
 <div class="dashboard-grid">
   <section class="panel whatsapp-connection-panel">
-    <h2>Centre number</h2>
+    <h2>WhatsApp API &amp; Centre number</h2>
     {% if 'messaging_settings' in permissions %}
-      <p class="muted">Enter your centre’s WhatsApp Business number. All active students, teachers, and staff with a registered phone are automatically eligible—no separate opt-in needed.</p>
+      <p class="muted">Connect your <strong>Official WhatsApp Cloud API (Meta)</strong> for instant ban-free automated delivery, or use <strong>Paced WhatsApp Web links</strong>.</p>
+      {% if connection and connection.access_token_encrypted %}<div class="notice success">Access token saved securely (encrypted).</div>{% endif %}
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="action" value="settings">
         {% include 'core/whatsapp_connection_fields.html' %}
-        <button class="button">Save number</button>
+        <button class="button wa-btn-green">Save WhatsApp settings</button>
       </form>
     {% else %}
-      <p>{% if connection and connection.enabled %}WhatsApp links are enabled for this centre.{% else %}Ask the owner to enable WhatsApp links in settings.{% endif %}</p>
+      <p>{% if connection and connection.enabled %}WhatsApp messaging is enabled for this centre.{% else %}Ask the owner to enable WhatsApp in settings.{% endif %}</p>
     {% endif %}
   </section>
 
   <section class="panel whatsapp-safety-panel">
-    <h2>Anti-ban protection</h2>
-    <p class="muted">Unofficial auto-send bots trigger WhatsApp bans by firing identical messages at fixed intervals. CentreDesk protects your number:</p>
+    <h2>Official API &amp; Anti-ban protection</h2>
+    <p class="muted">CentreDesk supports Meta's official Cloud API and safe paced fallback:</p>
     <ul class="wa-safety-list">
-      <li><strong>Randomized human delay:</strong> Waits 5–9 seconds (with random jitter) between chats instead of robotic bursts.</li>
-      <li><strong>Batch cooldowns:</strong> Automatically pauses 45 seconds after every 20 messages.</li>
-      <li><strong>Unique personalization:</strong> Inserts each recipient’s <code>{name}</code>, <code>{amount}</code>, and <code>{portal_url}</code> so messages aren’t identical spam hashes.</li>
-      <li><strong>Phone deduplication:</strong> Skips duplicate or invalid phone numbers automatically.</li>
+      <li><strong>Official Meta Cloud API:</strong> Sends messages directly through <code>graph.facebook.com</code> using your verified Business number—zero unofficial bot ban risk.</li>
+      <li><strong>Randomized human pacing:</strong> In manual link mode, waits 5–9s with random jitter and pauses 45s every 20 chats.</li>
+      <li><strong>Unique personalization:</strong> Inserts <code>{name}</code>, <code>{amount}</code>, and <code>{portal_url}</code> per recipient.</li>
+      <li><strong>No opt-in friction:</strong> All active students, teachers, and staff with valid phones are automatically eligible.</li>
     </ul>
   </section>
 </div>
@@ -118,8 +119,11 @@
     </div>
 
     <div class="actions">
-      <button class="button wa-btn-green" {% if not can_draft %}disabled{% endif %}>Build paced WhatsApp queue</button>
-      {% if not connection or not connection.enabled %}<span class="muted">Enable and save your Centre WhatsApp number above first.</span>{% endif %}
+      {% if connection and connection.has_official_api %}
+      <button class="button wa-btn-green" type="submit" name="dispatch_official" value="1" {% if not can_draft %}disabled{% endif %}>Send via Official WhatsApp API</button>
+      {% endif %}
+      <button class="button {% if connection and connection.has_official_api %}secondary{% else %}wa-btn-green{% endif %}" type="submit" {% if not can_draft %}disabled{% endif %}>Build paced WhatsApp queue</button>
+      {% if not connection or not connection.enabled %}<span class="muted">Enable and save your WhatsApp settings above first.</span>{% endif %}
     </div>
   </form>
 </section>
@@ -192,7 +196,14 @@
             <td><strong>{{ item.name }}</strong><small>{{ item.code }} · {{ item.kind }}</small></td>
             <td>{{ item.phone }}</td>
             <td class="break-word">{{ item.message }}</td>
-            <td><span class="badge neutral" data-wa-status="{{ forloop.counter0 }}">Queued</span></td>
+            <td>
+              {% if item.api_status %}
+                <span class="badge {% if item.api_status == 'Sent' %}success{% else %}warning{% endif %}">{{ item.api_status }}</span>
+                <small>{{ item.api_detail }}</small>
+              {% else %}
+                <span class="badge neutral" data-wa-status="{{ forloop.counter0 }}">Queued</span>
+              {% endif %}
+            </td>
             <td><a class="button secondary" href="{{ item.url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open</a></td>
           </tr>
           {% endfor %}

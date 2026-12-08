@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
   <div><h1>{{ batch.name }}</h1>
-    <p class="muted">{{ batch.course }} · Lead teacher: {{ batch.teacher.name }} · {{ student_rows|length }} enrolled student(s)</p>
+    <p class="muted">{{ batch.course }} · Lead teacher: {{ batch.teacher.name|default:'Unassigned' }} · {{ student_rows|length }} enrolled student(s)</p>
   </div>
   <div class="actions">
     <a class="button secondary" href="{% url 'fees' tenant.slug %}">Back to fees</a>

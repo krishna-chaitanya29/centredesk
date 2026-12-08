@@ -1,7 +1,11 @@
-"""Official click-to-chat links and anti-ban queue helpers. Opening a link never sends a message by itself."""
+"""Official WhatsApp Cloud API (Meta) & click-to-chat helpers."""
+import json
+import urllib.error
+import urllib.request
 from decimal import Decimal
 from urllib.parse import quote
 from django.core.exceptions import ValidationError
+from .online_gateway import decrypt_secret
 
 PACING_PRESETS = {
     'safe': {'min_delay': 5, 'max_delay': 9, 'pause_every': 20, 'pause_sec': 45, 'label': 'Safe (5–9s + 45s break every 20)'},
@@ -79,3 +83,54 @@ def build_whatsapp_queue(people, *, institute, template_text, fee_map=None, port
             'url': f'https://wa.me/{digits}?text={quote(rendered, safe="")}',
         })
     return queue, skipped
+
+def send_official_whatsapp_message(connection, *, to_phone, message_text, template_name='', template_lang='en_US'):
+    if not connection or not connection.has_official_api:
+        return False, 'Official WhatsApp Cloud API is not configured.'
+    try:
+        to_digits = whatsapp_digits(to_phone)
+        token = decrypt_secret(connection.access_token_encrypted)
+    except ValidationError as error:
+        return False, '; '.join(error.messages)
+    phone_number_id = connection.phone_number_id.strip()
+    url = f'https://graph.facebook.com/v21.0/{phone_number_id}/messages'
+    tpl = (template_name or connection.default_template_name or '').strip()
+    lang = (template_lang or connection.default_template_lang or 'en_US').strip()
+    if tpl:
+        template_obj = {'name': tpl, 'language': {'code': lang}}
+        if tpl != 'hello_world':
+            template_obj['components'] = [{'type': 'body', 'parameters': [{'type': 'text', 'text': message_text[:1024]}]}]
+        payload = {
+            'messaging_product': 'whatsapp',
+            'to': to_digits,
+            'type': 'template',
+            'template': template_obj,
+        }
+    else:
+        payload = {
+            'messaging_product': 'whatsapp',
+            'recipient_type': 'individual',
+            'to': to_digits,
+            'type': 'text',
+            'text': {'preview_url': False, 'body': message_text[:4096]},
+        }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            body = json.loads(resp.read().decode('utf-8'))
+            msg_id = ((body.get('messages') or [{}])[0]).get('id', 'sent')
+            return True, msg_id
+    except urllib.error.HTTPError as err:
+        try:
+            err_body = json.loads(err.read().decode('utf-8'))
+            err_msg = (err_body.get('error') or {}).get('message') or f'HTTP {err.code}'
+        except Exception:
+            err_msg = f'HTTP {err.code}'
+        return False, err_msg
+    except Exception as exc:
+        return False, str(exc)
