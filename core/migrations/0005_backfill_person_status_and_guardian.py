@@ -4,15 +4,16 @@ from django.db import migrations
 from django.utils import timezone
 
 def backfill(apps, schema_editor):
+    alias = schema_editor.connection.alias
     Person = apps.get_model('core', 'Person')
     PersonStatusEvent = apps.get_model('core', 'PersonStatusEvent')
     now = timezone.now()
     events = []
-    for person in Person.objects.all().iterator():
+    for person in Person.objects.using(alias).all().iterator():
         if not person.guardian and person.father_name:
-            Person.objects.filter(pk=person.pk).update(guardian=person.father_name)
+            Person.objects.using(alias).filter(pk=person.pk).update(guardian=person.father_name)
         events.append(PersonStatusEvent(institute_id=person.institute_id, person_id=person.pk, active=person.active, changed_at=now))
-    PersonStatusEvent.objects.bulk_create(events, batch_size=500)
+    PersonStatusEvent.objects.using(alias).bulk_create(events, batch_size=500)
 
 
 class Migration(migrations.Migration):

@@ -13,8 +13,8 @@ def configuration_blockers(config):
         issues.append('DEBUG must be off.')
     if config.PRIVATE_TUNNEL_MODE:
         issues.append('PRIVATE_TUNNEL_MODE is for SSH-only staging, not public production.')
-    if config.DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
-        issues.append('Use PostgreSQL for a public deployment; SQLite is local-only.')
+    if config.DATABASES['default']['ENGINE'] not in ('django.db.backends.postgresql', 'django.db.backends.mysql'):
+        issues.append('Use MySQL HeatWave or PostgreSQL for a public deployment; SQLite is local-only.')
     if config.SECRET_KEY == 'local-development-only-change-before-deployment' or len(config.SECRET_KEY) < 50:
         issues.append('Set a unique SECRET_KEY of at least 50 characters.')
     hosts = [host.strip() for host in config.ALLOWED_HOSTS]

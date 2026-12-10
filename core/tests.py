@@ -332,7 +332,10 @@ class AppTests(TestCase):
         from core.management.commands.preproduction_check import configuration_blockers
         from django.conf import settings
         issues = configuration_blockers(settings)
-        self.assertEqual(any('PostgreSQL' in issue for issue in issues), settings.DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql')
+        self.assertEqual(
+            any('PostgreSQL' in issue or 'MySQL' in issue for issue in issues),
+            settings.DATABASES['default']['ENGINE'] not in ('django.db.backends.postgresql', 'django.db.backends.mysql'),
+        )
         self.assertTrue(any('shared cache' in issue for issue in issues))
         self.assertTrue(any('email' in issue for issue in issues))
 
@@ -1293,7 +1296,7 @@ from django.db import connection, connections
 from django.test import TransactionTestCase
 from unittest import skipUnless
 
-@skipUnless(connection.vendor == 'postgresql', 'PostgreSQL row-lock concurrency check')
+@skipUnless(connection.vendor in ('postgresql', 'mysql'), 'Row-lock concurrency check (PostgreSQL / MySQL InnoDB)')
 class PostgreSQLConcurrencyTests(TransactionTestCase):
     def setUp(self):
         self.t=Institute.objects.create(name='Concurrency',slug='concurrent')
@@ -1695,3 +1698,61 @@ class QaAuditRegressionTests(TestCase):
                 self.assertEqual(send_res.status_code, 200)
                 self.assertTrue(mock_open.called)
                 self.assertContains(send_res, 'wamid.TEST123')
+
+    def test_mysql_heatwave_database_config_and_gateway_link_uniqueness(self):
+        from config.settings import build_database_config
+        from django.db import IntegrityError, transaction
+        from core.management.commands.preproduction_check import configuration_blockers
+        from types import SimpleNamespace
+
+        mysql_cfg = build_database_config({'DATABASE_URL': 'mysql://cdadmin:S3cr%21t@10.0.1.25:3306/centredesk?ssl=true'})
+        self.assertEqual(mysql_cfg['ENGINE'], 'django.db.backends.mysql')
+        self.assertEqual(mysql_cfg['NAME'], 'centredesk')
+        self.assertEqual(mysql_cfg['USER'], 'cdadmin')
+        self.assertEqual(mysql_cfg['PASSWORD'], 'S3cr!t')
+        self.assertEqual(mysql_cfg['HOST'], '10.0.1.25')
+        self.assertEqual(mysql_cfg['PORT'], '3306')
+        self.assertEqual(mysql_cfg['OPTIONS']['charset'], 'utf8mb4')
+        self.assertIn('ssl', mysql_cfg['OPTIONS'])
+
+        mysqls_cfg = build_database_config({'DATABASE_URL': 'mysqls://cdadmin:pw@10.0.1.25/centredesk'})
+        self.assertEqual(mysqls_cfg['ENGINE'], 'django.db.backends.mysql')
+        self.assertIn('ssl', mysqls_cfg['OPTIONS'])
+
+        env_mysql_cfg = build_database_config({'MYSQL_HOST': '10.0.1.99', 'MYSQL_PASSWORD': 'secret', 'MYSQL_SSL': '1'})
+        self.assertEqual(env_mysql_cfg['ENGINE'], 'django.db.backends.mysql')
+        self.assertEqual(env_mysql_cfg['HOST'], '10.0.1.99')
+
+        pg_cfg = build_database_config({'DATABASE_URL': 'postgresql://u:p@db.example.com:5432/cd?sslmode=require'})
+        self.assertEqual(pg_cfg['ENGINE'], 'django.db.backends.postgresql')
+        self.assertEqual(pg_cfg['OPTIONS']['sslmode'], 'require')
+
+        fake_settings = SimpleNamespace(
+            DEBUG=False,
+            PRIVATE_TUNNEL_MODE=False,
+            SECRET_KEY='p' * 64,
+            ALLOWED_HOSTS=['centerdeskapp.duckdns.org'],
+            CSRF_TRUSTED_ORIGINS=['https://centerdeskapp.duckdns.org'],
+            DATABASES={'default': {'ENGINE': 'django.db.backends.mysql'}},
+            CACHES={'default': {'BACKEND': 'django.core.cache.backends.db.DatabaseCache'}},
+            EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+            DEFAULT_FROM_EMAIL='noreply@centerdeskapp.duckdns.org',
+            EMAIL_HOST='smtp.example.com',
+            SECURE_SSL_REDIRECT=True,
+            SESSION_COOKIE_SECURE=True,
+            CSRF_COOKIE_SECURE=True,
+            SECURE_HSTS_SECONDS=31536000,
+            SANDBOX_ENABLED=False,
+        )
+        self.assertEqual(configuration_blockers(fake_settings), [])
+
+        gw = PaymentGatewayConnection.objects.create(institute=self.t, provider='razorpay', enabled=True)
+        inv = Invoice.objects.create(institute=self.t, student=self.student, description='MySQL Test', amount=Decimal('500.00'), due_date=timezone.localdate())
+        a1 = OnlinePaymentAttempt.objects.create(institute=self.t, connection=gw, invoice=inv, amount=Decimal('500.00'), provider_link_id='')
+        a2 = OnlinePaymentAttempt.objects.create(institute=self.t, connection=gw, invoice=inv, amount=Decimal('500.00'), provider_link_id='')
+        self.assertIsNone(a1.provider_link_id)
+        self.assertIsNone(a2.provider_link_id)
+        OnlinePaymentAttempt.objects.create(institute=self.t, connection=gw, invoice=inv, amount=Decimal('500.00'), provider_link_id='plink_123')
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                OnlinePaymentAttempt.objects.create(institute=self.t, connection=gw, invoice=inv, amount=Decimal('500.00'), provider_link_id='plink_123')

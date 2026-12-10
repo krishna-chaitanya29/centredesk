@@ -402,15 +402,19 @@ class OnlinePaymentAttempt(TenantModel):
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='online_attempts')
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     token = models.UUIDField(default=uuid.uuid4, unique=True)
-    provider_link_id = models.CharField(max_length=120, blank=True)
+    provider_link_id = models.CharField(max_length=120, null=True, blank=True, default=None)
     checkout_url = models.URLField(blank=True)
     status = models.CharField(max_length=12, choices=STATUSES, default='creating')
     source = models.CharField(max_length=12, choices=[('office', 'Office'), ('public', 'Public')])
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
     payment = models.OneToOneField(Payment, on_delete=models.PROTECT, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    def save(self, *args, **kwargs):
+        if self.provider_link_id == '':
+            self.provider_link_id = None
+        super().save(*args, **kwargs)
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['connection', 'provider_link_id'], condition=~models.Q(provider_link_id=''), name='unique_gateway_link_per_connection'), models.CheckConstraint(condition=models.Q(amount__gt=0), name='online_attempt_positive')]
+        constraints = [models.UniqueConstraint(fields=['connection', 'provider_link_id'], name='unique_gateway_link_per_connection'), models.CheckConstraint(condition=models.Q(amount__gt=0), name='online_attempt_positive')]
 
 class GatewayWebhookEvent(TenantModel):
     connection = models.ForeignKey(PaymentGatewayConnection, on_delete=models.PROTECT)

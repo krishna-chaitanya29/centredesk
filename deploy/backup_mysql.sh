@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Daily OCI MySQL HeatWave logical dump to OCI Always Free Object Storage
+# (Complements OCI MySQL HeatWave's built-in 50 GB automated daily backups.)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(dirname "$SCRIPT_DIR")"
+if [ -f "$ROOT_DIR/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+: "${DATABASE_URL:?DATABASE_URL must be set}"
+BUCKET="${OCI_BACKUP_BUCKET:-centredesk-local-backups-1a361814}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT="/tmp/centredesk-mysql-${STAMP}.sql.gz"
+MYCNF="$(mktemp /tmp/cd-mycnf.XXXXXX)"
+chmod 600 "$MYCNF"
+trap 'rm -f "$OUT" "$MYCNF"' EXIT
+
+"$ROOT_DIR/.venv/bin/python" - "$MYCNF" <<'PY'
+import os, sys
+from urllib.parse import unquote, urlparse
+u = urlparse(os.environ['DATABASE_URL'])
+db = unquote(u.path.lstrip('/')) or 'centredesk'
+with open(sys.argv[1], 'w', encoding='utf-8') as fh:
+    fh.write('[client]\n')
+    fh.write(f"host={u.hostname or ''}\n")
+    fh.write(f"port={u.port or 3306}\n")
+    fh.write(f"user={unquote(u.username or '')}\n")
+    fh.write(f"password={unquote(u.password or '')}\n")
+    fh.write("default-character-set=utf8mb4\n")
+PY
+
+DB_NAME="$("$ROOT_DIR/.venv/bin/python" -c "import os; from urllib.parse import unquote, urlparse; print(unquote(urlparse(os.environ['DATABASE_URL']).path.lstrip('/')) or 'centredesk')")"
+
+mysqldump --defaults-extra-file="$MYCNF" \
+  --single-transaction --routines --triggers --set-gtid-purged=OFF \
+  "$DB_NAME" | gzip -9 > "$OUT"
+
+oci os object put \
+  --bucket-name "$BUCKET" \
+  --name "mysql/centredesk-${STAMP}.sql.gz" \
+  --file "$OUT" \
+  --auth "${OCI_AUTH_MODE:-instance_principal}" \
+  --force
+echo "Uploaded mysql/centredesk-${STAMP}.sql.gz to $BUCKET"

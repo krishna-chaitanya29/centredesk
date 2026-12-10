@@ -26,45 +26,100 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'DIRS': [BASE_DIR / 'templates'], 'APP_DIRS': True, 'OPTIONS': {'context_processors': ['django.template.context_processors.request', 'django.contrib.auth.context_processors.auth', 'django.contrib.messages.context_processors.messages', 'core.context.navigation']}}]
 WSGI_APPLICATION = 'config.wsgi.application'
 _conn_max_age = int(os.getenv('DB_CONN_MAX_AGE', '60'))
-if os.getenv('DATABASE_URL'):
-    _parsed = urlparse(os.environ['DATABASE_URL'])
-    _qs = parse_qs(_parsed.query)
-    _db_options = {}
-    _sslmode = _qs.get('sslmode', [os.getenv('POSTGRES_SSLMODE', '')])[0]
-    if _sslmode:
-        _db_options['sslmode'] = _sslmode
-    if os.getenv('POSTGRES_SSLROOTCERT'):
-        _db_options['sslrootcert'] = os.environ['POSTGRES_SSLROOTCERT']
-    DATABASES = {'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': unquote(_parsed.path.lstrip('/')) or os.getenv('POSTGRES_DB', 'centredesk'),
-        'USER': unquote(_parsed.username or ''),
-        'PASSWORD': unquote(_parsed.password or ''),
-        'HOST': _parsed.hostname or '',
-        'PORT': str(_parsed.port or os.getenv('POSTGRES_PORT', '5432')),
-        'CONN_MAX_AGE': _conn_max_age,
-        'CONN_HEALTH_CHECKS': True,
-        **({'OPTIONS': _db_options} if _db_options else {}),
-    }}
-elif os.getenv('POSTGRES_HOST'):
-    _db_options = {}
-    if os.getenv('POSTGRES_SSLMODE'):
-        _db_options['sslmode'] = os.environ['POSTGRES_SSLMODE']
-    if os.getenv('POSTGRES_SSLROOTCERT'):
-        _db_options['sslrootcert'] = os.environ['POSTGRES_SSLROOTCERT']
-    DATABASES = {'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.getenv('POSTGRES_DB', 'centredesk'),
-        'USER': os.getenv('POSTGRES_USER', 'centredesk'),
-        'PASSWORD': os.environ['POSTGRES_PASSWORD'],
-        'HOST': os.environ['POSTGRES_HOST'],
-        'PORT': os.getenv('POSTGRES_PORT', '5432'),
-        'CONN_MAX_AGE': _conn_max_age,
-        'CONN_HEALTH_CHECKS': True,
-        **({'OPTIONS': _db_options} if _db_options else {}),
-    }}
-else:
-    DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': Path(os.getenv('SQLITE_PATH', BASE_DIR / 'db.sqlite3')), 'OPTIONS': {'timeout': 20, 'transaction_mode': 'IMMEDIATE'}}}
+
+def build_database_config(env=None):
+    env = os.environ if env is None else env
+    conn_max_age = int(env.get('DB_CONN_MAX_AGE', '60'))
+    db_url = env.get('DATABASE_URL', '')
+    if db_url:
+        parsed = urlparse(db_url)
+        qs = parse_qs(parsed.query)
+        scheme = (parsed.scheme or '').lower()
+        if scheme.startswith('mysql'):
+            db_options = {
+                'charset': 'utf8mb4',
+                'init_command': "SET sql_mode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'",
+            }
+            ssl_flag = qs.get('ssl', [qs.get('ssl-mode', [env.get('MYSQL_SSL', '')])[0]])[0].lower()
+            ssl_ca = qs.get('ssl_ca', [env.get('MYSQL_SSL_CA', '')])[0]
+            if ssl_ca:
+                db_options['ssl'] = {'ca': ssl_ca}
+            elif scheme == 'mysqls' or ssl_flag in ('1', 'true', 'required', 'preferred'):
+                db_options['ssl'] = {'check_hostname': False}
+            return {
+                'ENGINE': 'django.db.backends.mysql',
+                'NAME': unquote(parsed.path.lstrip('/')) or env.get('MYSQL_DB', 'centredesk'),
+                'USER': unquote(parsed.username or ''),
+                'PASSWORD': unquote(parsed.password or ''),
+                'HOST': parsed.hostname or '',
+                'PORT': str(parsed.port or env.get('MYSQL_PORT', '3306')),
+                'CONN_MAX_AGE': conn_max_age,
+                'CONN_HEALTH_CHECKS': True,
+                'OPTIONS': db_options,
+            }
+        db_options = {}
+        sslmode = qs.get('sslmode', [env.get('POSTGRES_SSLMODE', '')])[0]
+        if sslmode:
+            db_options['sslmode'] = sslmode
+        if env.get('POSTGRES_SSLROOTCERT'):
+            db_options['sslrootcert'] = env['POSTGRES_SSLROOTCERT']
+        return {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': unquote(parsed.path.lstrip('/')) or env.get('POSTGRES_DB', 'centredesk'),
+            'USER': unquote(parsed.username or ''),
+            'PASSWORD': unquote(parsed.password or ''),
+            'HOST': parsed.hostname or '',
+            'PORT': str(parsed.port or env.get('POSTGRES_PORT', '5432')),
+            'CONN_MAX_AGE': conn_max_age,
+            'CONN_HEALTH_CHECKS': True,
+            **({'OPTIONS': db_options} if db_options else {}),
+        }
+    if env.get('MYSQL_HOST'):
+        db_options = {
+            'charset': 'utf8mb4',
+            'init_command': "SET sql_mode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'",
+        }
+        if env.get('MYSQL_SSL_CA'):
+            db_options['ssl'] = {'ca': env['MYSQL_SSL_CA']}
+        elif env.get('MYSQL_SSL', '').lower() in ('1', 'true', 'required'):
+            db_options['ssl'] = {'check_hostname': False}
+        return {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': env.get('MYSQL_DB', 'centredesk'),
+            'USER': env.get('MYSQL_USER', 'centredesk'),
+            'PASSWORD': env['MYSQL_PASSWORD'],
+            'HOST': env['MYSQL_HOST'],
+            'PORT': env.get('MYSQL_PORT', '3306'),
+            'CONN_MAX_AGE': conn_max_age,
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': db_options,
+        }
+    if env.get('POSTGRES_HOST'):
+        db_options = {}
+        if env.get('POSTGRES_SSLMODE'):
+            db_options['sslmode'] = env['POSTGRES_SSLMODE']
+        if env.get('POSTGRES_SSLROOTCERT'):
+            db_options['sslrootcert'] = env['POSTGRES_SSLROOTCERT']
+        return {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': env.get('POSTGRES_DB', 'centredesk'),
+            'USER': env.get('POSTGRES_USER', 'centredesk'),
+            'PASSWORD': env['POSTGRES_PASSWORD'],
+            'HOST': env['POSTGRES_HOST'],
+            'PORT': env.get('POSTGRES_PORT', '5432'),
+            'CONN_MAX_AGE': conn_max_age,
+            'CONN_HEALTH_CHECKS': True,
+            **({'OPTIONS': db_options} if db_options else {}),
+        }
+    return {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': Path(env.get('SQLITE_PATH', BASE_DIR / 'db.sqlite3')),
+        'OPTIONS': {'timeout': 20, 'transaction_mode': 'IMMEDIATE'},
+    }
+
+DATABASES = {'default': build_database_config()}
+if os.getenv('SOURCE_DATABASE_URL'):
+    DATABASES['source_pg'] = build_database_config({'DATABASE_URL': os.environ['SOURCE_DATABASE_URL']})
 if os.getenv('USE_DB_CACHE', '0' if DEBUG else '1') == '1':
     CACHES = {'default': {'BACKEND': 'django.core.cache.backends.db.DatabaseCache', 'LOCATION': 'centredesk_cache'}}
 AUTH_PASSWORD_VALIDATORS = [{'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'}, {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'}, {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'}, {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'}]
