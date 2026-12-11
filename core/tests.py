@@ -1827,3 +1827,24 @@ class QaAuditRegressionTests(TestCase):
                 self.assertFalse(self.student.has_photo)
                 self.assertEqual(self.student.photo_object_key, '')
                 self.assertEqual(self.student.photo_size_bytes, 0)
+
+    def test_navigation_hides_enquiries_and_moves_admin_links_into_three_line_menu(self):
+        self.client.force_login(self.owner)
+        res = self.client.get(reverse('dashboard', kwargs={'slug': self.t.slug}))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode('utf-8')
+        nav_start = html.index('<nav aria-label="Main navigation">')
+        nav_end = html.index('</nav>', nav_start)
+        sidebar_nav = html[nav_start:nav_end]
+        self.assertNotIn('Enquiries', sidebar_nav)
+        self.assertNotIn('Subscription', sidebar_nav)
+        self.assertNotIn('Settings', sidebar_nav)
+        self.assertNotIn('Activity log', sidebar_nav)
+        self.assertIn('class="topbar-more-menu"', html)
+        self.assertIn('class="topbar-more-panel"', html)
+        panel_start = html.index('<div class="topbar-more-panel">')
+        panel_end = html.index('</div>', panel_start)
+        more_panel = html[panel_start:panel_end]
+        self.assertIn('Subscription', more_panel)
+        self.assertIn('Settings', more_panel)
+        self.assertIn('Activity log', more_panel)

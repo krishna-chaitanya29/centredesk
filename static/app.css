@@ -2157,6 +2157,14 @@ th:last-child, td:last-child { padding-right: 20px; }
 .topbar .user-menu .text-button { color: #b9c9ff; }
 .topbar .theme-toggle { background: #1b2941; border-color: #3c4e72; color: var(--chrome-ink); }
 .topbar .theme-toggle:hover { background: #293a59; color: #fff; }
+.topbar-more-menu { position: relative; }
+.topbar-more-menu > summary { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #3c4e72; border-radius: 8px; background: #1b2941; color: var(--chrome-ink); cursor: pointer; list-style: none; }
+.topbar-more-menu > summary::-webkit-details-marker { display: none; }
+.topbar-more-menu > summary svg { width: 18px; height: 18px; }
+.topbar-more-menu > summary:hover, .topbar-more-menu[open] > summary { background: #293a59; color: #fff; border-color: #8195ff; }
+.topbar-more-panel { position: absolute; z-index: 40; top: 44px; right: 0; min-width: 196px; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-md); display: grid; gap: 2px; }
+.topbar .topbar-more-panel a { display: flex; align-items: center; padding: 9px 12px; border-radius: 7px; color: var(--ink); font-size: .875rem; font-weight: 550; }
+.topbar .topbar-more-panel a:hover, .topbar .topbar-more-panel a[aria-current] { background: var(--surface-subtle); color: var(--teal); text-decoration: none; }
 .topbar .portal-context { color: var(--chrome-muted); }
 
 .page-heading:not(.dashboard-hero) h1::before {

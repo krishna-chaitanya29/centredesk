@@ -21,18 +21,17 @@ refreshThemeControls();
 document.querySelectorAll('form[data-confirm]').forEach(form => form.addEventListener('submit', event => {
   if (!window.confirm(form.dataset.confirm)) event.preventDefault();
 }));
-const mobileAccountMenu = document.querySelector('.mobile-account-menu');
-if (mobileAccountMenu) {
+document.querySelectorAll('.mobile-account-menu, .topbar-more-menu, .standalone-account-menu').forEach(menu => {
   document.addEventListener('click', event => {
-    if (mobileAccountMenu.open && !mobileAccountMenu.contains(event.target)) mobileAccountMenu.open = false;
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
   });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && mobileAccountMenu.open) {
-      mobileAccountMenu.open = false;
-      mobileAccountMenu.querySelector('summary').focus();
+    if (event.key === 'Escape' && menu.open) {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
     }
   });
-}
+});
 const mobileNavigation = document.querySelector('.sidebar nav');
 const activeNavigationLink = mobileNavigation?.querySelector('a[aria-current="page"]');
 if (mobileNavigation && activeNavigationLink && window.matchMedia('(max-width: 760px)').matches) {
