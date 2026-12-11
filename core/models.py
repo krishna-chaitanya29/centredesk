@@ -275,7 +275,7 @@ class Attendance(TenantModel):
         ordering = ['-date', 'person__name']
 
 class AttendanceDisplayPreference(TenantModel):
-    LAYOUTS = [('list', 'List'), ('grid', 'Cards')]
+    LAYOUTS = [('list', 'List'), ('grid', 'Cards'), ('quick', 'Quick grid')]
     COLUMNS = [(2, '2 columns'), (3, '3 columns'), (4, '4 columns')]
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     layout = models.CharField(max_length=8, choices=LAYOUTS, default='list')

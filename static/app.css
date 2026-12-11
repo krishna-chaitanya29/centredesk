@@ -1516,9 +1516,14 @@ input[type="checkbox"] {
   gap: 8px;
 }
 
-.attendance-roster[data-layout="grid"] {
+.attendance-roster[data-layout="grid"],
+.attendance-roster[data-layout="quick"] {
   grid-template-columns: repeat(var(--attendance-columns, 3), minmax(0, 1fr));
   gap: 12px;
+}
+
+.attendance-roster[data-layout="quick"] {
+  gap: 10px;
 }
 
 .attendance-person {
@@ -1626,6 +1631,80 @@ input[type="checkbox"] {
 .attendance-roster[data-layout="grid"] .attendance-person-actions {
   min-width: 0;
   width: 100%;
+}
+
+.attendance-quick-hint {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+}
+
+.attendance-quick-pill {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.08s ease;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person:active {
+  transform: scale(0.985);
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person-actions {
+  display: none;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-quick-pill {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person[data-status="present"] .attendance-quick-pill {
+  background: var(--attendance-present-button);
+  border-color: var(--attendance-present-button);
+  color: #fff;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person[data-status="absent"] .attendance-quick-pill {
+  background: var(--attendance-absent-button);
+  border-color: var(--attendance-absent-button);
+  color: #fff;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person[data-status="late"] .attendance-quick-pill {
+  background: var(--attendance-late-button);
+  border-color: var(--attendance-late-button);
+  color: #fff;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person[data-status="excused"] .attendance-quick-pill {
+  background: var(--attendance-excused-button);
+  border-color: var(--attendance-excused-button);
+  color: #fff;
+}
+
+@media (max-width: 760px) {
+  .attendance-roster[data-layout="quick"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .attendance-save {

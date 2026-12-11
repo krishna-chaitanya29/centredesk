@@ -51,6 +51,7 @@ const updateAttendanceCount = () => {
   attendanceCount.classList.toggle('needs-review', remaining > 0);
   attendanceCount.classList.toggle('complete', remaining === 0);
 };
+const QUICK_LABELS = { present: 'Present', absent: 'Absent', late: 'Late', excused: 'Leave' };
 const setAttendanceStatus = (row, status) => {
   const input = row.querySelector('.attendance-status');
   input.value = status;
@@ -59,11 +60,26 @@ const setAttendanceStatus = (row, status) => {
   row.querySelectorAll('[data-status-choice]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.statusChoice === status));
   });
+  const quickPill = row.querySelector('.attendance-quick-pill');
+  if (quickPill) quickPill.textContent = QUICK_LABELS[status] || 'Tap';
   updateAttendanceCount();
 };
 attendancePeople.forEach(row => {
   row.querySelectorAll('[data-status-choice]').forEach(button => button.addEventListener('click', () => setAttendanceStatus(row, button.dataset.statusChoice)));
   row.querySelector('.attendance-person-clear')?.addEventListener('click', () => setAttendanceStatus(row, row.querySelector('.attendance-status').dataset.original || ''));
+  let lastTapAt = 0;
+  row.addEventListener('click', event => {
+    if (attendanceRoster?.dataset.layout !== 'quick') return;
+    if (event.target.closest('button')) return;
+    const now = Date.now();
+    if (now - lastTapAt < 340) {
+      lastTapAt = 0;
+      setAttendanceStatus(row, 'absent');
+    } else {
+      lastTapAt = now;
+      setAttendanceStatus(row, 'present');
+    }
+  });
 });
 const markVisible = status => attendancePeople.filter(row => !row.hidden).forEach(row => setAttendanceStatus(row, status));
 document.getElementById('mark-present')?.addEventListener('click', () => markVisible('present'));
@@ -74,9 +90,12 @@ document.getElementById('attendance-search')?.addEventListener('input', event =>
   attendancePeople.forEach(row => { row.hidden = !row.dataset.search.includes(query); });
 });
 const attendanceDisplayForm = document.getElementById('attendance-display-form');
+const attendanceQuickHint = document.getElementById('attendance-quick-hint');
 const updateAttendanceDisplay = () => {
   if (!attendanceRoster || !attendanceDisplayForm) return;
-  attendanceRoster.dataset.layout = attendanceDisplayForm.querySelector('input[name="layout"]:checked').value;
+  const layout = attendanceDisplayForm.querySelector('input[name="layout"]:checked').value;
+  attendanceRoster.dataset.layout = layout;
+  if (attendanceQuickHint) attendanceQuickHint.hidden = layout !== 'quick';
   attendanceRoster.style.setProperty('--attendance-columns', attendanceDisplayForm.elements.columns.value);
   ['photo', 'code', 'kind', 'school_roll', 'guardian', 'phone'].forEach(field => {
     attendanceRoster.dataset[`show${field.replace(/_(.)/g, (_, letter) => letter.toUpperCase()).replace(/^./, letter => letter.toUpperCase())}`] = String(attendanceDisplayForm.elements[`show_${field}`].checked);

@@ -1848,3 +1848,26 @@ class QaAuditRegressionTests(TestCase):
         self.assertIn('Subscription', more_panel)
         self.assertIn('Settings', more_panel)
         self.assertIn('Activity log', more_panel)
+
+    def test_attendance_quick_grid_view_saves_and_renders(self):
+        self.client.force_login(self.owner)
+        view_url = reverse('attendance_display', kwargs={'slug': self.t.slug})
+        save_res = self.client.post(
+            view_url,
+            {
+                'action': 'save',
+                'layout': 'quick',
+                'columns': '4',
+                'show_photo': 'on',
+                'show_code': 'on',
+            },
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(save_res.status_code, 200)
+        self.assertEqual(save_res.json()['layout'], 'quick')
+        self.assertEqual(save_res.json()['columns'], 4)
+        page = self.client.get(reverse('attendance', kwargs={'slug': self.t.slug}), {'show': '1'})
+        self.assertContains(page, 'value="quick"')
+        self.assertContains(page, 'data-layout="quick"')
+        self.assertContains(page, 'attendance-quick-pill')
+        self.assertContains(page, '1 click')
