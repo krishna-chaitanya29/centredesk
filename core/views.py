@@ -34,6 +34,26 @@ from .services import save_record, sync_person_batches, sync_batch_students, del
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from .storage import read_person_photo
+
+def _person_has_photo_annotation():
+    return Case(
+        When(~Q(photo_object_key=''), then=Value(True)),
+        When(photo_jpeg__isnull=False, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+def _serve_person_photo(person, *, public=False):
+    data = read_person_photo(person)
+    if not data:
+        raise Http404
+    response = FileResponse(BytesIO(data), content_type='image/jpeg')
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Referrer-Policy'] = 'no-referrer'
+    if public:
+        response['X-Robots-Tag'] = 'noindex, nofollow'
+    return response
 
 def _client_ip(request):
     if os.getenv('TRUST_PROXY') == '1':
@@ -332,9 +352,9 @@ def platform(request):
     rows = []
     for inst in institutes:
         owners = [m.user.username for m in inst.membership_set.all() if m.role == 'owner']
-        people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_jpeg'))
+        people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_object_key', 'photo_size_bytes', 'photo_jpeg'))
         active_students = sum(1 for p in people if p.kind == 'student' and p.active)
-        photo_bytes = sum(len(p.photo_jpeg) for p in people if p.photo_jpeg)
+        photo_bytes = sum(p.photo_size_bytes or (len(p.photo_jpeg) if p.photo_jpeg else 0) for p in people)
         rows.append({
             'institute': inst,
             'owners': owners,
@@ -379,9 +399,9 @@ def platform_institute_detail(request, pk):
                 target.save(update_fields=['password'])
                 messages.success(request, f'Password updated for {target.username}. Share it through a secure channel.')
                 return redirect('platform_institute_detail', pk=inst.pk)
-    people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_jpeg', 'whatsapp_opt_in'))
-    photo_bytes = sum(len(p.photo_jpeg) for p in people if p.photo_jpeg)
-    photo_count = sum(1 for p in people if p.photo_jpeg)
+    people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_object_key', 'photo_size_bytes', 'photo_jpeg', 'whatsapp_opt_in'))
+    photo_bytes = sum(p.photo_size_bytes or (len(p.photo_jpeg) if p.photo_jpeg else 0) for p in people)
+    photo_count = sum(1 for p in people if p.has_photo)
     invoices = list(Invoice.objects.filter(institute=inst).prefetch_related('payments'))
     total_billed = sum((i.amount for i in invoices), Decimal('0'))
     total_collected = sum((i.paid for i in invoices), Decimal('0'))
@@ -664,7 +684,7 @@ def attendance(request):
             if form.cleaned_data['batch']:
                 batch = form.cleaned_data['batch']
                 roster = roster.filter(Q(kind='student', enrollments__batch=batch) | Q(kind='teacher', teaching_batches=batch) | Q(kind='teacher', additional_teaching_batches=batch) | Q(kind='staff', staff_batches=batch)).distinct()
-            roster = list(roster.defer('photo_jpeg').annotate(has_photo=Case(When(photo_jpeg__isnull=False, then=Value(True)), default=Value(False), output_field=BooleanField())))
+            roster = list(roster.defer('photo_jpeg').annotate(has_photo_flag=_person_has_photo_annotation()))
             saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
             if request.method == 'POST':
                 try:
@@ -739,11 +759,7 @@ def attendance_display(request):
 @tenant_view('attendance')
 def attendance_person_photo(request, pk):
     person = get_object_or_404(Person, pk=pk, institute=request.tenant)
-    if not person.photo_jpeg: raise Http404
-    response = FileResponse(BytesIO(person.photo_jpeg), content_type='image/jpeg')
-    response['X-Content-Type-Options'] = 'nosniff'
-    response['Referrer-Policy'] = 'no-referrer'
-    return response
+    return _serve_person_photo(person)
 
 @tenant_view('attendance')
 def attendance_history(request):
@@ -898,7 +914,7 @@ def fees(request):
     student_query = request.GET.get('student', '').strip()
     students = []
     if student_query:
-        students = list(Person.objects.filter(institute=request.tenant, kind='student').filter(Q(name__icontains=student_query) | Q(code__iexact=student_query) | Q(school_roll_number__iexact=student_query) | Q(guardian__icontains=student_query) | Q(father_name__icontains=student_query) | Q(phone__icontains=student_query)).prefetch_related('enrollments__batch').defer('photo_jpeg').annotate(has_photo=Case(When(photo_jpeg__isnull=False, then=Value(True)), default=Value(False), output_field=BooleanField())).order_by('name')[:30])
+        students = list(Person.objects.filter(institute=request.tenant, kind='student').filter(Q(name__icontains=student_query) | Q(code__iexact=student_query) | Q(school_roll_number__iexact=student_query) | Q(guardian__icontains=student_query) | Q(father_name__icontains=student_query) | Q(phone__icontains=student_query)).prefetch_related('enrollments__batch').defer('photo_jpeg').annotate(has_photo_flag=_person_has_photo_annotation()).order_by('name')[:30])
         for person in students:
             person.batch_names = [e.batch.name for e in person.enrollments.all()]
             st = student_totals.get(person.pk, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None})
@@ -1140,11 +1156,7 @@ def student_fees(request, pk):
 @tenant_view('finance')
 def finance_student_photo(request, pk):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
-    if not student.photo_jpeg: raise Http404
-    response = FileResponse(BytesIO(student.photo_jpeg), content_type='image/jpeg')
-    response['X-Content-Type-Options'] = 'nosniff'
-    response['Referrer-Policy'] = 'no-referrer'
-    return response
+    return _serve_person_photo(student)
 
 @tenant_view('finance')
 def gateway_settings(request):
@@ -1592,12 +1604,7 @@ def public_student_photo(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
     if not _public_student_verified(request, institute, student): raise Http404
-    if not student.photo_jpeg: raise Http404
-    response = FileResponse(BytesIO(student.photo_jpeg), content_type='image/jpeg')
-    response['X-Content-Type-Options'] = 'nosniff'
-    response['X-Robots-Tag'] = 'noindex, nofollow'
-    response['Referrer-Policy'] = 'no-referrer'
-    return response
+    return _serve_person_photo(student, public=True)
 
 @tenant_view('finance')
 def invoice(request, pk):

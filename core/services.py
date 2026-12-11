@@ -122,8 +122,11 @@ def save_record(obj, tenant, user, *, code_prefix=None):
         validate_session_conflicts(obj, tenant)
         obj.room = obj.room.strip()
     obj.save()
-    if isinstance(obj, Person) and (is_new or old.active != obj.active):
-        PersonStatusEvent.objects.create(institute=tenant, person=obj, active=obj.active, changed_by=user)
+    if isinstance(obj, Person):
+        from .storage import apply_pending_person_photo
+        apply_pending_person_photo(obj)
+        if is_new or old.active != obj.active:
+            PersonStatusEvent.objects.create(institute=tenant, person=obj, active=obj.active, changed_by=user)
     audit(tenant, user, 'created' if is_new else 'updated', obj)
     return obj
 

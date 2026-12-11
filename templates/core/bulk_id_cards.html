@@ -40,7 +40,7 @@
     </header>
     <div class="id-card-body">
       <div class="id-card-photo">
-        {% if item.person.photo_jpeg %}
+        {% if item.person.has_photo %}
           <img src="{% url 'attendance_person_photo' tenant.slug item.person.pk %}" alt="{{ item.person.name }}">
         {% else %}
           <span class="id-card-monogram">{{ item.person.name|first|upper }}</span>

@@ -539,9 +539,15 @@ class AppTests(TestCase):
         file=SimpleUploadedFile('camera.png',image.getvalue(),content_type='image/png')
         r=self.client.post(self.url('add',kind='person'),{**data,'photo_capture':file})
         self.assertEqual(r.status_code,302)
+        from core.storage import read_person_photo
         person=Person.objects.get(name='Camera student')
-        self.assertLess(len(person.photo_jpeg),350_000)
-        with Image.open(BytesIO(person.photo_jpeg)) as processed: self.assertLessEqual(max(processed.size),640)
+        self.assertIsNone(person.photo_jpeg)
+        self.assertTrue(person.photo_object_key.startswith('photos/'))
+        self.assertGreater(person.photo_size_bytes,0)
+        self.assertLess(person.photo_size_bytes,350_000)
+        raw_photo=read_person_photo(person)
+        self.assertIsNotNone(raw_photo)
+        with Image.open(BytesIO(raw_photo)) as processed: self.assertLessEqual(max(processed.size),640)
         large=BytesIO()
         Image.frombytes('RGB',(1500,1500),os.urandom(1500*1500*3)).save(large,format='PNG')
         self.assertGreater(len(large.getvalue()),2_000_000)
@@ -1756,3 +1762,68 @@ class QaAuditRegressionTests(TestCase):
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 OnlinePaymentAttempt.objects.create(institute=self.t, connection=gw, invoice=inv, amount=Decimal('500.00'), provider_link_id='plink_123')
+
+    def test_oci_object_storage_photo_par_and_legacy_migration(self):
+        from PIL import Image
+        from core.storage import read_person_photo
+
+        img_buf = BytesIO()
+        Image.new('RGB', (48, 48), 'green').save(img_buf, format='JPEG')
+        legacy_bytes = img_buf.getvalue()
+        self.student.photo_jpeg = legacy_bytes
+        self.student.photo_object_key = ''
+        self.student.photo_size_bytes = 0
+        self.student.save(update_fields=['photo_jpeg', 'photo_object_key', 'photo_size_bytes'])
+
+        bucket = {}
+
+        class _FakeResp:
+            def __init__(self, status=200, body=b''):
+                self.status = status
+                self._body = body
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self):
+                return self._body
+
+        def _fake_urlopen(req, timeout=20):
+            url = req.full_url
+            method = req.get_method()
+            if method == 'PUT':
+                bucket[url] = req.data
+                return _FakeResp(status=200)
+            if method == 'GET':
+                return _FakeResp(status=200, body=bucket[url])
+            raise AssertionError(f'Unexpected method {method}')
+
+        par = 'https://objectstorage.ap-hyderabad-1.oraclecloud.com/p/test-token/n/ns/b/centerdeskobjstorage/o/'
+        with override_settings(OCI_MEDIA_PAR_URL=par):
+            with patch('urllib.request.urlopen', side_effect=_fake_urlopen):
+                call_command('migrate_photos_to_object_storage', verbosity=0)
+                self.student.refresh_from_db()
+                self.assertIsNone(self.student.photo_jpeg)
+                self.assertTrue(self.student.photo_object_key.startswith(f'photos/inst-{self.t.pk}/person-{self.student.pk}-'))
+                self.assertEqual(self.student.photo_size_bytes, len(legacy_bytes))
+                self.assertEqual(read_person_photo(self.student), legacy_bytes)
+                self.assertEqual(Person.objects.filter(photo_jpeg__isnull=False).count(), 0)
+                self.client.force_login(self.owner)
+                resp = self.client.get(reverse('attendance_person_photo', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(b''.join(resp.streaming_content), legacy_bytes)
+
+                edit_res = self.client.post(reverse('edit', kwargs={'slug': self.t.slug, 'kind': 'person', 'pk': self.student.pk}), {
+                    'name': self.student.name,
+                    'kind': 'student',
+                    'guardian': self.student.guardian,
+                    'phone': self.student.phone,
+                    'joined_on': str(self.student.joined_on),
+                    'active': 'on',
+                    'remove_photo': 'on',
+                })
+                self.assertEqual(edit_res.status_code, 302)
+                self.student.refresh_from_db()
+                self.assertFalse(self.student.has_photo)
+                self.assertEqual(self.student.photo_object_key, '')
+                self.assertEqual(self.student.photo_size_bytes, 0)

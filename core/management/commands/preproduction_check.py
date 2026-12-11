@@ -53,11 +53,15 @@ class Command(BaseCommand):
                 if executor.migration_plan(executor.loader.graph.leaf_nodes()):
                     blockers.append('Database migrations are pending.')
                 from core.models import Person
-                photos = Person.objects.filter(photo_jpeg__isnull=False).aggregate(count=Count('id'), bytes=Sum(Length('photo_jpeg')))
-                self.stdout.write(f"Database connection: OK; stored student/staff photos: {photos['count']} ({photos['bytes'] or 0} bytes in the database).")
+                obj_photos = Person.objects.exclude(photo_object_key='').aggregate(count=Count('id'), bytes=Sum('photo_size_bytes'))
+                db_photos = Person.objects.filter(photo_jpeg__isnull=False).aggregate(count=Count('id'), bytes=Sum(Length('photo_jpeg')))
+                self.stdout.write(
+                    f"Database connection: OK; object-storage photos: {obj_photos['count']} ({obj_photos['bytes'] or 0} bytes); "
+                    f"legacy DB-row photos: {db_photos['count']} ({db_photos['bytes'] or 0} bytes)."
+                )
             except Exception as error:
                 blockers.append(f'Database check failed: {type(error).__name__}.')
-        self.stdout.write('Manual release gates: verify encrypted database backups and a separate restore; TLS/proxy headers; email delivery; real-device accessibility; load tests; and privacy/legal copy. Photos currently live in database rows; plan object storage before large-scale rollout.')
+        self.stdout.write('Manual release gates: verify encrypted database backups and a separate restore; TLS/proxy headers; email delivery; real-device accessibility; load tests; and privacy/legal copy.')
         if blockers:
             for item in blockers:
                 self.stderr.write(f'BLOCK: {item}')

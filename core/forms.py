@@ -88,7 +88,7 @@ class PersonForm(TenantForm):
             self.fields['batches'].initial = selected
         else:
             self.fields['code_prefix'].initial = tenant.person_code_prefix
-        if not self.instance.photo_jpeg: self.fields.pop('remove_photo')
+        if not self.instance.has_photo: self.fields.pop('remove_photo')
         self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
     def clean_phone(self):
@@ -149,10 +149,12 @@ class PersonForm(TenantForm):
     def clean_photo_upload(self): return self._photo_bytes(self.cleaned_data['photo_upload'])
     def save(self, commit=True):
         person = super().save(commit=False)
-        if self.cleaned_data.get('photo_capture') or self.cleaned_data.get('photo_upload'):
-            person.photo_jpeg = self.cleaned_data.get('photo_capture') or self.cleaned_data.get('photo_upload')
-        elif self.cleaned_data.get('remove_photo'): person.photo_jpeg = None
-        if commit: person.save()
+        person._pending_photo_bytes = self.cleaned_data.get('photo_capture') or self.cleaned_data.get('photo_upload')
+        person._pending_remove_photo = bool(self.cleaned_data.get('remove_photo'))
+        if commit:
+            person.save()
+            from .storage import apply_pending_person_photo
+            apply_pending_person_photo(person)
         return person
 
 class BatchForm(TenantForm):

@@ -169,12 +169,19 @@ class Person(TenantModel):
     aadhaar_last4 = models.CharField(max_length=4, blank=True, validators=[RegexValidator(r'^\d{4}$', 'Enter only the last four digits of Aadhaar.')])
     standard_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal('0.01'))])
     photo_jpeg = models.BinaryField(blank=True, null=True, editable=False)
+    photo_object_key = models.CharField(max_length=255, blank=True, default='', editable=False)
+    photo_size_bytes = models.PositiveIntegerField(default=0, editable=False)
     joined_on = models.DateField(default=timezone.localdate)
     active = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
         ordering = ['name']
         constraints = [models.UniqueConstraint(fields=['institute', 'code'], name='unique_person_code')]
+    @property
+    def has_photo(self):
+        if 'has_photo_flag' in self.__dict__:
+            return bool(self.__dict__['has_photo_flag'])
+        return bool(self.photo_object_key or self.photo_jpeg)
     def __str__(self): return f'{self.name} · {self.code}'
 
 class PersonStatusEvent(TenantModel):
