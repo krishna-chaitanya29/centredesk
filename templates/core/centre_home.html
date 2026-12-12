@@ -1,6 +1,7 @@
 {% extends 'base.html' %}{% block content %}
 <div class="app-home-header">
   <div>
+    <span class="dashboard-eyebrow">{{ tenant.name }}</span>
     <h1>Home</h1>
     <p class="muted">{{ today|date:'l, d F Y' }} · Choose a workspace tool</p>
   </div>

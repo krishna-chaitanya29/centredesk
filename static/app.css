@@ -2409,6 +2409,47 @@ th:last-child, td:last-child { padding-right: 20px; }
   }
 }
 
+.topbar-page-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topbar-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px 6px 8px;
+  border: 1px solid #3c4e72;
+  border-radius: 8px;
+  background: #1b2941;
+  color: var(--chrome-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.topbar-back:hover {
+  background: #293a59;
+  color: #fff;
+  text-decoration: none;
+}
+
+.topbar-back svg {
+  width: 16px;
+  height: 16px;
+}
+
+.topbar-page-title {
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .topbar .portal-context { color: var(--chrome-muted); }
 
 .page-heading:not(.dashboard-hero) h1::before {

@@ -479,6 +479,10 @@ def signup(request):
     return render(request, 'core/form.html', {'form': form, 'title': site.offer_title, 'subtitle': site.offer_subtitle, 'submit_label': 'Create free workspace'})
 
 @tenant_view()
+def centre_root(request):
+    return redirect('centre_home', slug=request.tenant.slug)
+
+@tenant_view()
 def centre_home(request):
     t = request.tenant
     people = Person.objects.filter(institute=t, active=True)
