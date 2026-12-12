@@ -1656,16 +1656,39 @@ input[type="checkbox"] {
 .attendance-roster[data-layout="quick"] .attendance-person {
   align-items: stretch;
   flex-direction: column;
-  gap: 6px;
-  padding: 11px 12px;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 10px 8px;
+  min-width: 0;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
-  transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.08s ease;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
-.attendance-roster[data-layout="quick"] .attendance-person:active {
-  transform: scale(0.985);
+.attendance-roster[data-layout="quick"] .attendance-person-main {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person-info {
+  width: 100%;
+  min-width: 0;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person-info h3 {
+  font-size: 0.82rem;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person-details {
+  justify-content: center;
+  font-size: 0.7rem;
 }
 
 .attendance-roster[data-layout="quick"] .attendance-person-actions {
@@ -1674,7 +1697,21 @@ input[type="checkbox"] {
 
 .attendance-roster[data-layout="quick"] .attendance-quick-pill {
   display: inline-flex;
-  margin-left: auto;
+  margin: 2px auto 0;
+  white-space: nowrap;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person-clear {
+  align-self: center;
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: 0.7rem;
+}
+
+.attendance-roster[data-layout="quick"] .attendance-person:not([data-dirty="true"]) .attendance-person-clear {
+  display: inline-flex;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .attendance-roster[data-layout="quick"] .attendance-person[data-status="present"] .attendance-quick-pill {
@@ -1703,7 +1740,27 @@ input[type="checkbox"] {
 
 @media (max-width: 760px) {
   .attendance-roster[data-layout="quick"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--attendance-columns, 3), minmax(0, 1fr));
+    gap: 6px;
+  }
+  .attendance-roster[data-layout="quick"] .attendance-person {
+    padding: 8px 5px;
+    gap: 3px;
+  }
+  .attendance-roster[data-layout="quick"] .attendance-person-photo {
+    width: 28px;
+    height: 28px;
+    font-size: 0.75rem;
+  }
+  .attendance-roster[data-layout="quick"] .attendance-person-info h3 {
+    font-size: 0.72rem;
+  }
+  .attendance-roster[data-layout="quick"] .attendance-person-details {
+    font-size: 0.64rem;
+  }
+  .attendance-roster[data-layout="quick"] .attendance-quick-pill {
+    font-size: 0.65rem;
+    padding: 2px 7px;
   }
 }
 
