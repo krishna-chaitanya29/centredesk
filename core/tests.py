@@ -1871,3 +1871,21 @@ class QaAuditRegressionTests(TestCase):
         self.assertContains(page, 'data-layout="quick"')
         self.assertContains(page, 'attendance-quick-pill')
         self.assertContains(page, '1 click')
+
+    def test_centre_app_home_full_page_and_header(self):
+        self.client.force_login(self.owner)
+        res = self.client.get(reverse('centre_home', kwargs={'slug': self.t.slug}))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode('utf-8')
+        self.assertNotIn('<aside class="sidebar">', html)
+        header_start = html.index('<header class="topbar">')
+        header_end = html.index('</header>', header_start)
+        header_html = html[header_start:header_end]
+        self.assertIn('<strong>Home</strong>', header_html)
+        self.assertNotIn(self.t.name, header_html)
+        for label in ('Overview', 'Admission', 'Attendance', 'Schedule', 'Batches', 'People', 'Fees &amp; payments', 'WhatsApp', 'ID Cards', 'Team &amp; access', 'Subscription', 'Settings', 'Activity log'):
+            self.assertIn(label, html)
+        ov_res = self.client.get(reverse('dashboard', kwargs={'slug': self.t.slug}))
+        self.assertEqual(ov_res.status_code, 200)
+        self.assertIn('<aside class="sidebar">', ov_res.content.decode('utf-8'))
+        self.assertContains(ov_res, reverse('centre_home', kwargs={'slug': self.t.slug}))

@@ -475,8 +475,28 @@ def signup(request):
             audit(tenant, user, 'institute registered', tenant)
         login(request, user)
         messages.success(request, f'Welcome to CentreDesk! Your {days}-day free workspace for {tenant.name} is ready.')
-        return redirect('dashboard', slug=tenant.slug)
+        return redirect('centre_home', slug=tenant.slug)
     return render(request, 'core/form.html', {'form': form, 'title': site.offer_title, 'subtitle': site.offer_subtitle, 'submit_label': 'Create free workspace'})
+
+@tenant_view()
+def centre_home(request):
+    t = request.tenant
+    people = Person.objects.filter(institute=t, active=True)
+    today = timezone.localdate()
+    attendance = Attendance.objects.filter(institute=t, date=today, person__active=True)
+    marked = attendance.count()
+    present = attendance.filter(status__in=['present', 'late']).count()
+    return render(request, 'core/centre_home.html', {
+        'title': 'Home',
+        'full_page_app': True,
+        'today': today,
+        'students': people.filter(kind='student').count(),
+        'staff': people.exclude(kind='student').count(),
+        'batches_count': Batch.objects.filter(institute=t, active=True).count(),
+        'sessions_count': ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).count(),
+        'attendance_percent': round(present * 100 / marked) if marked else 0,
+        'marked': marked,
+    })
 
 @tenant_view()
 def dashboard(request):

@@ -1,0 +1,156 @@
+{% extends 'base.html' %}{% block content %}
+<div class="app-home-header">
+  <div>
+    <h1>Home</h1>
+    <p class="muted">{{ today|date:'l, d F Y' }} · Choose a workspace tool</p>
+  </div>
+</div>
+
+<div class="app-home-grid" aria-label="Centre apps">
+  <a class="app-tile" href="{% url 'dashboard' tenant.slug %}">
+    <span class="app-tile-icon tone-indigo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Overview</strong>
+      <small>Daily summary, sessions &amp; fees</small>
+    </span>
+  </a>
+
+  {% if 'records' in permissions %}
+  <a class="app-tile" href="{% url 'add' tenant.slug 'person' %}">
+    <span class="app-tile-icon tone-emerald" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Admission</strong>
+      <small>Add student, teacher or staff</small>
+    </span>
+  </a>
+  {% endif %}
+
+  {% if 'attendance' in permissions %}
+  <a class="app-tile" href="{% url 'attendance' tenant.slug %}">
+    <span class="app-tile-icon tone-teal" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Attendance</strong>
+      <small>{% if marked %}{{ attendance_percent }}% today ({{ marked }} marked){% else %}Mark daily roll call{% endif %}</small>
+    </span>
+  </a>
+  {% endif %}
+
+  <a class="app-tile" href="{% url 'schedule' tenant.slug %}">
+    <span class="app-tile-icon tone-sky" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Schedule</strong>
+      <small>{{ sessions_count }} upcoming class{{ sessions_count|pluralize:"es" }}</small>
+    </span>
+  </a>
+
+  <a class="app-tile" href="{% url 'batches' tenant.slug %}">
+    <span class="app-tile-icon tone-violet" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Batches</strong>
+      <small>{{ batches_count }} active batch{{ batches_count|pluralize:"es" }}</small>
+    </span>
+  </a>
+
+  <a class="app-tile" href="{% url 'people' tenant.slug %}">
+    <span class="app-tile-icon tone-blue" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>People</strong>
+      <small>{{ students }} students · {{ staff }} staff</small>
+    </span>
+  </a>
+
+  {% if 'finance' in permissions %}
+  <a class="app-tile" href="{% url 'fees' tenant.slug %}">
+    <span class="app-tile-icon tone-amber" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12"/><path d="M6 8h12"/><path d="M6 13l8.5 8"/><path d="M6 13h3a4 4 0 0 0 0-8"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Fees &amp; payments</strong>
+      <small>Invoices, UPI QR &amp; receipts</small>
+    </span>
+  </a>
+  {% endif %}
+
+  {% if 'messaging' in permissions %}
+  <a class="app-tile" href="{% url 'whatsapp_center' tenant.slug %}">
+    <span class="app-tile-icon tone-green" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>WhatsApp</strong>
+      <small>Announcements &amp; reminders</small>
+    </span>
+  </a>
+  {% endif %}
+
+  <a class="app-tile" href="{% url 'bulk_id_cards' tenant.slug %}">
+    <span class="app-tile-icon tone-cyan" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 8h2"/><path d="M15 12h2"/><path d="M7 16h10"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>ID Cards</strong>
+      <small>Printable student &amp; staff cards</small>
+    </span>
+  </a>
+
+  {% if 'team' in permissions %}
+  <a class="app-tile" href="{% url 'team' tenant.slug %}">
+    <span class="app-tile-icon tone-slate" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Team &amp; access</strong>
+      <small>Staff roles &amp; permissions</small>
+    </span>
+  </a>
+  {% endif %}
+
+  {% if 'subscription' in permissions %}
+  <a class="app-tile" href="{% url 'subscription' tenant.slug %}">
+    <span class="app-tile-icon tone-rose" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Subscription</strong>
+      <small>Plan, student limit &amp; renewal</small>
+    </span>
+  </a>
+  {% endif %}
+
+  {% if 'records' in permissions %}
+  <a class="app-tile" href="{% url 'institute_settings' tenant.slug %}">
+    <span class="app-tile-icon tone-slate" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Settings</strong>
+      <small>Centre profile &amp; academic years</small>
+    </span>
+  </a>
+  {% endif %}
+
+  {% if 'audit' in permissions %}
+  <a class="app-tile" href="{% url 'audit' tenant.slug %}">
+    <span class="app-tile-icon tone-slate" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Activity log</strong>
+      <small>Recent actions &amp; audit trail</small>
+    </span>
+  </a>
+  {% endif %}
+</div>
+{% endblock %}

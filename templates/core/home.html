@@ -8,7 +8,7 @@
 </div>
 <div class="card-grid">
   {% for m in memberships %}
-  <a class="panel workspace-card" href="{% url 'dashboard' m.institute.slug %}">
+  <a class="panel workspace-card" href="{% url 'centre_home' m.institute.slug %}">
     <span class="avatar">{{ m.institute.name|first|upper }}</span>
     <h2>{{ m.institute.name }}</h2>
     <p class="muted">{{ m.get_role_display }} access</p>
