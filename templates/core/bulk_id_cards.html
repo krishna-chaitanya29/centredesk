@@ -27,6 +27,8 @@
   <button class="button secondary">Filter</button>
 </form>
 
+{% if requested %}
+<div class="activity-toolbar no-print spaced"><p class="muted">Showing {{ page_obj.paginator.count }} student ID card(s).</p><a class="button secondary" href="{% url 'bulk_id_cards' tenant.slug %}">Hide cards</a></div>
 <div class="bulk-id-grid spaced">
   {% for item in cards %}
   <article class="panel id-card-sheet">
@@ -63,4 +65,20 @@
   <div class="panel empty"><p>No active students matched this filter.</p></div>
   {% endfor %}
 </div>
+{% if page_obj.has_other_pages %}
+<div class="actions spaced no-print">
+  {% if page_obj.has_previous %}<a class="button secondary" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if batch_id %}batch={{ batch_id }}&amp;{% endif %}show=1&amp;page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}
+  <span class="muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+  {% if page_obj.has_next %}<a class="button secondary" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if batch_id %}batch={{ batch_id }}&amp;{% endif %}show=1&amp;page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+</div>
+{% endif %}
+{% else %}
+<section class="activity-prompt spaced no-print">
+  <div>
+    <h2>Generate ID cards on demand</h2>
+    <p class="muted">{{ total_students }} active student(s). Filter by student or batch above, or tap below to generate printable ID cards (24 per page).</p>
+  </div>
+  <a class="button" href="?show=1">Generate ID cards ({{ total_students }})</a>
+</section>
+{% endif %}
 {% endblock %}

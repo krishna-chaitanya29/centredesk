@@ -17,6 +17,27 @@
 </details>
 {% endif %}
 <form class="filters" method="get"><div><label for="when">Time</label><select id="when" name="when"><option value="upcoming" {% if when == 'upcoming' %}selected{% endif %}>Upcoming</option><option value="past" {% if when == 'past' %}selected{% endif %}>Past / history</option><option value="all" {% if when == 'all' %}selected{% endif %}>All sessions</option></select></div><div><label for="batch">Batch</label><select id="batch" name="batch"><option value="">All batches</option>{% for b in batches_list %}<option value="{{ b.pk }}" {% if batch_id == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.name }}</option>{% endfor %}</select></div><button class="button secondary">Filter</button></form>
+{% if requested %}
+<div class="activity-toolbar"><p class="muted">Showing {{ when }} classes ({{ page_obj.paginator.count }} total).</p><a class="button secondary" href="{% url 'schedule' tenant.slug %}">Hide list</a></div>
 <div class="table-wrap schedule-table"><table><thead><tr><th>Batch</th><th>Date</th><th>Time · IST</th><th>Assigned teachers</th><th>Room</th><th>Actions</th></tr></thead><tbody>{% for row in rows %}{% with s=row.session %}<tr><td><strong>{{ s.batch.name }}</strong><small>{{ s.batch.course }}</small></td><td>{{ s.starts_at|date:'d M Y' }}</td><td>{{ s.starts_at|date:'H:i' }} – {{ s.ends_at|date:'d M H:i' }}</td><td>{% for teacher in row.teachers %}<div class="schedule-teacher">{{ teacher.person.name }} <span class="badge {% if teacher.status == 'not marked' %}neutral{% endif %}">{{ teacher.status|capfirst }}</span></div>{% endfor %}</td><td>{{ s.room }}</td><td><div class="actions">{% if 'attendance' in permissions %}<a href="{% url 'attendance' tenant.slug %}?date={{ s.starts_at|date:'Y-m-d' }}&amp;batch={{ s.batch_id }}&amp;kind=student">Attendance</a>{% endif %}{% if 'records' in permissions %}<a href="{% url 'edit' tenant.slug 'session' s.pk %}">Edit</a><form method="post" action="{% url 'remove' tenant.slug 'session' s.pk %}" data-confirm="Remove this class session?">{% csrf_token %}<button class="text-button danger">Remove</button></form>{% endif %}</div></td></tr>{% endwith %}{% empty %}<tr><td colspan="6" class="empty"><p>No sessions scheduled. Create a batch, then add a class.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'session' %}">+ Schedule class</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
 <div class="compact-records schedule-compact" aria-label="Scheduled classes">{% for row in rows %}{% with s=row.session %}<article class="compact-record"><div class="compact-record-heading"><div><strong>{{ s.batch.name }}</strong><small>{{ s.batch.course }}</small></div><time datetime="{{ s.starts_at|date:'c' }}">{{ s.starts_at|date:'d M Y' }}</time></div><p class="compact-record-meta">{{ s.starts_at|date:'H:i' }} – {{ s.ends_at|date:'d M H:i' }}{% if s.room %} · {{ s.room }}{% endif %}</p><details><summary>Teachers and actions</summary>{% for teacher in row.teachers %}<div class="schedule-teacher">{{ teacher.person.name }} <span class="badge {% if teacher.status == 'not marked' %}neutral{% endif %}">{{ teacher.status|capfirst }}</span></div>{% endfor %}<div class="actions">{% if 'attendance' in permissions %}<a class="button secondary" href="{% url 'attendance' tenant.slug %}?date={{ s.starts_at|date:'Y-m-d' }}&amp;batch={{ s.batch_id }}&amp;kind=student">Take attendance</a>{% endif %}{% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'session' s.pk %}">Edit class</a><form method="post" action="{% url 'remove' tenant.slug 'session' s.pk %}" data-confirm="Remove this class session?">{% csrf_token %}<button class="text-button danger">Remove</button></form>{% endif %}</div></details></article>{% endwith %}{% empty %}<div class="empty"><p>No sessions scheduled. Create a batch, then add a class.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'session' %}">+ Schedule class</a>{% endif %}</div>{% endfor %}</div>
+{% if page_obj.has_other_pages %}
+<div class="actions spaced">
+  {% if page_obj.has_previous %}<a class="button secondary" href="?when={{ when }}{% if batch_id %}&amp;batch={{ batch_id }}{% endif %}&amp;page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}
+  <span class="muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+  {% if page_obj.has_next %}<a class="button secondary" href="?when={{ when }}{% if batch_id %}&amp;batch={{ batch_id }}{% endif %}&amp;page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+</div>
+{% endif %}
+{% else %}
+<section class="activity-prompt">
+  <div>
+    <h2>Load class schedule on demand</h2>
+    <p class="muted">{{ upcoming_count }} upcoming and {{ past_count }} past class session(s). Filter by time or batch above, or load a list below.</p>
+  </div>
+  <div class="actions">
+    <a class="button" href="?when=upcoming">Show upcoming ({{ upcoming_count }})</a>
+    <a class="button secondary" href="?when=past">Show past ({{ past_count }})</a>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

@@ -535,25 +535,28 @@ def people(request):
     base_qs = Person.objects.filter(institute=request.tenant)
     total_people = base_qs.count()
     rows = []
+    page_obj = None
     if requested:
-        rows = base_qs.defer('photo_jpeg').prefetch_related('status_events', 'enrollments__batch', 'teaching_batches', 'additional_teaching_batches', 'staff_batches')
+        qs = base_qs.defer('photo_jpeg').prefetch_related('status_events', 'enrollments__batch', 'teaching_batches', 'additional_teaching_batches', 'staff_batches')
         if q:
-            rows = rows.filter(
+            qs = qs.filter(
                 Q(name__icontains=q) | Q(code__icontains=q) | Q(email__icontains=q)
                 | Q(school_roll_number__icontains=q) | Q(phone__icontains=q)
                 | Q(guardian__icontains=q) | Q(father_name__icontains=q)
             )
         if kind in dict(Person.KINDS):
-            rows = rows.filter(kind=kind)
+            qs = qs.filter(kind=kind)
         if status == 'active':
-            rows = rows.filter(active=True)
+            qs = qs.filter(active=True)
         elif status == 'inactive':
-            rows = rows.filter(active=False)
+            qs = qs.filter(active=False)
         else:
             status = ''
+        page_obj = Paginator(qs, 30).get_page(request.GET.get('page'))
+        rows = page_obj.object_list
     else:
         status = ''
-    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people})
+    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'page_obj': page_obj, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people})
 
 FORM_CONFIG = {
     'person': (Person, PersonForm, 'Person', 'people'),
@@ -754,31 +757,38 @@ def schedule(request):
     base_qs = ClassSession.objects.filter(institute=request.tenant).select_related('batch', 'batch__teacher').prefetch_related('batch__additional_teachers')
     when = request.GET.get('when', 'upcoming')
     batch_id = request.GET.get('batch', '')
+    show_all = request.GET.get('show') == '1'
+    requested = bool(show_all or request.GET.get('when') or request.GET.get('batch') or request.method == 'POST')
     now = timezone.now()
     upcoming_count = base_qs.filter(ends_at__gte=now).count()
     past_count = base_qs.filter(ends_at__lt=now).count()
-    qs = base_qs
-    if when == 'past':
-        qs = qs.filter(ends_at__lt=now)
-    elif when == 'all':
-        pass
-    else:
-        when = 'upcoming'
-        qs = qs.filter(ends_at__gte=now)
-    if batch_id.isdigit():
-        qs = qs.filter(batch_id=int(batch_id))
-    else:
-        batch_id = ''
-    sessions = list(qs)
-    dates = {timezone.localtime(s.starts_at).date() for s in sessions}
-    marked = {(a.person_id, a.date): a.status for a in Attendance.objects.filter(institute=request.tenant, date__in=dates)}
     rows = []
-    for session in sessions:
-        day = timezone.localtime(session.starts_at).date()
-        teachers = [t for t in (session.batch.teacher, *session.batch.additional_teachers.all()) if t]
-        rows.append({'session': session, 'teachers': [{'person': teacher, 'status': marked.get((teacher.pk, day), 'not marked')} for teacher in teachers]})
+    page_obj = None
+    if requested:
+        qs = base_qs
+        if when == 'past':
+            qs = qs.filter(ends_at__lt=now)
+        elif when == 'all':
+            pass
+        else:
+            when = 'upcoming'
+            qs = qs.filter(ends_at__gte=now)
+        if batch_id.isdigit():
+            qs = qs.filter(batch_id=int(batch_id))
+        else:
+            batch_id = ''
+        page_obj = Paginator(qs, 25).get_page(request.GET.get('page'))
+        sessions = list(page_obj.object_list)
+        dates = {timezone.localtime(s.starts_at).date() for s in sessions}
+        marked = {(a.person_id, a.date): a.status for a in Attendance.objects.filter(institute=request.tenant, date__in=dates)} if dates else {}
+        for session in sessions:
+            day = timezone.localtime(session.starts_at).date()
+            teachers = [t for t in (session.batch.teacher, *session.batch.additional_teachers.all()) if t]
+            rows.append({'session': session, 'teachers': [{'person': teacher, 'status': marked.get((teacher.pk, day), 'not marked')} for teacher in teachers]})
+    elif batch_id and not batch_id.isdigit():
+        batch_id = ''
     batches_list = Batch.objects.filter(institute=request.tenant).order_by('name')
-    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows, 'when': when, 'batch_id': batch_id, 'batches_list': batches_list, 'upcoming_count': upcoming_count, 'past_count': past_count, 'weekly_form': weekly_form})
+    return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows, 'page_obj': page_obj, 'requested': requested, 'when': when, 'batch_id': batch_id, 'batches_list': batches_list, 'upcoming_count': upcoming_count, 'past_count': past_count, 'weekly_form': weekly_form})
 
 @require_POST
 @tenant_view('records')
@@ -901,9 +911,15 @@ def attendance_person_photo(request, pk):
 
 @tenant_view('attendance')
 def attendance_history(request):
-    form = AttendanceHistoryFilter(request.GET or {'day': timezone.localdate(), 'period': 'week'}, tenant=request.tenant)
-    if not form.is_valid():
-        return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form})
+    requested = bool(request.GET.get('show') == '1' or any(k in request.GET for k in ('day', 'period', 'kind', 'batch')))
+    filter_data = request.GET.copy() if request.GET else {}
+    if not filter_data.get('day'):
+        filter_data['day'] = timezone.localdate()
+    if not filter_data.get('period'):
+        filter_data['period'] = 'week'
+    form = AttendanceHistoryFilter(filter_data, tenant=request.tenant)
+    if not requested or not form.is_valid():
+        return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form, 'requested': requested})
     anchor = form.cleaned_data['day']
     period = form.cleaned_data['period']
     start = anchor - timedelta(days=anchor.weekday()) if period == 'week' else anchor.replace(day=1)
@@ -953,7 +969,7 @@ def attendance_history(request):
         active_lookup = batch_lookup if selected else lookup
         cells = [{'day': day, 'status': active_lookup.get((person.pk, day), '')} for day in days]
         detail.append({'person': person, 'cells': cells, 'marked': sum(bool(cell['status']) for cell in cells)})
-    return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form, 'start': start, 'end': end, 'days': days, 'overall': counts(people_ids), 'batches': batches, 'selected': selected, 'detail': detail, 'period': period})
+    return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form, 'requested': requested, 'start': start, 'end': end, 'days': days, 'overall': counts(people_ids), 'batches': batches, 'selected': selected, 'detail': detail, 'period': period})
 
 @tenant_view('finance')
 def fees(request):
@@ -2023,7 +2039,11 @@ def team(request):
         else:
             messages.success(request, 'Team account created. Share its temporary password securely; the user can change it after signing in.')
             return redirect('team', slug=request.tenant.slug)
-    return render(request, 'core/team.html', {'title': 'Team & access', 'rows': Membership.objects.filter(institute=request.tenant).select_related('user'), 'form': form})
+    requested = bool(request.GET.get('show') == '1' or request.method == 'POST')
+    base_qs = Membership.objects.filter(institute=request.tenant)
+    team_count = base_qs.count()
+    rows = base_qs.select_related('user') if requested else []
+    return render(request, 'core/team.html', {'title': 'Team & access', 'rows': rows, 'requested': requested, 'team_count': team_count, 'form': form})
 
 @require_POST
 @tenant_view('team')
@@ -2150,29 +2170,40 @@ def academic_years(request):
 def bulk_id_cards(request):
     batch_id = request.GET.get('batch', '')
     q = request.GET.get('q', '').strip()
-    qs = Person.objects.filter(institute=request.tenant, active=True, kind='student').prefetch_related('enrollments__batch').order_by('name')
-    if batch_id.isdigit():
-        qs = qs.filter(enrollments__batch_id=int(batch_id)).distinct()
-    else:
-        batch_id = ''
-    if q:
-        qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(phone__icontains=q))
-    students = list(qs[:100])
+    show_all = request.GET.get('show') == '1'
+    requested = bool(show_all or q or batch_id.isdigit())
+    base_qs = Person.objects.filter(institute=request.tenant, active=True, kind='student')
+    total_students = base_qs.count()
     cards = []
-    for person in students:
-        portal_url = request.build_absolute_uri(reverse('public_fee_profile', kwargs={'slug': request.tenant.slug, 'pk': person.pk}))
-        qr = QRCode(border=1, box_size=3)
-        qr.add_data(portal_url)
-        qr.make(fit=True)
-        cards.append({
-            'person': person,
-            'batches': [e.batch.name for e in person.enrollments.all()],
-            'qr_svg': qr.make_image(image_factory=SvgPathImage).to_string(encoding='unicode'),
-        })
+    page_obj = None
+    if requested:
+        qs = base_qs.prefetch_related('enrollments__batch').order_by('name', 'pk')
+        if batch_id.isdigit():
+            qs = qs.filter(enrollments__batch_id=int(batch_id)).distinct()
+        else:
+            batch_id = ''
+        if q:
+            qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(phone__icontains=q))
+        page_obj = Paginator(qs, 24).get_page(request.GET.get('page'))
+        for person in page_obj.object_list:
+            portal_url = request.build_absolute_uri(reverse('public_fee_profile', kwargs={'slug': request.tenant.slug, 'pk': person.pk}))
+            qr = QRCode(border=1, box_size=3)
+            qr.add_data(portal_url)
+            qr.make(fit=True)
+            cards.append({
+                'person': person,
+                'batches': [e.batch.name for e in person.enrollments.all()],
+                'qr_svg': qr.make_image(image_factory=SvgPathImage).to_string(encoding='unicode'),
+            })
+    elif batch_id and not batch_id.isdigit():
+        batch_id = ''
     batches_list = Batch.objects.filter(institute=request.tenant, active=True).order_by('name')
     return render(request, 'core/bulk_id_cards.html', {
         'title': 'Student ID cards',
         'cards': cards,
+        'page_obj': page_obj,
+        'requested': requested,
+        'total_students': total_students,
         'batches_list': batches_list,
         'batch_id': batch_id,
         'q': q,

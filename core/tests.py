@@ -1178,10 +1178,20 @@ class AppTests(TestCase):
         self.assertContains(a_default, 'Show all students')
         s_default = self.client.get(self.url('schedule'))
         self.assertNotContains(s_default, 'ExpiredRoom')
-        self.assertContains(s_default, 'View past schedule')
+        self.assertContains(s_default, 'Show upcoming')
+        self.assertContains(s_default, 'Show past')
         f_default = self.client.get(self.url('fees'))
         self.assertNotContains(f_default, self.invoice.number)
         self.assertContains(f_default, 'Show all invoices')
+        h_default = self.client.get(self.url('attendance_history'))
+        self.assertContains(h_default, 'Load attendance report on demand')
+        self.assertNotContains(h_default, 'Centre overview')
+        id_default = self.client.get(reverse('bulk_id_cards', kwargs={'slug': self.t.slug}))
+        self.assertContains(id_default, 'Generate ID cards on demand')
+        self.assertNotContains(id_default, self.student.code)
+        t_default = self.client.get(self.url('team'))
+        self.assertContains(t_default, 'Show team members')
+        self.assertNotContains(t_default, 'Revoke')
 
     def test_multi_provider_gateway_setup_and_upi_direct_qr_utr(self):
         self.student.phone = '+919876543210'
@@ -1411,7 +1421,7 @@ class QaAuditRegressionTests(TestCase):
         self.assertEqual(att.batch_id, self.batch_a.pk)
         Enrollment.objects.filter(student=self.student).delete()
         Enrollment.objects.create(institute=self.t, student=self.student, batch=self.batch_b)
-        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}))
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}), {'show': '1'})
         batches_map = {row['batch'].pk: row['counts']['marked'] for row in hist.context['batches']}
         self.assertEqual(batches_map[self.batch_a.pk], 1)
         self.assertEqual(batches_map[self.batch_b.pk], 0)
@@ -1443,7 +1453,7 @@ class QaAuditRegressionTests(TestCase):
     def test_inactive_person_excluded_and_prod_copy_clean(self):
         inactive = Person.objects.create(institute=self.t, name='Inactive Kid', code='QA099', kind='student', active=False)
         self.client.force_login(self.owner)
-        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}))
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}), {'show': '1'})
         self.assertNotIn(inactive.pk, [row['person'].pk for row in hist.context['detail']])
         wa = self.client.get(reverse('whatsapp_center', kwargs={'slug': self.t.slug}))
         self.assertNotIn(inactive.pk, wa.context['consent_form'].fields['person'].queryset.values_list('pk', flat=True))
@@ -1581,7 +1591,7 @@ class QaAuditRegressionTests(TestCase):
         # 9. Legacy batch=None attendance is not double-counted across multi-batch enrollments, and inactive duplicate doesn't block active edit
         Enrollment.objects.create(institute=self.t, student=self.student, batch=self.batch_b)
         Attendance.objects.create(institute=self.t, person=self.student, batch=None, date=timezone.localdate() - timedelta(days=1), status='present', recorded_by=self.owner)
-        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}))
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.t.slug}), {'show': '1'})
         total_by_batch = sum(row['counts']['marked'] for row in hist.context['batches'])
         self.assertEqual(total_by_batch, hist.context['overall']['marked'])
         Person.objects.create(institute=self.t, name=self.student.name, code='QA998', kind='student', phone=self.student.phone, active=False)
@@ -1630,8 +1640,10 @@ class QaAuditRegressionTests(TestCase):
         self.assertTrue(y2.is_current)
         new_batch = Batch.objects.get(institute=self.t, academic_year=y2, name=self.batch_a.name)
         self.assertTrue(Enrollment.objects.filter(batch=new_batch, student=self.student).exists())
-        # 3. Bulk /id-cards/ directory
-        bulk_res = self.client.get(reverse('bulk_id_cards', kwargs={'slug': self.t.slug}))
+        # 3. Bulk /id-cards/ directory (on-demand)
+        bulk_default = self.client.get(reverse('bulk_id_cards', kwargs={'slug': self.t.slug}))
+        self.assertContains(bulk_default, 'Generate ID cards on demand')
+        bulk_res = self.client.get(reverse('bulk_id_cards', kwargs={'slug': self.t.slug}), {'show': '1'})
         self.assertContains(bulk_res, self.student.code)
         self.assertContains(bulk_res, 'Print all ID cards')
         # 4. WhatsApp Business theme
