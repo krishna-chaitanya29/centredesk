@@ -25,6 +25,17 @@
 </div>
 
 <section class="panel spaced">
+  {% if not tab %}
+  <div class="empty">
+    <h2>On-demand batch details</h2>
+    <p class="muted">Select a section to load only what you need:</p>
+    <div class="actions spaced">
+      <a class="button" href="?tab=students">Show students ({{ student_count }})</a>
+      <a class="button secondary" href="?tab=teachers">Show teachers &amp; staff ({{ teacher_count|add:staff_count }})</a>
+      {% if 'finance' in permissions %}<a class="button secondary" href="?tab=fees">Show fee status</a>{% endif %}
+    </div>
+  </div>
+  {% else %}
   <form method="get" class="filters batch-detail-search">
     <input type="hidden" name="tab" value="{{ tab }}">
     <div class="field">
@@ -34,6 +45,7 @@
     <button class="button secondary">Search</button>
     {% if query %}<a class="text-button" href="?tab={{ tab }}">Clear</a>{% endif %}
   </form>
+  {% endif %}
 
   {% if tab == 'students' %}
     {% for e in enrollments_page %}

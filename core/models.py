@@ -6,6 +6,7 @@ from django.core.validators import MinValueValidator
 from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
+from django.utils.text import slugify
 
 class Institute(models.Model):
     INSTITUTE_TYPES = [
@@ -228,13 +229,30 @@ class AcademicYear(TenantModel):
 
 class Batch(TenantModel):
     name = models.CharField(max_length=100)
+    slug = models.SlugField(max_length=120, blank=True, default='')
     course = models.CharField(max_length=120)
     academic_year = models.ForeignKey(AcademicYear, on_delete=models.SET_NULL, null=True, blank=True, related_name='batches')
     teacher = models.ForeignKey(Person, on_delete=models.SET_NULL, null=True, blank=True, related_name='teaching_batches')
     additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
     staff_members = models.ManyToManyField(Person, blank=True, related_name='staff_batches')
     active = models.BooleanField(default=True)
-    class Meta: ordering = ['name']
+    class Meta:
+        ordering = ['name']
+        constraints = [models.UniqueConstraint(fields=['institute', 'slug'], name='unique_batch_slug')]
+    def _generate_unique_slug(self):
+        base = slugify(self.name)[:100] or 'batch'
+        candidate = base
+        idx = 2
+        qs = Batch.objects.filter(institute_id=self.institute_id).exclude(pk=self.pk)
+        while qs.filter(slug=candidate).exists():
+            suffix = f'-{idx}'
+            candidate = f'{base[:120 - len(suffix)]}{suffix}'
+            idx += 1
+        return candidate
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = self._generate_unique_slug()
+        super().save(*args, **kwargs)
     def clean(self):
         super().clean()
         if self.teacher_id and self.teacher.kind != 'teacher': raise ValidationError({'teacher': 'Choose teaching staff.'})

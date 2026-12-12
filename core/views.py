@@ -627,22 +627,26 @@ def batches(request):
     })
 
 @tenant_view()
-def batch_detail(request, pk):
-    batch = get_object_or_404(
-        Batch.objects.select_related('teacher', 'academic_year').defer('teacher__photo_jpeg'),
-        pk=pk,
-        institute=request.tenant,
-    )
-    tab = request.GET.get('tab', 'students')
-    if tab not in ('students', 'teachers', 'fees'):
-        tab = 'students'
+def batch_detail(request, batch_slug):
+    qs = Batch.objects.select_related('teacher', 'academic_year').defer('teacher__photo_jpeg').filter(institute=request.tenant)
+    batch = qs.filter(slug=batch_slug).first()
+    if not batch and batch_slug.isdigit():
+        legacy = qs.filter(pk=int(batch_slug)).first()
+        if legacy and legacy.slug:
+            return redirect('batch_detail', slug=request.tenant.slug, batch_slug=legacy.slug)
+    if not batch:
+        raise Http404
+
+    tab = request.GET.get('tab', '')
+    if tab not in ('', 'students', 'teachers', 'fees'):
+        tab = ''
     if tab == 'fees' and 'finance' not in request.permissions:
-        tab = 'students'
+        tab = ''
     query = request.GET.get('q', '').strip()
 
     student_count = Enrollment.objects.filter(institute=request.tenant, batch=batch).count()
-    extra_teachers = list(batch.additional_teachers.defer('photo_jpeg').order_by('name'))
-    teacher_count = len(extra_teachers) + (1 if batch.teacher_id else 0)
+    extra_teacher_count = batch.additional_teachers.count()
+    teacher_count = extra_teacher_count + (1 if batch.teacher_id else 0)
     staff_count = batch.staff_members.count()
 
     enrollments_page = None
@@ -667,6 +671,7 @@ def batch_detail(request, pk):
         enrollments_page = Paginator(enr_qs, 25).get_page(request.GET.get('page'))
     elif tab == 'teachers':
         today = timezone.localdate()
+        extra_teachers = list(batch.additional_teachers.defer('photo_jpeg').order_by('name'))
         all_teachers = [t for t in (batch.teacher, *extra_teachers) if t]
         if query:
             q_lower = query.lower()

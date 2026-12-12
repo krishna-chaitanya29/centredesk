@@ -41,7 +41,7 @@
     <p class="muted batch-lead-line">Lead teacher: <strong>{{ b.teacher.name|default:'Unassigned' }}</strong>{% if b.extra_teacher_count %} (+{{ b.extra_teacher_count }} more){% endif %}</p>
 
     <div class="actions spaced batch-card-actions">
-      <a class="button" href="{% url 'batch_detail' tenant.slug b.pk %}">Open batch</a>
+      <a class="button" href="{% url 'batch_detail' tenant.slug b.slug %}">Open batch</a>
       {% if 'attendance' in permissions %}<a class="button secondary" href="{% url 'attendance' tenant.slug %}?batch={{ b.pk }}&amp;kind=student">Attendance</a>{% endif %}
       {% if 'finance' in permissions %}<a class="button secondary" href="{% url 'batch_fees' tenant.slug b.pk %}">Batch fees</a>{% endif %}
     </div>
