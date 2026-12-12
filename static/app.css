@@ -2409,6 +2409,44 @@ th:last-child, td:last-child { padding-right: 20px; }
   }
 }
 
+.topbar-institute {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topbar-institute .brand-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  font-size: 0.95rem;
+}
+
+.topbar-institute-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.topbar-institute-text strong {
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-institute-text small {
+  color: var(--chrome-muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .topbar-page-nav {
   display: inline-flex;
   align-items: center;

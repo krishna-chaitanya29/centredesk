@@ -1869,6 +1869,8 @@ class QaAuditRegressionTests(TestCase):
         self.assertContains(page, '1 click')
 
     def test_centre_app_home_full_page_and_header(self):
+        self.t.admin_name = 'Krishna Admin'
+        self.t.save(update_fields=['admin_name'])
         self.client.force_login(self.owner)
         root_res = self.client.get(reverse('centre_root', kwargs={'slug': self.t.slug}))
         self.assertRedirects(root_res, reverse('centre_home', kwargs={'slug': self.t.slug}))
@@ -1881,7 +1883,10 @@ class QaAuditRegressionTests(TestCase):
         header_start = html.index('<header class="topbar">')
         header_end = html.index('</header>', header_start)
         header_html = html[header_start:header_end]
+        self.assertIn('topbar-institute', header_html)
         self.assertIn(self.t.name, header_html)
+        self.assertIn('powered by CentreDesk', header_html)
+        self.assertIn('Krishna Admin', header_html)
         for label in ('Overview', 'Admission', 'Attendance', 'Schedule', 'Batches', 'People', 'Fees &amp; payments', 'WhatsApp', 'ID Cards', 'Team &amp; access', 'Subscription', 'Settings', 'Activity log'):
             self.assertIn(label, html)
         add_res = self.client.get(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'person'}))
