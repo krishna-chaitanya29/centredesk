@@ -12,7 +12,7 @@
 </div>
 
 <section class="stats" aria-label="Fee summary">
-  <div class="stat"><span>Total billed</span><strong><em>₹</em>{{ total_billed|floatformat:0 }}</strong><small>{{ rows|length }} invoice(s) in view</small></div>
+  <div class="stat"><span>Total billed</span><strong><em>₹</em>{{ total_billed|floatformat:0 }}</strong><small>{{ total_invoice_count }} total invoice(s)</small></div>
   <div class="stat accent"><span>Confirmed collected</span><strong><em>₹</em>{{ total_collected|floatformat:0 }}</strong><small>Cash ₹{{ cash_collected|floatformat:0 }} · Online ₹{{ online_collected|floatformat:0 }}{% if other_collected > 0 %} · Other ₹{{ other_collected|floatformat:0 }}{% endif %}</small></div>
   <div class="stat"><span>Outstanding balance</span><strong><em>₹</em>{{ total_pending|floatformat:0 }}</strong><small>{% if overdue_count %}{{ overdue_count }} overdue (₹{{ overdue_amount|floatformat:0 }}){% else %}No overdue invoices{% endif %}</small></div>
   <div class="stat"><span>Pending admin confirmation</span><strong>{{ pending_confirmations|length }}</strong><small>{% if pending_confirmations %}₹{{ pending_conf_total|floatformat:2 }} awaiting approval{% else %}All offline entries confirmed{% endif %}</small></div>

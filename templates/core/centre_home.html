@@ -7,6 +7,25 @@
   </div>
 </div>
 
+{% if show_onboarding %}
+<section class="panel onboarding-card" aria-label="Setup checklist">
+  <div class="panel-heading">
+    <div>
+      <h2>Quick start checklist ({{ setup_done }} / {{ onboarding_steps|length }} done)</h2>
+      <p class="muted">Complete these steps to get your centre running smoothly.</p>
+    </div>
+  </div>
+  <div class="onboarding-steps">
+    {% for step in onboarding_steps %}
+      <a class="onboarding-step {% if step.done %}is-done{% endif %}" href="{{ step.url }}">
+        <span class="onboarding-check" aria-hidden="true">{% if step.done %}✓{% else %}{{ forloop.counter }}{% endif %}</span>
+        <span>{{ step.label }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <div class="app-home-grid" aria-label="Centre apps">
   <a class="app-tile" href="{% url 'dashboard' tenant.slug %}">
     <span class="app-tile-icon tone-indigo" aria-hidden="true">
@@ -19,12 +38,22 @@
   </a>
 
   {% if 'records' in permissions %}
+  <a class="app-tile" href="{% url 'enquiries' tenant.slug %}">
+    <span class="app-tile-icon tone-amber" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+    </span>
+    <span class="app-tile-body">
+      <strong>Enquiries</strong>
+      <small>{% if enquiries_open %}{{ enquiries_open }} open lead{{ enquiries_open|pluralize }}{% else %}Track leads &amp; follow-ups{% endif %}</small>
+    </span>
+  </a>
+
   <a class="app-tile" href="{% url 'add' tenant.slug 'person' %}">
     <span class="app-tile-icon tone-emerald" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
     </span>
     <span class="app-tile-body">
-      <strong>Admission</strong>
+      <strong>Admission / Add person</strong>
       <small>Add student, teacher or staff</small>
     </span>
   </a>
@@ -102,7 +131,7 @@
     </span>
     <span class="app-tile-body">
       <strong>ID Cards</strong>
-      <small>Printable student &amp; staff cards</small>
+      <small>Printable student ID cards</small>
     </span>
   </a>
 

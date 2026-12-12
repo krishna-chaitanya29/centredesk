@@ -78,7 +78,11 @@
     <h2>Generate ID cards on demand</h2>
     <p class="muted">{{ total_students }} active student(s). Filter by student or batch above, or tap below to generate printable ID cards (24 per page).</p>
   </div>
+  {% if total_students %}
   <a class="button" href="?show=1">Generate ID cards ({{ total_students }})</a>
+  {% elif 'records' in permissions %}
+  <a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add student</a>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

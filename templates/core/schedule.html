@@ -35,8 +35,8 @@
     <p class="muted">{{ upcoming_count }} upcoming and {{ past_count }} past class session(s). Filter by time or batch above, or load a list below.</p>
   </div>
   <div class="actions">
-    <a class="button" href="?when=upcoming">Show upcoming ({{ upcoming_count }})</a>
-    <a class="button secondary" href="?when=past">Show past ({{ past_count }})</a>
+    {% if upcoming_count %}<a class="button" href="?when=upcoming">Show upcoming ({{ upcoming_count }})</a>{% elif 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'session' %}">+ Schedule class</a>{% endif %}
+    {% if past_count %}<a class="button secondary" href="?when=past">Show past ({{ past_count }})</a>{% endif %}
   </div>
 </section>
 {% endif %}

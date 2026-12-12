@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
@@ -55,7 +56,7 @@ class TenantForm(forms.ModelForm):
             if isinstance(field, forms.ModelChoiceField): field.queryset = field.queryset.filter(institute=tenant)
 
 class PersonForm(TenantForm):
-    code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as BG001, BG002.')
+    code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as CD001, CD002.')
     batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches', help_text='Optional. Toggle each batch to assign this person.')
     photo_capture = forms.FileField(required=False, label='Take photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}), help_text='On a phone, this opens the camera when supported.')
     photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}), help_text='JPEG, PNG or WebP, up to 12 MB. Stored photos are resized and compressed.')
@@ -185,7 +186,8 @@ class BatchForm(TenantForm):
             return f'{person.name} — {", ".join(names)}' if names else f'{person.name} — no batch yet'
         self.fields['teacher'].label_from_instance = teacher_label
         self.fields['additional_teachers'].label_from_instance = teacher_label
-        self.order_fields(['name', 'course', 'teacher', 'additional_teachers', 'students', 'active'])
+        self.fields['academic_year'].empty_label = 'Select academic year (optional)'
+        self.order_fields(['name', 'course', 'academic_year', 'teacher', 'additional_teachers', 'students', 'active'])
     def clean(self):
         data = super().clean()
         if data.get('teacher') and data.get('additional_teachers') and data['teacher'] in data['additional_teachers']:
@@ -209,7 +211,19 @@ class SessionForm(TenantForm):
     class Meta:
         model = ClassSession
         fields = ['batch', 'starts_at', 'ends_at', 'room']
-        widgets = {k: forms.DateTimeInput(format='%Y-%m-%dT%H:%M', attrs={'type': 'datetime-local'}) for k in ['starts_at', 'ends_at']}
+        widgets = {
+            'starts_at': forms.DateTimeInput(format='%Y-%m-%dT%H:%M', attrs={'type': 'datetime-local'}),
+            'ends_at': forms.DateTimeInput(format='%Y-%m-%dT%H:%M', attrs={'type': 'datetime-local'}),
+            'room': forms.TextInput(attrs={'placeholder': 'Optional (e.g. Room 1)'}),
+        }
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['room'].required = False
+        self.fields['batch'].empty_label = 'Select a batch'
+        if not self.instance.pk and not self.is_bound:
+            now = timezone.localtime(timezone.now()).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            self.fields['starts_at'].initial = now.strftime('%Y-%m-%dT%H:%M')
+            self.fields['ends_at'].initial = (now + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')
 
 class InvoiceForm(TenantForm):
     class Meta:
@@ -221,6 +235,7 @@ class InvoiceForm(TenantForm):
         self.fields['student'].queryset = self.fields['student'].queryset.filter(kind='student', active=True)
 
 class BillingScheduleForm(forms.ModelForm):
+    generate_current_month = forms.BooleanField(required=False, initial=True, label='Generate due invoice for current period right away')
     class Meta:
         model = BillingSchedule
         fields = ['amount', 'interval_months', 'starts_on', 'due_day', 'active']
@@ -242,7 +257,7 @@ class PaymentForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=0, label='Offline / cash amount (INR)')
     method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] not in ('sandbox', 'gateway_test')], label='Offline method')
     reference = forms.CharField(max_length=120, required=False, help_text='Required for transfers, UPI and cleared cheques.')
-    online_amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, required=False, label='Online gateway balance (INR)', help_text='Optional: leave blank for offline-only, or enter the remaining amount to generate a Razorpay test checkout link.')
+    online_amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, required=False, label='Online gateway balance (INR)', help_text='Optional: leave blank for offline-only, or enter the remaining amount to generate an online checkout link.')
     hold_for_confirmation = forms.BooleanField(required=False, label='Hold offline entry for centre admin confirmation', help_text='Requires the centre owner to confirm before an official receipt is issued.')
     idempotency_key = forms.UUIDField(widget=forms.HiddenInput)
     def clean(self):
@@ -267,7 +282,7 @@ class OnlineAmountForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, label='Online amount (INR)')
 
 class MemberForm(UserCreationForm):
-    role = forms.ChoiceField(choices=[r for r in Membership.ROLES if r[0] != 'owner'])
+    role = forms.ChoiceField(choices=[r for r in Membership.ROLES if r[0] != 'owner'], initial='teacher')
     email = forms.EmailField(required=True)
     full_name = forms.CharField(max_length=120, required=False, label='Full name (for People / Batches)')
     phone = forms.RegexField(PHONE_REGEX, max_length=24, required=False, label='Phone (optional)', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
@@ -305,6 +320,18 @@ class EnquiryForm(TenantForm):
             'follow_up_date': forms.DateInput(attrs={'type': 'date'}),
             'notes': forms.Textarea(attrs={'rows': 2}),
         }
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['preferred_batch'].empty_label = 'Select a batch (optional)'
+
+class EnquiryUpdateForm(forms.ModelForm):
+    class Meta:
+        model = Enquiry
+        fields = ['status', 'follow_up_date', 'notes']
+        widgets = {
+            'follow_up_date': forms.DateInput(attrs={'type': 'date'}),
+            'notes': forms.TextInput(attrs={'placeholder': 'Call notes or next step...'}),
+        }
 
 class StudentImportForm(forms.Form):
     csv_file = forms.FileField(label='Student CSV file', widget=forms.ClearableFileInput(attrs={'accept': '.csv,text/csv'}), help_text='UTF-8 CSV with columns: name, guardian, phone, email, school_roll_number, standard_fee, batch')
@@ -312,7 +339,7 @@ class StudentImportForm(forms.Form):
 class WeeklyScheduleForm(forms.Form):
     WEEKDAYS = [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')]
     batch = forms.ModelChoiceField(queryset=Batch.objects.none(), label='Batch')
-    room = forms.CharField(max_length=80, label='Room / Hall')
+    room = forms.CharField(max_length=80, required=False, label='Room / Hall (optional)')
     weekdays = forms.MultipleChoiceField(choices=WEEKDAYS, widget=forms.CheckboxSelectMultiple, label='Repeat on days')
     start_time = forms.TimeField(widget=forms.TimeInput(attrs={'type': 'time'}), label='Start time')
     end_time = forms.TimeField(widget=forms.TimeInput(attrs={'type': 'time'}), label='End time')

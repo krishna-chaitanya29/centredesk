@@ -133,9 +133,11 @@ def save_record(obj, tenant, user, *, code_prefix=None):
 def validate_session_conflicts(session, tenant):
     conflicts = ClassSession.objects.filter(institute=tenant, starts_at__lt=session.ends_at, ends_at__gt=session.starts_at).exclude(pk=session.pk)
     teacher_ids = {session.batch.teacher_id} | set(session.batch.additional_teachers.values_list('pk', flat=True))
+    room_name = (session.room or '').strip().lower()
     for existing in conflicts.select_related('batch').prefetch_related('batch__additional_teachers'):
         assigned = {existing.batch.teacher_id} | {p.pk for p in existing.batch.additional_teachers.all()}
-        if existing.batch_id == session.batch_id or existing.room.lower() == session.room.strip().lower() or teacher_ids & assigned:
+        same_room = bool(room_name) and (existing.room or '').strip().lower() == room_name
+        if existing.batch_id == session.batch_id or same_room or teacher_ids & assigned:
             raise ValidationError('This time overlaps another session for the batch, teacher, or room.')
 
 def sync_person_batches(person, batches, tenant, user):

@@ -53,9 +53,38 @@
             </form>
           {% endif %}
         </div>
+        {% if not row.converted_person %}
+        <details class="spaced">
+          <summary class="subtle-link">Update stage &amp; call notes</summary>
+          <form method="post" class="enquiry-update-form spaced">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_enquiry">
+            <input type="hidden" name="enquiry_id" value="{{ row.pk }}">
+            <div class="field">
+              <label for="enq-status-{{ row.pk }}">Stage</label>
+              <select id="enq-status-{{ row.pk }}" name="status">
+                {% for value, label in statuses %}
+                  {% if value != 'converted' %}
+                  <option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ label }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="enq-date-{{ row.pk }}">Follow-up date</label>
+              <input id="enq-date-{{ row.pk }}" type="date" name="follow_up_date" value="{{ row.follow_up_date|date:'Y-m-d' }}">
+            </div>
+            <div class="field">
+              <label for="enq-notes-{{ row.pk }}">Notes</label>
+              <input id="enq-notes-{{ row.pk }}" type="text" name="notes" value="{{ row.notes }}" placeholder="Call outcome or next step">
+            </div>
+            <button class="button secondary">Save update</button>
+          </form>
+        </details>
+        {% endif %}
       </article>
     {% empty %}
-      <div class="empty"><p>No enquiries recorded yet. Add your first walk-in or phone enquiry on the left.</p></div>
+      <div class="empty"><p>No enquiries recorded yet. Add your first walk-in or phone enquiry.</p></div>
     {% endfor %}
   </section>
 </div>

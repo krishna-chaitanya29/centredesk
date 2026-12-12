@@ -271,7 +271,7 @@ class ClassSession(TenantModel):
     batch = models.ForeignKey(Batch, on_delete=models.PROTECT, related_name='sessions')
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
-    room = models.CharField(max_length=80)
+    room = models.CharField(max_length=80, blank=True, default='')
     class Meta:
         ordering = ['starts_at']
         constraints = [models.CheckConstraint(condition=models.Q(ends_at__gt=models.F('starts_at')), name='session_positive_duration')]

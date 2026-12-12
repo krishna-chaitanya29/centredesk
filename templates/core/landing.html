@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block content %}
+{% extends 'base.html' %}{% load static %}{% block content %}
 {% if site.announcement_bar %}
 <div class="landing-announcement">
   <span>{{ site.announcement_bar }}</span>
@@ -80,7 +80,7 @@
   {% if site.demo_video_url %}
   <div class="demo-video-embed spaced">
     {% if '.mp4' in site.demo_video_url or '.webm' in site.demo_video_url %}
-      <video controls autoplay muted loop playsinline preload="metadata" src="{{ site.demo_video_url }}"></video>
+      <video controls autoplay muted loop playsinline preload="metadata" poster="{% static 'demo-poster.svg' %}" src="{{ site.demo_video_url }}"></video>
     {% else %}
       <a class="button secondary" href="{{ site.demo_video_url }}" target="_blank" rel="noopener noreferrer">Watch hosted product video ↗</a>
     {% endif %}

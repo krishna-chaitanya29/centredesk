@@ -28,7 +28,7 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from .access import tenant_view
 from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
@@ -294,7 +294,9 @@ def home(request):
     if not request.user.is_authenticated:
         site = OfficialSiteConfig.get_solo()
         return render(request, 'core/landing.html', {'title': 'Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.get_plan_details()})
-    memberships = Membership.objects.filter(user=request.user).select_related('institute')
+    memberships = list(Membership.objects.filter(user=request.user).select_related('institute'))
+    if not request.user.is_superuser and len(memberships) == 1:
+        return redirect('centre_home', slug=memberships[0].institute.slug)
     return render(request, 'core/home.html', {'memberships': memberships, 'title': 'Your workspace'})
 
 @login_required(login_url='/platform/login/')
@@ -490,16 +492,32 @@ def centre_home(request):
     attendance = Attendance.objects.filter(institute=t, date=today, person__active=True)
     marked = attendance.count()
     present = attendance.filter(status__in=['present', 'late']).count()
+    students_count = people.filter(kind='student').count()
+    teachers_count = people.filter(kind='teacher').count()
+    batches_count = Batch.objects.filter(institute=t, active=True).count()
+    sessions_count = ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).count()
+    has_gateway = PaymentGatewayConnection.objects.filter(institute=t, enabled=True).exists()
+    onboarding_steps = [
+        {'done': bool(t.person_code_prefix and (has_gateway or t.contact_phone)), 'label': 'Set centre profile & UPI', 'url': reverse('gateway_settings', kwargs={'slug': t.slug}) if request.membership.role == 'owner' else reverse('institute_settings', kwargs={'slug': t.slug})},
+        {'done': teachers_count > 0, 'label': 'Add teaching staff', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'person'})},
+        {'done': batches_count > 0, 'label': 'Create first batch', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'batch'})},
+        {'done': students_count > 0 and sessions_count > 0, 'label': 'Enroll students & schedule', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'session'})},
+    ]
+    setup_done = sum(1 for step in onboarding_steps if step['done'])
     return render(request, 'core/centre_home.html', {
         'title': 'Home',
         'full_page_app': True,
         'today': today,
-        'students': people.filter(kind='student').count(),
+        'students': students_count,
         'staff': people.exclude(kind='student').count(),
-        'batches_count': Batch.objects.filter(institute=t, active=True).count(),
-        'sessions_count': ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).count(),
+        'batches_count': batches_count,
+        'sessions_count': sessions_count,
+        'enquiries_open': Enquiry.objects.filter(institute=t, status__in=['new', 'contacted', 'follow_up']).count(),
         'attendance_percent': round(present * 100 / marked) if marked else 0,
         'marked': marked,
+        'onboarding_steps': onboarding_steps,
+        'show_onboarding': request.membership.role == 'owner' and setup_done < len(onboarding_steps),
+        'setup_done': setup_done,
     })
 
 @tenant_view()
@@ -586,6 +604,7 @@ def record_form(request, kind, pk=None):
         else:
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
+            if kind == 'session': return redirect(f"{reverse('schedule', kwargs={'slug': request.tenant.slug})}?when=upcoming")
             return redirect(target, slug=request.tenant.slug)
     can_delete_batch = kind == 'batch' and instance and not instance.enrollments.exists() and not instance.sessions.exists()
     return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person', 'person_code': instance.code if kind == 'person' and instance else None, 'person_form': kind == 'person', 'editing_batch': kind == 'batch' and instance, 'can_delete_batch': can_delete_batch})
@@ -751,7 +770,7 @@ def schedule(request):
                 if skipped:
                     msg += f' Skipped {skipped} existing slot(s).'
                 messages.success(request, msg)
-                return redirect('schedule', slug=request.tenant.slug)
+                return redirect(f"{reverse('schedule', kwargs={'slug': request.tenant.slug})}?when=upcoming")
             except ValidationError as error:
                 weekly_form.add_error(None, '; '.join(error.messages))
     base_qs = ClassSession.objects.filter(institute=request.tenant).select_related('batch', 'batch__teacher').prefetch_related('batch__additional_teachers')
@@ -866,12 +885,13 @@ def attendance(request):
     })
     scope_url = f"{reverse('attendance', kwargs={'slug': request.tenant.slug})}?{scope_query}"
     counts = {status: sum(row['status'] == status for row in rows) for status, _ in Attendance.STATUSES}
+    today_batches = list(Batch.objects.filter(institute=request.tenant, active=True).order_by('name')[:8])
     return render(request, 'core/attendance.html', {
         'title': 'Daily attendance', 'form': form, 'rows': rows, 'statuses': Attendance.STATUSES,
         'day': day, 'display': display, 'marked_count': marked_count,
         'unmarked_count': len(rows) - marked_count, 'complete': complete,
         'show_editor': not complete or editing, 'scope_url': scope_url, 'counts': counts,
-        'requested': requested, 'total_active': total_active,
+        'requested': requested, 'total_active': total_active, 'today_batches': today_batches,
     })
 
 @require_POST
@@ -1242,7 +1262,13 @@ def student_fees(request, pk):
                     obj.full_clean()
                     obj.save()
                     audit(request.tenant, request.user, 'billing schedule saved', obj)
-                messages.success(request, 'Billing schedule saved. Generate due periods when ready.')
+                    created_now = 0
+                    if form.cleaned_data.get('generate_current_month') and obj.active:
+                        created_now = generate_due_invoices(request.tenant, request.user, obj.pk)
+                if created_now:
+                    messages.success(request, f'Billing schedule saved and {created_now} due invoice(s) generated.')
+                else:
+                    messages.success(request, 'Billing schedule saved.')
                 return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
             except ValidationError as error: form.add_error(None, '; '.join(error.messages))
         elif action == 'generate_due' and schedule:
@@ -1743,7 +1769,16 @@ def public_fee_profile(request, slug, pk):
     conn_cfg = decrypt_config(connection) if connection and connection.provider in ('upi_direct', 'custom_link') else {}
     api_ready = bool(connection and conn_spec.get('kind') == 'api' and connection_usable_in_runtime(connection, settings.SANDBOX_ENABLED))
     pending = {a.invoice_id: a for a in OnlinePaymentAttempt.objects.filter(institute=institute, invoice__student=student, status='pending', source='public')}
-    for item in invoices: item.pending_public_attempt = pending.get(item.pk)
+    for item in invoices:
+        item.pending_public_attempt = pending.get(item.pk)
+        if connection and connection.provider == 'upi_direct' and is_connection_ready(connection) and item.available_balance > 0:
+            item.upi_intent_url = build_upi_uri(
+                connection,
+                item.available_balance,
+                f'{institute.name} {item.number}',
+            )
+        else:
+            item.upi_intent_url = ''
     return _private_portal_response(request, 'core/public_fee_profile.html', {
         'title': f'Fees for {student.name}', 'institute': institute, 'student': student,
         'invoices': invoices, 'outstanding': outstanding, 'paid': paid,
@@ -1832,10 +1867,13 @@ def receipt(request, pk):
     student = p.invoice.student
     whatsapp_link = None
     if connection and request.tenant.subscription.writable and student.phone:
-        body = f'{request.tenant.name} payment receipt {p.number}. INR {p.amount:.2f} received for {p.invoice.number}. Contact the centre for a copy of the receipt.'
+        body = f'{request.tenant.name} payment receipt {p.number}. INR {p.amount:.2f} received for {p.invoice.number} ({student.name}). Thank you!'
         try: whatsapp_link = click_to_chat(student.phone, body)
         except ValidationError: pass
-    return render(request, 'core/receipt.html', {'title': p.number, 'payment': p, 'whatsapp_link': whatsapp_link})
+    recorded_by_name = ''
+    if p.recorded_by:
+        recorded_by_name = p.recorded_by.get_full_name().strip() or p.recorded_by.username
+    return render(request, 'core/receipt.html', {'title': p.number, 'payment': p, 'whatsapp_link': whatsapp_link, 'recorded_by_name': recorded_by_name})
 
 @tenant_view('messaging')
 def whatsapp_center(request):
@@ -2226,20 +2264,33 @@ def institute_settings(request):
 
 @tenant_view('records')
 def enquiries(request):
-    form = EnquiryForm(request.POST or None, tenant=request.tenant)
-    if request.method == 'POST' and form.is_valid():
-        try:
-            with transaction.atomic():
-                lock_writable(request.tenant)
-                obj = form.save(commit=False)
-                obj.institute = request.tenant
-                obj.full_clean()
-                obj.save()
-                audit(request.tenant, request.user, 'enquiry recorded', obj)
-            messages.success(request, 'Enquiry saved.')
-            return redirect('enquiries', slug=request.tenant.slug)
-        except ValidationError as error:
-            form.add_error(None, '; '.join(error.messages))
+    form = EnquiryForm(request.POST if request.method == 'POST' and request.POST.get('action', 'create') == 'create' else None, tenant=request.tenant)
+    if request.method == 'POST':
+        action = request.POST.get('action', 'create')
+        if action == 'update_enquiry':
+            enq = get_object_or_404(Enquiry, institute=request.tenant, pk=request.POST.get('enquiry_id'))
+            up_form = EnquiryUpdateForm(request.POST, instance=enq)
+            if up_form.is_valid():
+                with transaction.atomic():
+                    lock_writable(request.tenant)
+                    up_form.save()
+                    audit(request.tenant, request.user, f'enquiry updated ({enq.get_status_display()})', enq)
+                messages.success(request, f'Updated {enq.student_name} to {enq.get_status_display()}.')
+                return redirect('enquiries', slug=request.tenant.slug)
+            messages.error(request, 'Choose a valid stage or follow-up date.')
+        elif form.is_valid():
+            try:
+                with transaction.atomic():
+                    lock_writable(request.tenant)
+                    obj = form.save(commit=False)
+                    obj.institute = request.tenant
+                    obj.full_clean()
+                    obj.save()
+                    audit(request.tenant, request.user, 'enquiry recorded', obj)
+                messages.success(request, 'Enquiry saved.')
+                return redirect('enquiries', slug=request.tenant.slug)
+            except ValidationError as error:
+                form.add_error(None, '; '.join(error.messages))
     status = request.GET.get('status', '')
     qs = Enquiry.objects.filter(institute=request.tenant).select_related('preferred_batch', 'converted_person')
     if status:

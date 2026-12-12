@@ -1178,7 +1178,7 @@ class AppTests(TestCase):
         self.assertContains(a_default, 'Show all students')
         s_default = self.client.get(self.url('schedule'))
         self.assertNotContains(s_default, 'ExpiredRoom')
-        self.assertContains(s_default, 'Show upcoming')
+        self.assertContains(s_default, 'Schedule class')
         self.assertContains(s_default, 'Show past')
         f_default = self.client.get(self.url('fees'))
         self.assertNotContains(f_default, self.invoice.number)
@@ -1265,9 +1265,9 @@ class AppTests(TestCase):
         sub = inst.subscription
         self.assertEqual(sub.valid_until, self.today + timedelta(days=90))
         self.assertIn('Auto-granted', sub.offered_note)
-        # Authenticated user on / sees workspaces
+        # Authenticated single-institute user on / auto-redirects to their centre home
         ws = self.client.get(reverse('home'))
-        self.assertContains(ws, 'My Academy')
+        self.assertRedirects(ws, reverse('centre_home', kwargs={'slug': inst.slug}))
         # Superadmin sees the auto-granted badge on /platform/
         su = User.objects.create_superuser('super_landing', 'su@example.com', 'SuperPass!2026')
         self.client.force_login(su)
@@ -1565,7 +1565,7 @@ class QaAuditRegressionTests(TestCase):
             'start_date': timezone.localdate().isoformat(),
             'weeks': '2',
         })
-        self.assertRedirects(sched_res, reverse('schedule', kwargs={'slug': self.t.slug}))
+        self.assertRedirects(sched_res, f"{reverse('schedule', kwargs={'slug': self.t.slug})}?when=upcoming")
         self.assertGreaterEqual(ClassSession.objects.filter(institute=self.t, batch=self.batch_a, room='Room 101').count(), 3)
         # 7. Payment refund
         inv = Invoice.objects.create(institute=self.t, student=self.student, description='Refundable', amount=Decimal('1000.00'), due_date=timezone.localdate())
@@ -1870,7 +1870,7 @@ class QaAuditRegressionTests(TestCase):
         panel_start = html.index('<div class="topbar-more-panel">')
         panel_end = html.index('</div>', panel_start)
         more_panel = html[panel_start:panel_end]
-        self.assertNotIn('Enquiries', more_panel)
+        self.assertIn('Enquiries', more_panel)
         self.assertIn('Subscription', more_panel)
         self.assertIn('Settings', more_panel)
         self.assertIn('Activity log', more_panel)
@@ -1930,3 +1930,55 @@ class QaAuditRegressionTests(TestCase):
         self.assertIn(home_url, add_header)
         self.assertIn('Back', add_header)
         self.assertIn('Add person', add_header)
+
+    def test_ux_audit_upgrades_enquiries_stages_onboarding_upi_and_defaults(self):
+        self.client.force_login(self.owner)
+        # 1. Onboarding checklist & Enquiries tile on /home/
+        home_res = self.client.get(reverse('centre_home', kwargs={'slug': self.t.slug}))
+        self.assertContains(home_res, 'Quick start checklist')
+        self.assertContains(home_res, reverse('enquiries', kwargs={'slug': self.t.slug}))
+
+        # 2. Enquiry stage transitions & call notes
+        from .models import Enquiry
+        enq = Enquiry.objects.create(institute=self.t, student_name='Sneha Joshi', phone='+919876501111')
+        up_res = self.client.post(reverse('enquiries', kwargs={'slug': self.t.slug}), {
+            'action': 'update_enquiry',
+            'enquiry_id': str(enq.pk),
+            'status': 'follow_up',
+            'follow_up_date': (timezone.localdate() + timedelta(days=2)).isoformat(),
+            'notes': 'Called parent, requested fee details',
+        })
+        self.assertRedirects(up_res, reverse('enquiries', kwargs={'slug': self.t.slug}))
+        enq.refresh_from_db()
+        self.assertEqual(enq.status, 'follow_up')
+        self.assertIn('requested fee details', enq.notes)
+
+        # 3. MemberForm defaults to Teacher, SessionForm room is optional
+        team_res = self.client.get(reverse('team', kwargs={'slug': self.t.slug}))
+        self.assertEqual(team_res.context['form'].fields['role'].initial, 'teacher')
+        sess_res = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'session'}), {
+            'batch': str(self.batch_a.pk),
+            'starts_at': (timezone.localtime(timezone.now()) + timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M'),
+            'ends_at': (timezone.localtime(timezone.now()) + timedelta(hours=4)).strftime('%Y-%m-%dT%H:%M'),
+            'room': '',
+        })
+        self.assertRedirects(sess_res, f"{reverse('schedule', kwargs={'slug': self.t.slug})}?when=upcoming")
+
+        # 4. Mobile attendance collapsed Display options + batch chips
+        att_res = self.client.get(reverse('attendance', kwargs={'slug': self.t.slug}), {'show': '1'})
+        self.assertContains(att_res, 'Display options')
+        self.assertContains(att_res, 'attendance-batch-chips')
+
+        # 5. Public portal upi://pay deep link when Direct UPI is enabled
+        gw = PaymentGatewayConnection.objects.create(institute=self.t, provider='upi_direct', enabled=True, is_default=True)
+        from .online_gateway import encrypt_config
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            gw.encrypted_config = encrypt_config({'upi_id': 'academy@okaxis', 'payee_name': 'QA Academy'})
+            gw.save()
+            Invoice.objects.create(institute=self.t, student=self.student, description='Monthly Fee', amount=Decimal('500.00'), due_date=timezone.localdate())
+            self.client.logout()
+            pub_url = reverse('public_fee_profile', kwargs={'slug': self.t.slug, 'pk': self.student.pk})
+            self.client.post(pub_url, {'phone': '9876543211'})
+            pub_page = self.client.get(pub_url)
+            self.assertContains(pub_page, 'upi://pay?')
+            self.assertContains(pub_page, 'Pay ₹500.00 via UPI App')
