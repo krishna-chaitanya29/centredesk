@@ -2488,6 +2488,70 @@ th:last-child, td:last-child { padding-right: 20px; }
   text-overflow: ellipsis;
 }
 
+.batch-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 8px;
+}
+
+.batch-summary-pills span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+}
+
+.batch-summary-pills strong {
+  color: var(--ink);
+}
+
+.batch-lead-line {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.batch-card-actions .button {
+  min-height: 38px;
+}
+
+.batch-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+
+.batch-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.batch-tab:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+  text-decoration: none;
+}
+
+.batch-tab.active {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #fff;
+}
+
 .topbar .portal-context { color: var(--chrome-muted); }
 
 .page-heading:not(.dashboard-hero) h1::before {

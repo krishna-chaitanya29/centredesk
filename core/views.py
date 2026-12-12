@@ -589,31 +589,140 @@ def record_form(request, kind, pk=None):
 
 @tenant_view()
 def batches(request):
-    today = timezone.localdate()
-    marked = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=today)}
-    batch_list = list(
+    from django.db.models import Count
+
+    query = request.GET.get('q', '').strip()
+    status_filter = request.GET.get('status', 'all')
+    qs = (
         Batch.objects.filter(institute=request.tenant)
-        .select_related('teacher').defer('teacher__photo_jpeg')
-        .prefetch_related(
-            Prefetch('additional_teachers', queryset=Person.objects.defer('photo_jpeg')),
-            Prefetch('staff_members', queryset=Person.objects.defer('photo_jpeg')),
-            Prefetch('enrollments', queryset=Enrollment.objects.select_related('student').defer('student__photo_jpeg')),
+        .select_related('teacher', 'academic_year')
+        .defer('teacher__photo_jpeg')
+        .annotate(
+            student_count=Count('enrollments', distinct=True),
+            extra_teacher_count=Count('additional_teachers', distinct=True),
+            staff_count=Count('staff_members', distinct=True),
         )
     )
-    fee_accounts = {}
-    if 'finance' in request.permissions:
-        student_ids = {e.student_id for batch in batch_list for e in batch.enrollments.all()}
-        for item in Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids).prefetch_related('payments'):
-            account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})
-            account['paid'] += item.paid
-            account['pending'] += item.balance
-            account['periods_paid' if item.balance == 0 else 'periods_pending'] += 1
+    if query:
+        qs = qs.filter(Q(name__icontains=query) | Q(course__icontains=query))
+    if status_filter == 'active':
+        qs = qs.filter(active=True)
+    elif status_filter == 'inactive':
+        qs = qs.filter(active=False)
+
     rows = []
-    for batch in batch_list:
-        teachers = [t for t in (batch.teacher, *batch.additional_teachers.all()) if t]
-        students = [{'person': e.student, 'account': fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})} for e in batch.enrollments.all()]
-        rows.append({'batch': batch, 'teachers': [{'person': teacher, 'status': marked.get(teacher.pk, 'not marked')} for teacher in teachers], 'students': students})
-    return render(request, 'core/batches.html', {'title': 'Batches', 'rows': rows})
+    for batch in qs:
+        teacher_count = batch.extra_teacher_count + (1 if batch.teacher_id else 0)
+        rows.append({
+            'batch': batch,
+            'student_count': batch.student_count,
+            'teacher_count': teacher_count,
+            'staff_count': batch.staff_count,
+        })
+    return render(request, 'core/batches.html', {
+        'title': 'Batches',
+        'rows': rows,
+        'query': query,
+        'status_filter': status_filter,
+    })
+
+@tenant_view()
+def batch_detail(request, pk):
+    batch = get_object_or_404(
+        Batch.objects.select_related('teacher', 'academic_year').defer('teacher__photo_jpeg'),
+        pk=pk,
+        institute=request.tenant,
+    )
+    tab = request.GET.get('tab', 'students')
+    if tab not in ('students', 'teachers', 'fees'):
+        tab = 'students'
+    if tab == 'fees' and 'finance' not in request.permissions:
+        tab = 'students'
+    query = request.GET.get('q', '').strip()
+
+    student_count = Enrollment.objects.filter(institute=request.tenant, batch=batch).count()
+    extra_teachers = list(batch.additional_teachers.defer('photo_jpeg').order_by('name'))
+    teacher_count = len(extra_teachers) + (1 if batch.teacher_id else 0)
+    staff_count = batch.staff_members.count()
+
+    enrollments_page = None
+    teacher_rows = []
+    staff_rows = []
+    fee_rows = []
+    fee_page = None
+
+    if tab == 'students':
+        enr_qs = (
+            Enrollment.objects.filter(institute=request.tenant, batch=batch)
+            .select_related('student')
+            .defer('student__photo_jpeg')
+            .order_by('student__name', 'pk')
+        )
+        if query:
+            enr_qs = enr_qs.filter(
+                Q(student__name__icontains=query)
+                | Q(student__code__iexact=query)
+                | Q(student__phone__icontains=query)
+            )
+        enrollments_page = Paginator(enr_qs, 25).get_page(request.GET.get('page'))
+    elif tab == 'teachers':
+        today = timezone.localdate()
+        all_teachers = [t for t in (batch.teacher, *extra_teachers) if t]
+        if query:
+            q_lower = query.lower()
+            all_teachers = [t for t in all_teachers if q_lower in t.name.lower() or q_lower in t.code.lower()]
+        staff_qs = batch.staff_members.defer('photo_jpeg').order_by('name')
+        if query:
+            staff_qs = staff_qs.filter(Q(name__icontains=query) | Q(code__iexact=query))
+        staff_rows = list(staff_qs)
+        person_ids = [t.pk for t in all_teachers] + [s.pk for s in staff_rows]
+        marked = (
+            {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=today, person_id__in=person_ids)}
+            if person_ids else {}
+        )
+        teacher_rows = [{'person': t, 'status': marked.get(t.pk, 'not marked'), 'is_lead': t.pk == batch.teacher_id} for t in all_teachers]
+        staff_rows = [{'person': s, 'status': marked.get(s.pk, 'not marked')} for s in staff_rows]
+    elif tab == 'fees':
+        enr_qs = (
+            Enrollment.objects.filter(institute=request.tenant, batch=batch)
+            .select_related('student')
+            .defer('student__photo_jpeg')
+            .order_by('student__name', 'pk')
+        )
+        if query:
+            enr_qs = enr_qs.filter(
+                Q(student__name__icontains=query)
+                | Q(student__code__iexact=query)
+                | Q(student__phone__icontains=query)
+            )
+        fee_page = Paginator(enr_qs, 25).get_page(request.GET.get('page'))
+        page_student_ids = [e.student_id for e in fee_page.object_list]
+        fee_accounts = {}
+        if page_student_ids:
+            for item in Invoice.objects.filter(institute=request.tenant, student_id__in=page_student_ids).prefetch_related('payments'):
+                account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})
+                account['paid'] += item.paid
+                account['pending'] += item.balance
+                account['periods_paid' if item.balance == 0 else 'periods_pending'] += 1
+        fee_rows = [
+            {'person': e.student, 'account': fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})}
+            for e in fee_page.object_list
+        ]
+
+    return render(request, 'core/batch_detail.html', {
+        'title': batch.name,
+        'batch': batch,
+        'tab': tab,
+        'query': query,
+        'student_count': student_count,
+        'teacher_count': teacher_count,
+        'staff_count': staff_count,
+        'enrollments_page': enrollments_page,
+        'teacher_rows': teacher_rows,
+        'staff_rows': staff_rows,
+        'fee_rows': fee_rows,
+        'fee_page': fee_page,
+    })
 
 @tenant_view()
 def schedule(request):
