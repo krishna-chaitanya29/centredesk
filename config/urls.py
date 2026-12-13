@@ -47,6 +47,7 @@ urlpatterns = [
     path('i/<slug:slug>/remove/<str:kind>/<int:pk>/', views.remove_record, name='remove'),
     path('i/<slug:slug>/batches/', views.batches, name='batches'),
     path('i/<slug:slug>/batches/<slug:batch_slug>/', views.batch_detail, name='batch_detail'),
+    path('i/<slug:slug>/batches/<slug:batch_slug>/export/', views.batch_export, name='batch_export'),
     path('i/<slug:slug>/schedule/', views.schedule, name='schedule'),
     path('i/<slug:slug>/attendance/', views.attendance, name='attendance'),
     path('i/<slug:slug>/attendance/view/', views.attendance_display, name='attendance_display'),

@@ -171,6 +171,36 @@ def sync_person_batches(person, batches, tenant, user):
             batch.staff_members.add(person)
         for batch in Batch.objects.filter(institute=tenant, pk__in=current - selected): batch.staff_members.remove(person)
 
+def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False):
+    interval = batch.fee_interval_months
+    if not interval or not batch.default_fee:
+        return None
+    existing = BillingSchedule.objects.filter(institute=tenant, student=student).first()
+    if existing and not force:
+        return existing
+    today = timezone.localdate()
+    if existing:
+        existing.amount = batch.default_fee
+        existing.interval_months = interval
+        existing.active = True
+        existing.full_clean()
+        existing.save()
+        audit(tenant, user, f'billing schedule updated to batch {batch.fee_cycle}', existing)
+        return existing
+    sched = BillingSchedule(
+        institute=tenant,
+        student=student,
+        amount=batch.default_fee,
+        interval_months=interval,
+        starts_on=today.replace(day=1),
+        due_day=min(today.day, 28),
+        active=True,
+    )
+    sched.full_clean()
+    sched.save()
+    audit(tenant, user, f'billing schedule created from batch {batch.fee_cycle}', sched)
+    return sched
+
 def sync_batch_students(batch, students, tenant, user):
     selected = {student.pk for student in students}
     if any(student.institute_id != tenant.pk or student.kind != 'student' for student in students): raise ValidationError('Choose students from this institute.')
@@ -181,6 +211,7 @@ def sync_batch_students(batch, students, tenant, user):
         row.full_clean()
         row.save()
         audit(tenant, user, 'enrolled', row)
+        apply_batch_fee_to_student(batch, row.student, tenant, user, force=False)
     for student_id in existing.keys() - selected:
         audit(tenant, user, 'unenrolled', existing[student_id])
         existing[student_id].delete()

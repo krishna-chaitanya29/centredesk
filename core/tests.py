@@ -2018,3 +2018,64 @@ class QaAuditRegressionTests(TestCase):
         pub_direct = self.client.get(reverse('public_fee_profile', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
         self.assertEqual(pub_direct.status_code, 200)
         self.assertContains(pub_direct, 'Refunded')
+
+    def test_batch_fee_cycle_quick_add_conflict_transfer_and_export(self):
+        self.client.force_login(self.owner)
+        # 1. Add batch form omits academic_year and supports term/month fee
+        add_form_page = self.client.get(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'batch'}))
+        self.assertNotContains(add_form_page, 'academic_year')
+        res = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'batch'}), {
+            'name': 'NEET Term Batch',
+            'course': 'Biology',
+            'fee_cycle': 'term',
+            'default_fee': '4500.00',
+            'active': 'on',
+        })
+        self.assertRedirects(res, reverse('batches', kwargs={'slug': self.t.slug}))
+        batch = Batch.objects.get(institute=self.t, name='NEET Term Batch')
+        self.assertEqual(batch.fee_cycle, 'term')
+        self.assertEqual(batch.default_fee, Decimal('4500.00'))
+
+        # 2. Quick-add student, teacher & staff directly from batch detail
+        detail_url = reverse('batch_detail', kwargs={'slug': self.t.slug, 'batch_slug': batch.slug})
+        qa_st = self.client.post(detail_url, {
+            'action': 'quick_add_person',
+            'kind': 'student',
+            'name': 'Riya Sen',
+            'phone': '+919876501234',
+            'guardian': 'Mr. Sen',
+        })
+        self.assertRedirects(qa_st, f'{detail_url}?tab=students')
+        riya = Person.objects.get(institute=self.t, name='Riya Sen')
+        self.assertEqual(riya.billing_schedule.interval_months, 3)
+        self.assertEqual(riya.billing_schedule.amount, Decimal('4500.00'))
+
+        self.client.post(detail_url, {'action': 'quick_add_person', 'kind': 'teacher', 'name': 'Dr. Verma', 'phone': '+919876501235'})
+        self.client.post(detail_url, {'action': 'quick_add_person', 'kind': 'staff', 'name': 'Ramesh Clerk', 'phone': '+919876501236'})
+        batch.refresh_from_db()
+        self.assertEqual(batch.teacher.name, 'Dr. Verma')
+        self.assertEqual(batch.staff_members.count(), 1)
+
+        # 3. Conflict detection when student has Monthly schedule vs Batch Term-wise
+        BillingSchedule.objects.create(institute=self.t, student=self.student, amount=Decimal('1500.00'), interval_months=1, starts_on=timezone.localdate().replace(day=1), due_day=1)
+        Enrollment.objects.create(institute=self.t, batch=batch, student=self.student)
+        conflict_page = self.client.get(detail_url)
+        self.assertContains(conflict_page, 'Fee schedule conflict detected')
+        self.client.post(detail_url, {'action': 'resolve_fee_conflict', 'student_id': str(self.student.pk), 'choice': 'apply_batch'})
+        self.student.billing_schedule.refresh_from_db()
+        self.assertEqual(self.student.billing_schedule.interval_months, 3)
+        self.assertEqual(self.student.billing_schedule.amount, Decimal('4500.00'))
+
+        # 4. Transfer student to Batch A & export Excel/CSV report
+        tr_res = self.client.post(detail_url, {
+            'action': 'transfer_people',
+            'target_batch_id': str(self.batch_a.pk),
+            'transfer_ids': [str(riya.pk)],
+        })
+        self.assertRedirects(tr_res, reverse('batch_detail', kwargs={'slug': self.t.slug, 'batch_slug': self.batch_a.slug}))
+        self.assertFalse(Enrollment.objects.filter(batch=batch, student=riya).exists())
+        self.assertTrue(Enrollment.objects.filter(batch=self.batch_a, student=riya).exists())
+
+        exp_res = self.client.get(reverse('batch_export', kwargs={'slug': self.t.slug, 'batch_slug': batch.slug}))
+        self.assertEqual(exp_res.status_code, 200)
+        self.assertIn('NEET Term Batch', exp_res.content.decode('utf-8-sig'))

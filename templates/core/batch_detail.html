@@ -1,16 +1,51 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
   <div>
-    <span class="dashboard-eyebrow">{{ batch.course }}{% if batch.academic_year %} · {{ batch.academic_year.name }}{% endif %}</span>
+    <span class="dashboard-eyebrow">{{ batch.course }}{% if batch.fee_cycle != 'none' and batch.default_fee %} · {{ batch.get_fee_cycle_display }} ₹{{ batch.default_fee|floatformat:0 }}{% endif %}{% if batch.created_at %} · Started {{ batch.created_at|date:'d M Y' }} ({{ batch.created_at|timesince }} ago){% endif %}</span>
     <h1>{{ batch.name }}</h1>
     <p class="muted">{{ student_count }} student{{ student_count|pluralize }} · {{ teacher_count }} teacher{{ teacher_count|pluralize }}{% if staff_count %} · {{ staff_count }} staff{% endif %}</p>
   </div>
   <div class="actions">
-    <a class="button secondary" href="{% url 'batches' tenant.slug %}">All batches</a>
+    <a class="button secondary" href="{% url 'batch_export' tenant.slug batch.slug %}">Export Excel / CSV</a>
     {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'batch' batch.pk %}">Edit batch</a>{% endif %}
     {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}?batch={{ batch.pk }}&amp;kind=student">Take attendance</a>{% endif %}
   </div>
 </div>
+
+{% if fee_conflicts and 'records' in permissions %}
+<section class="panel spaced notice warning" aria-label="Fee schedule conflicts">
+  <div>
+    <h2>Fee schedule conflict detected ({{ fee_conflicts|length }})</h2>
+    <p>This batch uses <strong>{{ batch.get_fee_cycle_display }} (₹{{ batch.default_fee|floatformat:0 }})</strong>, which differs from the following student(s)’ current schedule:</p>
+    <div class="spaced">
+      {% for c in fee_conflicts %}
+      <div class="compact-row">
+        <span><strong>{{ c.student.name }}</strong> ({{ c.student.code }}) · Currently <strong>{{ c.student_cycle }} ₹{{ c.student_amount|floatformat:0 }}</strong></span>
+        <div class="actions">
+          <form method="post">{% csrf_token %}<input type="hidden" name="action" value="resolve_fee_conflict"><input type="hidden" name="student_id" value="{{ c.student.pk }}"><input type="hidden" name="choice" value="apply_batch"><button class="button">Use batch ({{ batch.get_fee_cycle_display }})</button></form>
+          <form method="post">{% csrf_token %}<input type="hidden" name="action" value="resolve_fee_conflict"><input type="hidden" name="student_id" value="{{ c.student.pk }}"><input type="hidden" name="choice" value="keep_student"><button class="button secondary">Keep {{ c.student_cycle }}</button></form>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if 'records' in permissions %}
+<details class="panel spaced" {% if quick_person_form.errors %}open{% endif %}>
+  <summary class="wa-queue-summary">+ Add student, teacher, or staff directly to this batch</summary>
+  <form method="post" class="filters spaced">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="quick_add_person">
+    {% if quick_person_form.non_field_errors %}<div class="notice error">{{ quick_person_form.non_field_errors }}</div>{% endif %}
+    {% for field in quick_person_form %}
+      <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+    {% endfor %}
+    <button class="button">Add to batch</button>
+  </form>
+</details>
+{% endif %}
 
 <div class="batch-tabs" role="tablist" aria-label="Batch sections">
   <a class="batch-tab {% if tab == 'students' %}active{% endif %}" href="?tab=students{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Students ({{ student_count }})</a>
@@ -48,9 +83,28 @@
   {% endif %}
 
   {% if tab == 'students' %}
+    {% if 'records' in permissions and other_batches and enrollments_page %}
+    <form method="post" id="batch-transfer-students-form" class="filters spaced">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="transfer_people">
+      <div class="field">
+        <label for="transfer-target-student">Move selected students to another batch</label>
+        <select id="transfer-target-student" name="target_batch_id" required>
+          <option value="">Choose destination batch…</option>
+          {% for ob in other_batches %}<option value="{{ ob.pk }}">{{ ob.name }} ({{ ob.course }})</option>{% endfor %}
+        </select>
+      </div>
+      <button class="button secondary">Move selected</button>
+    </form>
+    {% endif %}
+
     {% for e in enrollments_page %}
     <div class="compact-row">
-      <span><strong>{{ e.student.name }}</strong> <small class="muted">{{ e.student.code }}{% if e.student.phone %} · {{ e.student.phone }}{% endif %}</small></span>
+      <span>
+        {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ e.student.pk }}" form="batch-transfer-students-form" aria-label="Select {{ e.student.name }}">{% endif %}
+        <a href="{% url 'person_detail' tenant.slug e.student.pk %}"><strong>{{ e.student.name }}</strong></a>
+        <small class="muted">{{ e.student.code }}{% if e.student.phone %} · {{ e.student.phone }}{% endif %}</small>
+      </span>
       <div class="actions">
         {% if 'finance' in permissions %}<a class="subtle-link" href="{% url 'student_fees' tenant.slug e.student.pk %}">Fees</a>{% endif %}
         {% if 'records' in permissions %}
@@ -71,10 +125,31 @@
     {% endif %}
 
   {% elif tab == 'teachers' %}
+    {% if 'records' in permissions and other_batches %}
+      {% if teacher_rows or staff_rows %}
+      <form method="post" id="batch-transfer-staff-form" class="filters spaced">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="transfer_people">
+        <div class="field">
+          <label for="transfer-target-staff">Move selected teachers/staff to another batch</label>
+          <select id="transfer-target-staff" name="target_batch_id" required>
+            <option value="">Choose destination batch…</option>
+            {% for ob in other_batches %}<option value="{{ ob.pk }}">{{ ob.name }} ({{ ob.course }})</option>{% endfor %}
+          </select>
+        </div>
+        <button class="button secondary">Move selected</button>
+      </form>
+      {% endif %}
+    {% endif %}
+
     <h2 class="batch-subheading">Teachers today</h2>
     {% for teacher in teacher_rows %}
     <div class="compact-row">
-      <span><strong>{{ teacher.person.name }}</strong> <small class="muted">{{ teacher.person.code }}{% if teacher.is_lead %} · Lead teacher{% endif %}</small></span>
+      <span>
+        {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ teacher.person.pk }}" form="batch-transfer-staff-form" aria-label="Select {{ teacher.person.name }}">{% endif %}
+        <a href="{% url 'person_detail' tenant.slug teacher.person.pk %}"><strong>{{ teacher.person.name }}</strong></a>
+        <small class="muted">{{ teacher.person.code }}{% if teacher.is_lead %} · Lead teacher{% endif %}</small>
+      </span>
       <span class="badge {% if teacher.status == 'present' %}success{% elif teacher.status == 'absent' %}danger{% elif teacher.status == 'late' %}warning{% elif teacher.status == 'excused' %}info{% else %}neutral{% endif %}">{{ teacher.status|capfirst }}</span>
     </div>
     {% empty %}
@@ -85,7 +160,11 @@
     <h2 class="batch-subheading spaced">Support staff today</h2>
     {% for s in staff_rows %}
     <div class="compact-row">
-      <span><strong>{{ s.person.name }}</strong> <small class="muted">{{ s.person.code }}</small></span>
+      <span>
+        {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ s.person.pk }}" form="batch-transfer-staff-form" aria-label="Select {{ s.person.name }}">{% endif %}
+        <a href="{% url 'person_detail' tenant.slug s.person.pk %}"><strong>{{ s.person.name }}</strong></a>
+        <small class="muted">{{ s.person.code }}</small>
+      </span>
       <span class="badge {% if s.status == 'present' %}success{% elif s.status == 'absent' %}danger{% elif s.status == 'late' %}warning{% elif s.status == 'excused' %}info{% else %}neutral{% endif %}">{{ s.status|capfirst }}</span>
     </div>
     {% endfor %}

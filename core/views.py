@@ -28,9 +28,9 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
+from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
@@ -717,6 +717,119 @@ def batch_detail(request, batch_slug):
     if not batch:
         raise Http404
 
+    quick_person_form = BatchQuickPersonForm(request.POST if request.method == 'POST' and request.POST.get('action') == 'quick_add_person' else None)
+    keep_key = f'batch_fee_keep_{batch.pk}'
+    if request.method == 'POST':
+        if 'records' not in request.permissions:
+            raise PermissionDenied
+        action = request.POST.get('action', '')
+        if action == 'quick_add_person' and quick_person_form.is_valid():
+            cd = quick_person_form.cleaned_data
+            try:
+                with transaction.atomic():
+                    person = Person(
+                        institute=request.tenant,
+                        kind=cd['kind'],
+                        name=cd['name'].strip(),
+                        phone=(cd.get('phone') or '').strip(),
+                        guardian=(cd.get('guardian') or '').strip() if cd['kind'] == 'student' else '',
+                    )
+                    save_record(person, request.tenant, request.user, code_prefix=request.tenant.person_code_prefix)
+                    if cd['kind'] == 'student':
+                        enr = Enrollment(institute=request.tenant, batch=batch, student=person)
+                        enr.full_clean()
+                        enr.save()
+                        audit(request.tenant, request.user, 'enrolled', enr)
+                        apply_batch_fee_to_student(batch, person, request.tenant, request.user, force=False)
+                    elif cd['kind'] == 'teacher':
+                        if not batch.teacher_id:
+                            batch.teacher = person
+                            batch.save(update_fields=['teacher'])
+                        else:
+                            batch.additional_teachers.add(person)
+                        audit(request.tenant, request.user, 'assigned teacher to batch', batch)
+                    else:
+                        batch.staff_members.add(person)
+                        audit(request.tenant, request.user, 'assigned staff to batch', batch)
+                messages.success(request, f'Added {person.name} ({person.code}) directly to {batch.name}.')
+                target_tab = 'students' if cd['kind'] == 'student' else 'teachers'
+                return redirect(f"{reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug})}?tab={target_tab}")
+            except ValidationError as err:
+                quick_person_form.add_error(None, '; '.join(err.messages))
+        elif action == 'resolve_fee_conflict':
+            student_obj = get_object_or_404(Person, pk=request.POST.get('student_id'), institute=request.tenant, kind='student')
+            choice = request.POST.get('choice')
+            if choice == 'apply_batch':
+                try:
+                    with transaction.atomic():
+                        lock_writable(request.tenant)
+                        apply_batch_fee_to_student(batch, student_obj, request.tenant, request.user, force=True)
+                    messages.success(request, f'Updated {student_obj.name} to {batch.get_fee_cycle_display()} (₹{batch.default_fee}).')
+                except ValidationError as err:
+                    messages.error(request, '; '.join(err.messages))
+            else:
+                kept = set(request.session.get(keep_key, []))
+                kept.add(student_obj.pk)
+                request.session[keep_key] = list(kept)
+                messages.info(request, f'Kept {student_obj.name}’s existing fee schedule.')
+            return redirect('batch_detail', slug=request.tenant.slug, batch_slug=batch.slug)
+        elif action == 'transfer_people':
+            target_batch = get_object_or_404(Batch, pk=request.POST.get('target_batch_id'), institute=request.tenant, active=True)
+            if target_batch.pk == batch.pk:
+                messages.error(request, 'Choose a different destination batch.')
+                return redirect(f"{reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug})}?tab=students")
+            move_ids = [int(x) for x in request.POST.getlist('transfer_ids') if x.isdigit()]
+            if not move_ids:
+                messages.error(request, 'Select at least one person to transfer.')
+                return redirect(f"{reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug})}?tab=students")
+            moved = 0
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                for p in Person.objects.filter(institute=request.tenant, pk__in=move_ids):
+                    if p.kind == 'student':
+                        Enrollment.objects.filter(institute=request.tenant, batch=batch, student=p).delete()
+                        enr, created = Enrollment.objects.get_or_create(institute=request.tenant, batch=target_batch, student=p)
+                        if created:
+                            audit(request.tenant, request.user, f'transferred student to {target_batch.name}', enr)
+                        moved += 1
+                    elif p.kind == 'teacher':
+                        if batch.teacher_id == p.pk:
+                            batch.teacher = None
+                            batch.save(update_fields=['teacher'])
+                        batch.additional_teachers.remove(p)
+                        if not target_batch.teacher_id:
+                            target_batch.teacher = p
+                            target_batch.save(update_fields=['teacher'])
+                        else:
+                            target_batch.additional_teachers.add(p)
+                        audit(request.tenant, request.user, f'transferred teacher to {target_batch.name}', target_batch)
+                        moved += 1
+                    else:
+                        batch.staff_members.remove(p)
+                        target_batch.staff_members.add(p)
+                        audit(request.tenant, request.user, f'transferred staff to {target_batch.name}', target_batch)
+                        moved += 1
+            messages.success(request, f'Moved {moved} person(s) to {target_batch.name}.')
+            return redirect('batch_detail', slug=request.tenant.slug, batch_slug=target_batch.slug)
+
+    fee_conflicts = []
+    if batch.fee_interval_months and batch.default_fee:
+        kept_ids = set(request.session.get(keep_key, []))
+        enrolled_schedules = BillingSchedule.objects.filter(
+            institute=request.tenant,
+            student__enrollments__batch=batch,
+        ).select_related('student')
+        for sched in enrolled_schedules:
+            if sched.student_id in kept_ids:
+                continue
+            if sched.interval_months != batch.fee_interval_months or sched.amount != batch.default_fee:
+                fee_conflicts.append({
+                    'student': sched.student,
+                    'student_cycle': sched.get_interval_months_display(),
+                    'student_amount': sched.amount,
+                })
+    other_batches = list(Batch.objects.filter(institute=request.tenant, active=True).exclude(pk=batch.pk).order_by('name'))
+
     tab = request.GET.get('tab', '')
     if tab not in ('', 'students', 'teachers', 'fees'):
         tab = ''
@@ -807,7 +920,49 @@ def batch_detail(request, batch_slug):
         'staff_rows': staff_rows,
         'fee_rows': fee_rows,
         'fee_page': fee_page,
+        'quick_person_form': quick_person_form,
+        'fee_conflicts': fee_conflicts,
+        'other_batches': other_batches,
     })
+
+@tenant_view()
+def batch_export(request, batch_slug):
+    batch = get_object_or_404(Batch.objects.select_related('teacher'), institute=request.tenant, slug=batch_slug)
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{batch.slug}-report.csv"'
+    response.write('\ufeff')
+    writer = csv.writer(response)
+    writer.writerow(['Batch Report', batch.name])
+    writer.writerow(['Course', batch.course, 'Fee Schedule', batch.get_fee_cycle_display(), 'Default Fee (INR)', batch.default_fee or ''])
+    writer.writerow(['Created On', batch.created_at.strftime('%Y-%m-%d %H:%M') if batch.created_at else '', 'Status', 'Active' if batch.active else 'Inactive'])
+    writer.writerow([])
+    writer.writerow(['Role', 'Code', 'Name', 'Phone', 'Guardian', 'Billing Cycle', 'Fee Amount (INR)', 'Paid (INR)', 'Pending (INR)'])
+    enrollments = list(Enrollment.objects.filter(institute=request.tenant, batch=batch).select_related('student').defer('student__photo_jpeg').order_by('student__name'))
+    student_ids = [e.student_id for e in enrollments]
+    schedules = {s.student_id: s for s in BillingSchedule.objects.filter(institute=request.tenant, student_id__in=student_ids)}
+    fee_map = {}
+    if 'finance' in request.permissions and student_ids:
+        for inv in Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids).prefetch_related('payments'):
+            entry = fee_map.setdefault(inv.student_id, {'paid': Decimal('0'), 'pending': Decimal('0')})
+            entry['paid'] += inv.paid
+            entry['pending'] += inv.balance
+    for e in enrollments:
+        st = e.student
+        sched = schedules.get(st.pk)
+        fm = fee_map.get(st.pk, {'paid': Decimal('0'), 'pending': Decimal('0')})
+        writer.writerow([
+            'Student', st.code, st.name, st.phone, st.guardian,
+            sched.get_interval_months_display() if sched else '',
+            f'{sched.amount:.2f}' if sched else '',
+            f'{fm["paid"]:.2f}' if 'finance' in request.permissions else '',
+            f'{fm["pending"]:.2f}' if 'finance' in request.permissions else '',
+        ])
+    teachers = [t for t in (batch.teacher, *batch.additional_teachers.defer('photo_jpeg').all()) if t]
+    for t in teachers:
+        writer.writerow(['Lead teacher' if t.pk == batch.teacher_id else 'Teacher', t.code, t.name, t.phone, '', '', '', '', ''])
+    for s in batch.staff_members.defer('photo_jpeg').all():
+        writer.writerow(['Staff', s.code, s.name, s.phone, '', '', '', '', ''])
+    return response
 
 @tenant_view()
 def schedule(request):

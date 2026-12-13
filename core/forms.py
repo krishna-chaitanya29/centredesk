@@ -162,19 +162,36 @@ class BatchForm(TenantForm):
     students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Enrolled students')
     class Meta:
         model = Batch
-        fields = ['name', 'course', 'academic_year', 'teacher', 'additional_teachers', 'active']
-        labels = {'teacher': 'Lead teacher', 'additional_teachers': 'Other teachers'}
-        widgets = {'additional_teachers': forms.CheckboxSelectMultiple}
+        fields = ['name', 'course', 'fee_cycle', 'default_fee', 'teacher', 'additional_teachers', 'staff_members', 'active']
+        labels = {
+            'fee_cycle': 'Batch fee schedule',
+            'default_fee': 'Fee per cycle (₹)',
+            'teacher': 'Lead teacher',
+            'additional_teachers': 'Other teachers',
+            'staff_members': 'Other staff',
+        }
+        widgets = {
+            'additional_teachers': forms.CheckboxSelectMultiple,
+            'staff_members': forms.CheckboxSelectMultiple,
+        }
+        help_texts = {
+            'default_fee': 'Applied to newly enrolled students without a conflicting schedule.',
+        }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['teacher'].required = False
         self.fields['teacher'].empty_label = 'No lead teacher assigned yet'
+        self.fields['fee_cycle'].required = False
+        self.fields['default_fee'].required = False
+        self.fields['default_fee'].widget.attrs['placeholder'] = 'e.g. 1500'
         self.fields['teacher'].queryset = self.fields['teacher'].queryset.filter(kind='teacher').filter(Q(active=True) | Q(pk=self.instance.teacher_id))
         self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher', active=True)
+        self.fields['staff_members'].queryset = Person.objects.filter(institute=self.instance.institute, kind='staff', active=True)
         self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student', active=True)
         if self.instance.pk:
             self.fields['students'].initial = list(self.instance.enrollments.values_list('student_id', flat=True))
             self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher').filter(Q(active=True) | Q(pk__in=self.instance.additional_teachers.values_list('pk', flat=True)))
+            self.fields['staff_members'].queryset = Person.objects.filter(institute=self.instance.institute, kind='staff').filter(Q(active=True) | Q(pk__in=self.instance.staff_members.values_list('pk', flat=True)))
             self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student').filter(Q(active=True) | Q(pk__in=self.instance.enrollments.values_list('student_id', flat=True)))
         assigned = {}
         for batch in Batch.objects.filter(institute=self.instance.institute).select_related('teacher').prefetch_related('additional_teachers'):
@@ -186,10 +203,13 @@ class BatchForm(TenantForm):
             return f'{person.name} — {", ".join(names)}' if names else f'{person.name} — no batch yet'
         self.fields['teacher'].label_from_instance = teacher_label
         self.fields['additional_teachers'].label_from_instance = teacher_label
-        self.fields['academic_year'].empty_label = 'Select academic year (optional)'
-        self.order_fields(['name', 'course', 'academic_year', 'teacher', 'additional_teachers', 'students', 'active'])
+        self.order_fields(['name', 'course', 'fee_cycle', 'default_fee', 'teacher', 'additional_teachers', 'staff_members', 'students', 'active'])
+    def clean_fee_cycle(self):
+        return self.cleaned_data.get('fee_cycle') or 'none'
     def clean(self):
         data = super().clean()
+        if data.get('fee_cycle') and data['fee_cycle'] != 'none' and not data.get('default_fee'):
+            self.add_error('default_fee', 'Enter the fee amount for this billing cycle.')
         if data.get('teacher') and data.get('additional_teachers') and data['teacher'] in data['additional_teachers']:
             self.add_error('additional_teachers', 'The lead teacher is already assigned.')
         if self.instance.pk and self.instance.sessions.filter(ends_at__gt=timezone.now()).exists():
@@ -197,6 +217,13 @@ class BatchForm(TenantForm):
             new = {p.pk for p in data.get('additional_teachers', [])}
             if old != new: self.add_error('additional_teachers', 'Remove future sessions before changing teachers.')
         return data
+
+class BatchQuickPersonForm(forms.Form):
+    KINDS = [('student', 'Student'), ('teacher', 'Teaching staff'), ('staff', 'Other staff')]
+    kind = forms.ChoiceField(choices=KINDS, initial='student', label='Role')
+    name = forms.CharField(max_length=120, label='Full name')
+    phone = forms.CharField(max_length=24, required=False, label='Phone / WhatsApp', widget=forms.TextInput(attrs={'inputmode': 'tel', 'placeholder': '+91 98765 43210'}))
+    guardian = forms.CharField(max_length=120, required=False, label='Guardian (for students)')
 
 class EnrollmentForm(TenantForm):
     class Meta:

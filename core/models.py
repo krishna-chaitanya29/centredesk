@@ -228,10 +228,18 @@ class AcademicYear(TenantModel):
         return self.name
 
 class Batch(TenantModel):
+    FEE_CYCLES = [
+        ('none', 'No default batch fee'),
+        ('monthly', 'Month-wise (Monthly)'),
+        ('term', 'Term-wise (Quarterly / Term)'),
+    ]
     name = models.CharField(max_length=100)
     slug = models.SlugField(max_length=120, blank=True, default='')
     course = models.CharField(max_length=120)
     academic_year = models.ForeignKey(AcademicYear, on_delete=models.SET_NULL, null=True, blank=True, related_name='batches')
+    fee_cycle = models.CharField(max_length=16, choices=FEE_CYCLES, default='none')
+    default_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal('0.01'))])
+    created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     teacher = models.ForeignKey(Person, on_delete=models.SET_NULL, null=True, blank=True, related_name='teaching_batches')
     additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
     staff_members = models.ManyToManyField(Person, blank=True, related_name='staff_batches')
@@ -256,6 +264,11 @@ class Batch(TenantModel):
     def clean(self):
         super().clean()
         if self.teacher_id and self.teacher.kind != 'teacher': raise ValidationError({'teacher': 'Choose teaching staff.'})
+        if self.fee_cycle != 'none' and not self.default_fee:
+            raise ValidationError({'default_fee': 'Enter the fee amount for this billing cycle.'})
+    @property
+    def fee_interval_months(self):
+        return 1 if self.fee_cycle == 'monthly' else (3 if self.fee_cycle == 'term' else None)
     def __str__(self): return self.name
 
 class Enrollment(TenantModel):
