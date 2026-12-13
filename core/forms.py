@@ -407,7 +407,7 @@ class SessionRolloverForm(forms.Form):
 
 class SubscriptionCheckoutForm(forms.Form):
     plan = forms.ChoiceField(choices=Subscription.PLANS, label='Select plan')
-    billing_cycle = forms.ChoiceField(choices=SubscriptionOrder.CYCLES, initial='monthly', label='Billing cycle')
+    billing_cycle = forms.ChoiceField(choices=[('monthly', 'Monthly'), ('annual', 'Annual billing')], initial='monthly', label='Billing cycle')
     utr_reference = forms.CharField(max_length=80, label='UPI / Transaction reference (UTR)', widget=forms.TextInput(attrs={'placeholder': 'e.g. UTR412345678901'}))
 
 class AttendanceFilter(forms.Form):
