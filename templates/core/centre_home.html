@@ -7,6 +7,20 @@
   </div>
 </div>
 
+{% if needs_attention %}
+<section class="attention-strip" aria-label="Needs attention today">
+  <strong class="attention-title">Needs attention today</strong>
+  <div class="attention-items">
+    {% for item in needs_attention %}
+      <a class="attention-pill tone-{{ item.tone }}" href="{{ item.url }}">
+        <span>{{ item.label }}</span>
+        <strong>{{ item.cta }} →</strong>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 {% if show_onboarding %}
 <section class="panel onboarding-card" aria-label="Setup checklist">
   <div class="panel-heading">
@@ -33,7 +47,7 @@
     </span>
     <span class="app-tile-body">
       <strong>Overview</strong>
-      <small>Daily summary, sessions &amp; fees</small>
+      <small>{% if 'finance' in permissions %}Daily summary, sessions &amp; fees{% else %}Daily summary &amp; sessions{% endif %}</small>
     </span>
   </a>
 

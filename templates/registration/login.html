@@ -8,6 +8,6 @@
     <input type="hidden" name="next" value="{{ next }}">
     <button class="button full">Sign in</button>
   </form>
-  <p class="spaced muted">New institute? <a href="{% url 'signup' %}">Create a workspace</a> · <a href="{% url 'password_reset' %}">Forgot password?</a></p>
+  <p class="spaced muted auth-inline-links">New institute? <a href="{% url 'signup' %}">Create a workspace</a> · <a href="{% url 'password_reset' %}">Forgot password?</a></p>
 </div>
 {% endblock %}

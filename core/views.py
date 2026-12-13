@@ -65,6 +65,7 @@ def _client_ip(request):
 class ThrottledLoginView(LoginView):
     template_name = 'registration/login.html'
     extra_context = {'title': 'Sign in'}
+    redirect_authenticated_user = True
     def post(self, request, *args, **kwargs):
         self.throttle_key = f'login:{_client_ip(request)}'
         if cache.get(self.throttle_key, 0) >= 10:
@@ -80,6 +81,7 @@ class ThrottledLoginView(LoginView):
 class PlatformLoginView(ThrottledLoginView):
     template_name = 'core/platform_login.html'
     extra_context = {'title': 'Platform sign in'}
+    redirect_authenticated_user = False
     def get_success_url(self):
         return reverse('platform')
     def form_valid(self, form):
@@ -498,12 +500,25 @@ def centre_home(request):
     sessions_count = ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).count()
     has_gateway = PaymentGatewayConnection.objects.filter(institute=t, enabled=True).exists()
     onboarding_steps = [
-        {'done': bool(t.person_code_prefix and (has_gateway or t.contact_phone)), 'label': 'Set centre profile & UPI', 'url': reverse('gateway_settings', kwargs={'slug': t.slug}) if request.membership.role == 'owner' else reverse('institute_settings', kwargs={'slug': t.slug})},
+        {'done': has_gateway, 'label': 'Connect UPI ID or payment gateway', 'url': reverse('gateway_settings', kwargs={'slug': t.slug}) if request.membership.role == 'owner' else reverse('institute_settings', kwargs={'slug': t.slug})},
         {'done': teachers_count > 0, 'label': 'Add teaching staff', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'person'})},
         {'done': batches_count > 0, 'label': 'Create first batch', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'batch'})},
         {'done': students_count > 0 and sessions_count > 0, 'label': 'Enroll students & schedule', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'session'})},
     ]
     setup_done = sum(1 for step in onboarding_steps if step['done'])
+    total_active = people.count()
+    unmarked_today = max(0, total_active - marked)
+    needs_attention = []
+    if 'attendance' in request.permissions and unmarked_today > 0:
+        needs_attention.append({'tone': 'warning', 'label': f'{unmarked_today} unmarked attendance today', 'cta': 'Mark attendance', 'url': reverse('attendance', kwargs={'slug': t.slug})})
+    if 'finance' in request.permissions:
+        overdue_cnt = sum(1 for inv in Invoice.objects.filter(institute=t, waived=False).prefetch_related('payments') if inv.state == 'Overdue')
+        if overdue_cnt:
+            needs_attention.append({'tone': 'error', 'label': f'{overdue_cnt} overdue fee invoice(s)', 'cta': 'View overdue', 'url': f"{reverse('fees', kwargs={'slug': t.slug})}?state=Overdue"})
+    if 'records' in request.permissions:
+        due_enq = Enquiry.objects.filter(institute=t, follow_up_date__lte=today).exclude(status__in=('converted', 'lost')).count()
+        if due_enq:
+            needs_attention.append({'tone': 'info', 'label': f'{due_enq} enquiry follow-up(s) due', 'cta': 'Open enquiries', 'url': f"{reverse('enquiries', kwargs={'slug': t.slug})}?follow_up=today"})
     return render(request, 'core/centre_home.html', {
         'title': 'Home',
         'full_page_app': True,
@@ -515,6 +530,7 @@ def centre_home(request):
         'enquiries_open': Enquiry.objects.filter(institute=t, status__in=['new', 'contacted', 'follow_up']).count(),
         'attendance_percent': round(present * 100 / marked) if marked else 0,
         'marked': marked,
+        'needs_attention': needs_attention,
         'onboarding_steps': onboarding_steps,
         'show_onboarding': request.membership.role == 'owner' and setup_done < len(onboarding_steps),
         'setup_done': setup_done,
@@ -549,7 +565,7 @@ def people(request):
     kind = request.GET.get('kind', '')
     status = request.GET.get('status', '')
     show_all = request.GET.get('show') == '1'
-    requested = bool(q or kind in dict(Person.KINDS) or status in ('active', 'inactive') or show_all)
+    requested = True
     base_qs = Person.objects.filter(institute=request.tenant)
     total_people = base_qs.count()
     rows = []
@@ -570,11 +586,53 @@ def people(request):
             qs = qs.filter(active=False)
         else:
             status = ''
-        page_obj = Paginator(qs, 30).get_page(request.GET.get('page'))
+        page_obj = Paginator(qs, 25).get_page(request.GET.get('page'))
         rows = page_obj.object_list
     else:
         status = ''
     return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'page_obj': page_obj, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people})
+
+@tenant_view()
+def person_detail(request, pk):
+    person = get_object_or_404(
+        Person.objects.filter(institute=request.tenant).defer('photo_jpeg')
+        .annotate(has_photo_flag=_person_has_photo_annotation())
+        .prefetch_related('status_events', 'enrollments__batch', 'teaching_batches', 'additional_teaching_batches', 'staff_batches'),
+        pk=pk,
+    )
+    att_qs = Attendance.objects.filter(institute=request.tenant, person=person)
+    att_total = att_qs.count()
+    att_present = att_qs.filter(status__in=['present', 'late']).count()
+    att_absent = att_qs.filter(status='absent').count()
+    att_percent = round(att_present * 100 / att_total) if att_total else 0
+    recent_attendance = list(att_qs.select_related('batch').order_by('-date')[:10])
+    invoices = []
+    fee_billed = fee_paid = fee_pending = Decimal('0')
+    if person.kind == 'student' and 'finance' in request.permissions:
+        invoices = list(Invoice.objects.filter(institute=request.tenant, student=person).prefetch_related('payments').order_by('-due_date', '-pk')[:10])
+        fee_billed = sum((i.amount for i in invoices if not i.waived), Decimal('0'))
+        fee_paid = sum((i.paid for i in invoices), Decimal('0'))
+        fee_pending = sum((i.balance for i in invoices), Decimal('0'))
+    wa_url = None
+    if person.phone:
+        try:
+            wa_url = click_to_chat(person.phone, f'Hi {person.name}, update from {request.tenant.name}: ')
+        except ValidationError:
+            wa_url = None
+    return render(request, 'core/person_detail.html', {
+        'title': person.name,
+        'person': person,
+        'att_total': att_total,
+        'att_present': att_present,
+        'att_absent': att_absent,
+        'att_percent': att_percent,
+        'recent_attendance': recent_attendance,
+        'invoices': invoices,
+        'fee_billed': fee_billed,
+        'fee_paid': fee_paid,
+        'fee_pending': fee_pending,
+        'wa_url': wa_url,
+    })
 
 FORM_CONFIG = {
     'person': (Person, PersonForm, 'Person', 'people'),
@@ -777,7 +835,7 @@ def schedule(request):
     when = request.GET.get('when', 'upcoming')
     batch_id = request.GET.get('batch', '')
     show_all = request.GET.get('show') == '1'
-    requested = bool(show_all or request.GET.get('when') or request.GET.get('batch') or request.method == 'POST')
+    requested = True
     now = timezone.now()
     upcoming_count = base_qs.filter(ends_at__gte=now).count()
     past_count = base_qs.filter(ends_at__lt=now).count()
@@ -837,12 +895,16 @@ def attendance(request):
             data['date'] = timezone.localdate()
         if 'kind' not in data and not any(k in request.GET for k in ('batch', 'date', 'show')):
             data['kind'] = 'student'
+        if 'batch' not in data and not any(k in request.GET for k in ('batch', 'kind', 'date', 'show')):
+            first_batch = Batch.objects.filter(institute=request.tenant, active=True).order_by('name').values_list('pk', flat=True).first()
+            if first_batch:
+                data['batch'] = str(first_batch)
     form = AttendanceFilter(data, tenant=request.tenant)
     show_all = request.GET.get('show') == '1'
-    requested = bool(request.method == 'POST' or show_all or request.GET.get('batch') or request.GET.get('kind') or request.GET.get('date'))
+    total_active = Person.objects.filter(institute=request.tenant, active=True).count()
+    requested = bool(request.method == 'POST' or show_all or data.get('batch') or request.GET.get('kind') or request.GET.get('date') or total_active)
     rows = []
     day = timezone.localdate()
-    total_active = Person.objects.filter(institute=request.tenant, active=True).count()
     if form.is_valid():
         day = form.cleaned_data['date']
         if requested:
@@ -861,6 +923,7 @@ def attendance(request):
                         allowed = {f'status_{p.pk}' for p in roster}
                         if any(k.startswith('status_') and k not in allowed for k in request.POST): raise ValidationError('Attendance contains a person outside this roster.')
                         changed = 0
+                        absent_saved = 0
                         for p in roster:
                             status = request.POST.get(f'status_{p.pk}', '')
                             if not status: continue
@@ -870,7 +933,13 @@ def attendance(request):
                             audit(request.tenant, request.user, 'attendance marked', obj)
                             saved[p.pk] = status
                             changed += 1
-                    messages.success(request, f'Saved attendance for {changed} people.')
+                            if status == 'absent':
+                                absent_saved += 1
+                    noun = 'person' if changed == 1 else 'people'
+                    msg = f'Saved attendance for {changed} {noun}.'
+                    if absent_saved:
+                        msg += f' {absent_saved} marked Absent — you can notify parents from WhatsApp.'
+                    messages.success(request, msg)
                 except ValidationError as e:
                     form.add_error(None, '; '.join(e.messages))
                     saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
@@ -1066,7 +1135,7 @@ def fees(request):
     state = request.GET.get('state', '')
     batch_id = request.GET.get('batch', '')
     q = request.GET.get('q', '').strip().lower()
-    show_ledger = request.GET.get('show_ledger') == '1' or bool(q or state or batch_id in batch_student_ids)
+    show_ledger = True
     invoices = []
     ledger_page = None
     if show_ledger:
@@ -1081,7 +1150,7 @@ def fees(request):
             invoices = [i for i in invoices if i.student_id in allowed_students]
         else:
             batch_id = ''
-        ledger_page = Paginator(invoices, 50).get_page(request.GET.get('page'))
+        ledger_page = Paginator(invoices, 25).get_page(request.GET.get('page'))
         invoices = list(ledger_page.object_list)
     else:
         batch_id = ''
@@ -1686,7 +1755,13 @@ def payment_portal(request, slug):
             return HttpResponse('Too many lookups. Try again in 15 minutes.', status=429)
         cache.set(search_key, search_attempts + 1, 900)
         if form.is_valid():
-            results = _public_student_matches(institute, form.cleaned_data['query'])
+            query = form.cleaned_data['query']
+            results = _public_student_matches(institute, query)
+            searched_phone = _indian_phone(query)
+            if searched_phone and results:
+                for student in results:
+                    if _indian_phone(student.phone) == searched_phone:
+                        request.session[_public_verification_key(institute, student)] = int(timezone.now().timestamp()) + 900
     return _private_portal_response(request, 'core/payment_portal.html', {'title': f'Fees · {institute.name}', 'institute': institute, 'form': form, 'results': results, 'error': error, 'whatsapp_contact_url': click_to_chat(connection.phone) if connection else None})
 
 def _indian_phone(value):
@@ -2096,7 +2171,7 @@ def team(request):
         else:
             messages.success(request, 'Team account created. Share its temporary password securely; the user can change it after signing in.')
             return redirect('team', slug=request.tenant.slug)
-    requested = bool(request.GET.get('show') == '1' or request.method == 'POST')
+    requested = True
     base_qs = Membership.objects.filter(institute=request.tenant)
     team_count = base_qs.count()
     rows = base_qs.select_related('user') if requested else []
@@ -2311,14 +2386,21 @@ def enquiries(request):
             except ValidationError as error:
                 form.add_error(None, '; '.join(error.messages))
     status = request.GET.get('status', '')
+    follow_up = request.GET.get('follow_up', '')
+    today = timezone.localdate()
     qs = Enquiry.objects.filter(institute=request.tenant).select_related('preferred_batch', 'converted_person')
     if status:
         qs = qs.filter(status=status)
+    if follow_up == 'today':
+        qs = qs.filter(follow_up_date=today).exclude(status__in=('converted', 'lost'))
+    elif follow_up == 'overdue':
+        qs = qs.filter(follow_up_date__lt=today).exclude(status__in=('converted', 'lost'))
     return render(request, 'core/enquiries.html', {
         'title': 'Admissions & enquiries',
         'form': form,
         'rows': list(qs[:150]),
         'status': status,
+        'follow_up': follow_up,
         'statuses': Enquiry.STATUSES,
     })
 
@@ -2389,6 +2471,6 @@ def refund_payment_view(request, pk):
 
 @tenant_view('audit')
 def audit_log(request):
-    requested = request.GET.get('show') == '1'
-    rows = AuditEvent.objects.filter(institute=request.tenant).select_related('actor')[:200] if requested else None
+    requested = True
+    rows = AuditEvent.objects.filter(institute=request.tenant).select_related('actor')[:50]
     return render(request, 'core/audit.html', {'title': 'Activity log', 'requested': requested, 'rows': rows})

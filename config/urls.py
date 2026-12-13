@@ -38,6 +38,7 @@ urlpatterns = [
     path('i/<slug:slug>/enquiries/<int:pk>/convert/', views.convert_enquiry, name='convert_enquiry'),
     path('i/<slug:slug>/id-cards/', views.bulk_id_cards, name='bulk_id_cards'),
     path('i/<slug:slug>/people/', views.people, name='people'),
+    path('i/<slug:slug>/people/<int:pk>/', views.person_detail, name='person_detail'),
     path('i/<slug:slug>/people/import/', views.student_import, name='student_import'),
     path('i/<slug:slug>/people/import/sample.csv', views.student_import_sample, name='student_import_sample'),
     path('i/<slug:slug>/people/<int:pk>/id-card/', views.student_id_card, name='student_id_card'),

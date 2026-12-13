@@ -20,6 +20,9 @@
     <div class="panel-heading">
       <h2>Enquiry pipeline</h2>
       <form method="get" class="actions">
+        <a class="button {% if not follow_up and not status %}primary{% else %}secondary{% endif %}" href="{% url 'enquiries' tenant.slug %}">All</a>
+        <a class="button {% if follow_up == 'today' %}primary{% else %}secondary{% endif %}" href="?follow_up=today">Follow-up today</a>
+        <a class="button {% if follow_up == 'overdue' %}primary{% else %}secondary{% endif %}" href="?follow_up=overdue">Overdue</a>
         <select name="status" aria-label="Filter by status" onchange="this.form.submit()">
           <option value="">All statuses</option>
           {% for value, label in statuses %}

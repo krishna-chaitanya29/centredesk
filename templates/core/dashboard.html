@@ -12,7 +12,7 @@
   <article class="stat"><span>Active students</span><strong>{{ students }}</strong><small>Enrolled in your institute</small></article>
   <article class="stat"><span>Team members</span><strong>{{ staff }}</strong><small>Teaching &amp; support staff</small></article>
   <article class="stat"><span>Active batches</span><strong>{{ batches_count }}</strong><small>Running courses</small></article>
-  <article class="stat accent"><span>Today’s attendance</span><strong>{{ attendance_percent }}<em>%</em></strong><small>{{ present }} present or late / {{ marked }} marked</small></article>
+  <article class="stat {% if attendance_percent == 0 and unmarked > 0 %}warning{% else %}accent{% endif %}"><span>Today’s attendance</span><strong>{{ attendance_percent }}<em>%</em></strong><small>{{ present }} present or late / {{ marked }} marked</small></article>
 </div>
 
 <div class="dashboard-grid">

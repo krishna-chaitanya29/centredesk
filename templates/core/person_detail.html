@@ -1,0 +1,55 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>{{ person.name }}</h1>
+    <p class="muted">{{ person.code }} · {{ person.get_kind_display }} · {% if person.active %}Active{% else %}Inactive{% endif %}</p>
+  </div>
+  <div class="actions">
+    {% if wa_url %}<a class="button wa-btn-green" href="{{ wa_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>{% endif %}
+    {% if person.kind == 'student' %}<a class="button secondary" href="{% url 'student_id_card' tenant.slug person.pk %}">ID card</a>{% endif %}
+    {% if person.kind == 'student' and 'finance' in permissions %}<a class="button secondary" href="{% url 'student_fees' tenant.slug person.pk %}">Fee account</a>{% endif %}
+    {% if 'records' in permissions %}<a class="button" href="{% url 'edit' tenant.slug 'person' person.pk %}">Edit</a>{% endif %}
+  </div>
+</div>
+
+<section class="panel student-profile">
+  <div class="student-identity">
+    {% if person.has_photo %}<img src="{% url 'attendance_person_photo' tenant.slug person.pk %}" alt="{{ person.name }}" width="80" height="80">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ person.name|first|upper }}</span>{% endif %}
+    <div>
+      <h2>{{ person.name }}</h2>
+      {% if person.guardian %}<p>Guardian: {{ person.guardian }}</p>{% endif %}
+      {% if person.phone %}<p>Phone: <a href="tel:{{ person.phone }}">{{ person.phone }}</a></p>{% endif %}
+      {% if person.email %}<p>Email: {{ person.email }}</p>{% endif %}
+      <p>Batches: {% with p=person %}{% include 'core/person_batch_names.html' %}{% endwith %}</p>
+    </div>
+  </div>
+  <div class="fee-totals">
+    <div><span>Attendance</span><strong>{{ att_percent }}%</strong></div>
+    {% if person.kind == 'student' and 'finance' in permissions %}
+    <div><span>Fee pending</span><strong>₹{{ fee_pending|floatformat:0 }}</strong></div>
+    {% endif %}
+  </div>
+</section>
+
+<div class="dashboard-grid spaced">
+  <section class="panel">
+    <div class="panel-heading"><h2>Attendance ({{ att_present }}/{{ att_total }})</h2><a href="{% url 'attendance_history' tenant.slug %}">Full report</a></div>
+    {% for a in recent_attendance %}
+      <div class="compact-row"><span><strong>{{ a.date|date:'d M Y' }}</strong>{% if a.batch %}<small>{{ a.batch.name }}</small>{% endif %}</span><span class="badge {% if a.status == 'present' or a.status == 'late' %}success{% elif a.status == 'absent' %}error{% else %}neutral{% endif %}">{{ a.get_status_display }}</span></div>
+    {% empty %}
+      <p class="muted">No attendance records yet.</p>
+    {% endfor %}
+  </section>
+
+  {% if person.kind == 'student' and 'finance' in permissions %}
+  <section class="panel">
+    <div class="panel-heading"><h2>Recent invoices</h2><a href="{% url 'student_fees' tenant.slug person.pk %}">Collect / manage</a></div>
+    {% for inv in invoices %}
+      <div class="compact-row"><span><a href="{% url 'invoice' tenant.slug inv.pk %}"><strong>{{ inv.description }}</strong></a><small>{{ inv.number }} · Due {{ inv.due_date|date:'d M Y' }}</small></span><strong>{% if inv.balance > 0 %}₹{{ inv.balance|floatformat:0 }} due{% else %}{{ inv.state }}{% endif %}</strong></div>
+    {% empty %}
+      <p class="muted">No invoices recorded yet.</p>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
