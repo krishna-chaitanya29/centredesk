@@ -359,6 +359,7 @@ def platform(request):
         people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_object_key', 'photo_size_bytes', 'photo_jpeg'))
         active_students = sum(1 for p in people if p.kind == 'student' and p.active)
         photo_bytes = sum(p.photo_size_bytes or (len(p.photo_jpeg) if p.photo_jpeg else 0) for p in people)
+        limit = inst.subscription.student_limit or 0
         rows.append({
             'institute': inst,
             'owners': owners,
@@ -366,10 +367,17 @@ def platform(request):
             'total_people': len(people),
             'team_count': inst.membership_set.count(),
             'photo_kb': round(photo_bytes / 1024, 1),
+            'usage_pct': min(100, round(active_students * 100 / limit)) if limit > 0 else 0,
         })
+    pending_orders_count = SubscriptionOrder.objects.filter(status='pending_verification').count()
     return render(request, 'core/platform.html', {
         'title': 'Platform operator',
         'rows': rows,
+        'writable_count': sum(1 for r in rows if r['institute'].subscription.writable),
+        'total_students': sum(r['active_students'] for r in rows),
+        'total_people_all': sum(r['total_people'] for r in rows),
+        'total_photo_mb': round(sum(r['photo_kb'] for r in rows) / 1024, 2),
+        'pending_orders_count': pending_orders_count,
         'provision_form': provision_form,
         'reset_form': reset_form,
         'plans': Subscription.PLANS,

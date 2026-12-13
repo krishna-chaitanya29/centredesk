@@ -710,3 +710,25 @@ if (wfModal) {
     if (e.target === wfModal) wfModal.close();
   });
 }
+
+const platSearch = document.getElementById('platform-inst-search');
+const platPills = document.querySelectorAll('[data-platform-status]');
+if (platSearch || platPills.length) {
+  let activeStatus = 'all';
+  const filterInstitutes = () => {
+    const q = (platSearch?.value || '').trim().toLowerCase();
+    document.querySelectorAll('[data-inst-row], [data-inst-card]').forEach(el => {
+      const matchesQ = !q || (el.dataset.search || '').includes(q);
+      const matchesS = activeStatus === 'all' || el.dataset.writable === activeStatus;
+      el.hidden = !(matchesQ && matchesS);
+    });
+  };
+  platSearch?.addEventListener('input', filterInstitutes);
+  platPills.forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeStatus = btn.dataset.platformStatus || 'all';
+      platPills.forEach(b => b.classList.toggle('is-active', b === btn));
+      filterInstitutes();
+    });
+  });
+}
