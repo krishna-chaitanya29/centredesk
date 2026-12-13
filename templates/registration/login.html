@@ -1,8 +1,12 @@
 {% extends 'base.html' %}{% block content %}
 <div class="auth-card panel">
+  <div class="fee-chip-row" style="margin-bottom:10px;">
+    <span class="fee-chip info">Institute Workspace</span>
+    <span class="fee-chip success">Secure sign-in</span>
+  </div>
   <h1>Sign in to CentreDesk</h1>
   <p class="muted">Enter your workspace credentials to continue.</p>
-  <form method="post">
+  <form method="post" class="stack-form">
     {% csrf_token %}
     {% include 'core/form_fields.html' %}
     <input type="hidden" name="next" value="{{ next }}">

@@ -3796,17 +3796,17 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
   line-height: 1.3;
   white-space: nowrap;
 }
-.fee-chip.tone-batch { background: #e0e7ff; color: #3730a3; }
+.fee-chip.tone-batch, .fee-chip.info { background: #e0e7ff; color: #3730a3; }
 .fee-chip.tone-period { background: #f3e8ff; color: #6b21a8; }
-.fee-chip.tone-warning { background: #fef3c7; color: #92400e; }
-.fee-chip.tone-danger { background: #fee2e2; color: #991b1b; }
-.fee-chip.tone-paid { background: #dcfce7; color: #166534; }
-.fee-chip.tone-neutral, .fee-chip.tone-muted { background: var(--surface-subtle); color: var(--muted); border: 1px solid var(--border); }
-[data-theme="dark"] .fee-chip.tone-batch { background: rgba(99, 102, 241, .2); color: #c7d2fe; }
+.fee-chip.tone-warning, .fee-chip.warning { background: #fef3c7; color: #92400e; }
+.fee-chip.tone-danger, .fee-chip.danger { background: #fee2e2; color: #991b1b; }
+.fee-chip.tone-paid, .fee-chip.success { background: #dcfce7; color: #166534; }
+.fee-chip.tone-neutral, .fee-chip.tone-muted, .fee-chip.neutral { background: var(--surface-subtle); color: var(--muted); border: 1px solid var(--border); }
+[data-theme="dark"] .fee-chip.tone-batch, [data-theme="dark"] .fee-chip.info { background: rgba(99, 102, 241, .2); color: #c7d2fe; }
 [data-theme="dark"] .fee-chip.tone-period { background: rgba(168, 85, 247, .2); color: #e9d5ff; }
-[data-theme="dark"] .fee-chip.tone-warning { background: rgba(245, 158, 11, .2); color: #fde68a; }
-[data-theme="dark"] .fee-chip.tone-danger { background: rgba(239, 68, 68, .2); color: #fecaca; }
-[data-theme="dark"] .fee-chip.tone-paid { background: rgba(34, 197, 94, .2); color: #bbf7d0; }
+[data-theme="dark"] .fee-chip.tone-warning, [data-theme="dark"] .fee-chip.warning { background: rgba(245, 158, 11, .2); color: #fde68a; }
+[data-theme="dark"] .fee-chip.tone-danger, [data-theme="dark"] .fee-chip.danger { background: rgba(239, 68, 68, .2); color: #fecaca; }
+[data-theme="dark"] .fee-chip.tone-paid, [data-theme="dark"] .fee-chip.success { background: rgba(34, 197, 94, .2); color: #bbf7d0; }
 
 /* Modernized Attendance Segmented Control & Toggle Chips (21st.dev patterns) */
 .segmented-control {

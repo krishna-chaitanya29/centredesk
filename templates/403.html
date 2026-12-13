@@ -1,1 +1,12 @@
-{% extends 'base.html' %}{% block content %}<section class='panel'><h1>Access restricted</h1><p>Your role does not have permission to perform this action.</p><a href='{% url "home" %}'>Return to workspaces</a></section>{% endblock %}
+{% extends 'base.html' %}{% block content %}
+<section class="panel auth-card">
+  <div class="fee-chip-row" style="margin-bottom:10px;">
+    <span class="fee-chip danger">403 · Access restricted</span>
+  </div>
+  <h1>Access restricted</h1>
+  <p class="muted">Your role does not have permission to perform this action.</p>
+  <div class="actions spaced">
+    <a class="button secondary" href="{% url 'home' %}">← Return to workspaces</a>
+  </div>
+</section>
+{% endblock %}
