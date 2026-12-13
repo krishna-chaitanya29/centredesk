@@ -334,17 +334,26 @@ def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, ref
 
 @transaction.atomic
 def waive_invoice(tenant, user, invoice_id, reason=''):
-    """Mark an unpaid invoice as waived so skipped/free months carry zero balance due."""
+    """Mark an unpaid or partially paid invoice as waived so remaining balance due becomes zero."""
     lock_writable(tenant)
     invoice = Invoice.objects.select_for_update().get(pk=invoice_id, institute=tenant)
     if invoice.waived:
         return invoice
-    if invoice.paid > 0 or invoice.pending_confirmation_amount > 0:
-        raise ValidationError('Bills with recorded or pending payments cannot be waived.')
+    if invoice.balance <= 0:
+        raise ValidationError('This bill is already fully paid.')
+    if invoice.pending_confirmation_amount > 0:
+        raise ValidationError('Bills with pending payment confirmations cannot be waived yet.')
     if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
         raise ValidationError('An online payment is in progress for this bill.')
+    clean_reason = (reason or '').strip()
+    if user:
+        waiver_name = (user.get_full_name() or user.username).strip()
+        if not clean_reason:
+            clean_reason = f'Waived by {waiver_name}'
+        elif waiver_name.lower() not in clean_reason.lower():
+            clean_reason = f'{clean_reason} (by {waiver_name})'
     invoice.waived = True
-    invoice.waived_reason = (reason or '').strip()[:240]
+    invoice.waived_reason = clean_reason[:240]
     invoice.waived_by = user
     invoice.waived_at = timezone.now()
     invoice.save(update_fields=['waived', 'waived_reason', 'waived_by', 'waived_at'])

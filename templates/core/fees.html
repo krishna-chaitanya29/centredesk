@@ -161,6 +161,9 @@
           <span class="badge {% if i.state == 'Overdue' %}error{% else %}warning{% endif %}">{{ i.state }}</span>
           <strong>₹{{ i.balance|floatformat:0 }}</strong>
           <button type="button" class="button" data-quick-collect data-invoice-id="{{ i.pk }}" data-student-name="{{ i.student.name }}" data-invoice-number="{{ i.number }}" data-balance="{{ i.balance|floatformat:2 }}" data-full-url="{% url 'invoice' tenant.slug i.pk %}">Collect</button>
+          {% if i.pending_confirmation_amount == 0 %}
+          <button type="button" class="button secondary" data-waive-fee data-invoice-id="{{ i.pk }}" data-student-name="{{ i.student.name }}" data-invoice-label="{{ i.period_label }} ({{ i.number }})" data-balance="{{ i.balance|floatformat:2 }}">Waive</button>
+          {% endif %}
           {% if i.whatsapp_url %}
           <a class="button wa-btn-green" href="{{ i.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
           {% endif %}
@@ -275,6 +278,29 @@
     <div class="actions">
       <button type="submit" class="button">Confirm &amp; collect</button>
       <a class="button secondary" id="qc-full-link" href="#">Split / full invoice →</a>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="waive-fee-modal" class="quick-collect-dialog" aria-labelledby="wf-title">
+  <form method="post" class="quick-collect-form">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="waive_invoice">
+    <input type="hidden" name="invoice_id" id="wf-invoice-id" value="">
+    <div class="qc-head">
+      <div>
+        <h2 id="wf-title">Waive off fee</h2>
+        <p class="muted" id="wf-subtitle">Student · Month</p>
+      </div>
+      <button type="button" class="button secondary" id="wf-close-btn" aria-label="Close">✕</button>
+    </div>
+    <div class="field">
+      <label for="wf-reason">Reason (optional)</label>
+      <input id="wf-reason" name="reason" type="text" maxlength="240" placeholder="e.g. Did not attend, scholarship, discount">
+    </div>
+    <p class="muted">Waiving sets the remaining balance (<strong id="wf-balance">₹0</strong>) to ₹0 and records your name ({{ user.get_full_name|default:user.username }}).</p>
+    <div class="actions">
+      <button type="submit" class="button">Confirm waive</button>
     </div>
   </form>
 </dialog>

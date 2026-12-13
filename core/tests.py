@@ -2123,3 +2123,18 @@ class QaAuditRegressionTests(TestCase):
         fees_page = self.client.get(reverse('fees', kwargs={'slug': self.t.slug}))
         self.assertContains(fees_page, 'fee-chip-row')
         self.assertContains(fees_page, 'tone-batch')
+
+        # 8. Waive remaining balance of a partially paid month & record waived_by name
+        w_res = self.client.post(reverse('fees', kwargs={'slug': self.t.slug}), {
+            'action': 'waive_invoice',
+            'invoice_id': str(inv_cash.pk),
+            'reason': 'Medical leave',
+        })
+        self.assertRedirects(w_res, reverse('fees', kwargs={'slug': self.t.slug}))
+        inv_cash.refresh_from_db()
+        self.assertTrue(inv_cash.waived)
+        self.assertEqual(inv_cash.balance, Decimal('0'))
+        self.assertEqual(inv_cash.waived_by, self.owner)
+        self.assertIn(self.owner.username, inv_cash.waived_reason)
+        inv_page = self.client.get(reverse('invoice', kwargs={'slug': self.t.slug, 'pk': inv_cash.pk}))
+        self.assertContains(inv_page, f'By {self.owner.username}')

@@ -683,3 +683,26 @@ if (qcModal) {
     if (e.target === qcModal) qcModal.close();
   });
 }
+
+const wfModal = document.getElementById('waive-fee-modal');
+if (wfModal) {
+  const wfInvoiceId = document.getElementById('wf-invoice-id');
+  const wfSubtitle = document.getElementById('wf-subtitle');
+  const wfBalance = document.getElementById('wf-balance');
+  const wfReason = document.getElementById('wf-reason');
+  const wfClose = document.getElementById('wf-close-btn');
+
+  document.addEventListener('click', e => {
+    const trigger = e.target.closest('[data-waive-fee]');
+    if (!trigger) return;
+    if (wfInvoiceId) wfInvoiceId.value = trigger.dataset.invoiceId || '';
+    if (wfSubtitle) wfSubtitle.textContent = `${trigger.dataset.studentName || ''} · ${trigger.dataset.invoiceLabel || ''}`;
+    if (wfBalance) wfBalance.textContent = `₹${trigger.dataset.balance || '0'}`;
+    if (wfReason) wfReason.value = '';
+    if (typeof wfModal.showModal === 'function') wfModal.showModal();
+  });
+  wfClose?.addEventListener('click', () => wfModal.close());
+  wfModal.addEventListener('click', e => {
+    if (e.target === wfModal) wfModal.close();
+  });
+}

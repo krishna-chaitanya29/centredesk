@@ -10,6 +10,7 @@
             <a class="invoice-student-name" href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a>
             <div class="fee-chip-row">
               {% for bname in i.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+              {% if i.waived and i.waived_by %}<span class="fee-chip tone-muted">Waived by {{ i.waived_by.get_full_name|default:i.waived_by.username }}</span>{% endif %}
               <span class="fee-chip tone-muted"><a href="{% url 'invoice' tenant.slug i.pk %}">{{ i.number }}</a> · {{ i.student.code }}</span>
             </div>
           </td>

@@ -1257,9 +1257,16 @@ def fees(request):
             except ValidationError as error:
                 messages.error(request, '; '.join(error.messages))
             return redirect('fees', slug=request.tenant.slug)
+        if action == 'waive_invoice':
+            try:
+                inv = waive_invoice(request.tenant, request.user, request.POST.get('invoice_id'), request.POST.get('reason', ''))
+                messages.success(request, f'Waived {inv.number} for {inv.student.name}.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+            return redirect('fees', slug=request.tenant.slug)
         raise Http404
     active_schedule_count = BillingSchedule.objects.filter(institute=request.tenant, active=True, student__active=True).count()
-    all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student').defer('student__photo_jpeg').prefetch_related('payments'))
+    all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student', 'waived_by').defer('student__photo_jpeg').prefetch_related('payments'))
     total_billed = sum((i.amount for i in all_invoices if not i.waived), Decimal('0'))
     total_collected = sum((i.paid for i in all_invoices), Decimal('0'))
     total_pending = sum((i.balance for i in all_invoices), Decimal('0'))
@@ -2096,9 +2103,16 @@ def public_student_photo(request, slug, pk):
 
 @tenant_view('finance')
 def invoice(request, pk):
-    obj = get_object_or_404(Invoice.objects.select_related('student').prefetch_related('payments__recorded_by', 'payments__confirmed_by'), pk=pk, institute=request.tenant)
+    obj = get_object_or_404(Invoice.objects.select_related('student', 'waived_by').prefetch_related('payments__recorded_by', 'payments__confirmed_by'), pk=pk, institute=request.tenant)
     is_owner = request.membership.role == 'owner'
     require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
+    if request.method == 'POST' and request.POST.get('action') == 'waive_invoice':
+        try:
+            waive_invoice(request.tenant, request.user, obj.pk, request.POST.get('reason', ''))
+            messages.success(request, f'Waived {obj.number} for {obj.student.name}.')
+        except ValidationError as e:
+            messages.error(request, '; '.join(e.messages))
+        return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
     form = PaymentForm(request.POST or None, initial={'amount': obj.available_balance, 'method': 'cash', 'idempotency_key': uuid.uuid4()})
     if request.method == 'POST' and form.is_valid():
         try:

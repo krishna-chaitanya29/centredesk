@@ -95,8 +95,19 @@
       {% if sandbox_enabled and not pending_online %}
       <div class="sandbox-box"><strong>Developer sandbox</strong><p>Simulate full balance payment. No real money moves; this creates a labeled sandbox receipt.</p><form method="post" action="{% url 'sandbox_payment' tenant.slug invoice.pk %}"><input type="hidden" name="key" value="{{ sandbox_key }}">{% csrf_token %}<button class="button secondary full">Simulate gateway success</button></form></div>
       {% endif %}
+      {% if invoice.available_balance > 0 and invoice.pending_confirmation_amount == 0 and not pending_online %}
+      <details class="waive-bill-details spaced">
+        <summary>Waive off remaining ₹{{ invoice.balance|floatformat:2 }}</summary>
+        <form method="post" class="waive-bill-form spaced">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="waive_invoice">
+          <input type="text" name="reason" maxlength="240" placeholder="Reason (e.g. did not attend, fee waived)">
+          <button type="submit" class="button secondary">Confirm waive</button>
+        </form>
+      </details>
+      {% endif %}
     {% elif invoice.waived %}
-      <div class="notice neutral">This invoice has been waived.</div>
+      <div class="notice neutral"><strong>This invoice has been waived.</strong>{% if invoice.waived_by %} By {{ invoice.waived_by.get_full_name|default:invoice.waived_by.username }}{% endif %}{% if invoice.waived_at %} on {{ invoice.waived_at|date:'d M Y, H:i' }}{% endif %}{% if invoice.waived_reason %} · {{ invoice.waived_reason }}{% endif %}</div>
     {% elif invoice.balance == 0 %}
       <div class="notice success">This invoice is fully paid.</div>
     {% else %}
