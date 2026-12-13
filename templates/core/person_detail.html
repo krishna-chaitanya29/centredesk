@@ -2,7 +2,11 @@
 <div class="page-heading">
   <div>
     <h1>{{ person.name }}</h1>
-    <p class="muted">{{ person.code }} · {{ person.get_kind_display }} · {% if person.active %}Active{% else %}Inactive{% endif %}</p>
+    <div class="fee-chip-row" style="margin-top:8px;">
+      <span class="fee-chip info">{{ person.code }}</span>
+      <span class="fee-chip neutral">{{ person.get_kind_display }}</span>
+      <span class="fee-chip {% if person.active %}success{% else %}neutral{% endif %}">{% if person.active %}Active{% else %}Inactive{% endif %}</span>
+    </div>
   </div>
   <div class="actions">
     {% if wa_url %}<a class="button wa-btn-green" href="{{ wa_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>{% endif %}

@@ -50,5 +50,59 @@
 </section>
 {% endif %}
 
-<section class="spaced" aria-labelledby="fee-periods"><h2 id="fee-periods">Bills and payment history</h2>{% for item in invoices %}<article class="fee-history-item"><div class="fee-history-head"><div><strong><a href="{% url 'invoice' tenant.slug item.pk %}">{{ item.description }}</a></strong><small>{{ item.number }}{% if item.period_start %} · {{ item.period_start|date:'d M Y' }}–{{ item.period_end|date:'d M Y' }}{% else %} · One-off bill{% endif %} · Due {{ item.due_date|date:'d M Y' }}</small></div><span class="badge {% if item.state == 'Overdue' %}warning{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% endif %}">{{ item.state }}</span></div>{% if item.waived %}<p class="muted"><strong>Waived</strong>{% if item.waived_by %} by {{ item.waived_by.get_full_name|default:item.waived_by.username }}{% endif %}{% if item.waived_at %} on {{ item.waived_at|date:'d M Y' }}{% endif %}{% if item.waived_reason %} · {{ item.waived_reason }}{% endif %}</p>{% else %}<div class="fee-history-amounts"><span>Charged ₹{{ item.amount|floatformat:2 }}</span><span>Paid ₹{{ item.paid|floatformat:2 }}</span><strong>Pending ₹{{ item.balance|floatformat:2 }}</strong></div>{% if item.balance > 0 %}<div class="actions"><a class="button" href="{% url 'invoice' tenant.slug item.pk %}">Collect fee for this bill</a></div>{% endif %}{% if item.balance > 0 and item.pending_confirmation_amount == 0 %}<details class="waive-bill-details spaced"><summary>Waive / skip this month</summary><form method="post" class="waive-bill-form">{% csrf_token %}<input type="hidden" name="invoice_id" value="{{ item.pk }}"><input type="text" name="reason" maxlength="240" placeholder="Reason (e.g. did not attend, fee waived)"><button type="submit" class="button secondary" name="action" value="waive_invoice">Mark waived</button></form></details>{% endif %}{% endif %}{% for payment in item.payments.all %}<a class="compact-row" href="{% url 'receipt' tenant.slug payment.pk %}"><span><strong>{{ payment.number }}</strong><small>{{ payment.created_at|date:'d M Y H:i' }} · {{ payment.get_method_display }}</small></span><strong>₹{{ payment.amount|floatformat:2 }}</strong></a>{% empty %}{% if not item.waived %}<p class="muted">No payments recorded for this bill.</p>{% endif %}{% endfor %}</article>{% empty %}<div class="empty"><h3>No bills yet</h3><p>Save billing terms and generate periods through today, or create a one-off invoice.</p><a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">Create one-off invoice</a></div>{% endfor %}</section>
+<section class="spaced" aria-labelledby="fee-periods">
+  <h2 id="fee-periods">Bills and payment history</h2>
+  {% for item in invoices %}
+  <article class="fee-history-item">
+    <div class="fee-history-head">
+      <div>
+        <strong><a href="{% url 'invoice' tenant.slug item.pk %}">{{ item.description }}</a></strong>
+        <div class="fee-chip-row">
+          <span class="fee-chip tone-muted">{{ item.number }}</span>
+          {% if item.period_start %}<span class="fee-chip tone-period">{{ item.period_start|date:'d M Y' }}–{{ item.period_end|date:'d M Y' }}</span>{% else %}<span class="fee-chip tone-muted">One-off bill</span>{% endif %}
+          <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">Due {{ item.due_date|date:'d M Y' }}</span>
+        </div>
+      </div>
+      <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">{{ item.state }}</span>
+    </div>
+    {% if item.waived %}
+      <p class="muted"><strong>Waived</strong>{% if item.waived_by %} by {{ item.waived_by.get_full_name|default:item.waived_by.username }}{% endif %}{% if item.waived_at %} on {{ item.waived_at|date:'d M Y' }}{% endif %}{% if item.waived_reason %} · {{ item.waived_reason }}{% endif %}</p>
+    {% else %}
+      <div class="fee-history-amounts">
+        <span>Charged ₹{{ item.amount|floatformat:2 }}</span>
+        <span>Paid ₹{{ item.paid|floatformat:2 }}</span>
+        <strong>Pending ₹{{ item.balance|floatformat:2 }}</strong>
+      </div>
+      {% if item.balance > 0 %}
+        <div class="actions"><a class="button" href="{% url 'invoice' tenant.slug item.pk %}">Collect fee for this bill</a></div>
+      {% endif %}
+      {% if item.balance > 0 and item.pending_confirmation_amount == 0 %}
+      <details class="waive-bill-details spaced">
+        <summary>Waive / skip this month</summary>
+        <form method="post" class="waive-bill-form">
+          {% csrf_token %}
+          <input type="hidden" name="invoice_id" value="{{ item.pk }}">
+          <input type="text" name="reason" maxlength="240" placeholder="Reason (e.g. did not attend, fee waived)">
+          <button type="submit" class="button secondary" name="action" value="waive_invoice">Mark waived</button>
+        </form>
+      </details>
+      {% endif %}
+    {% endif %}
+    {% for payment in item.payments.all %}
+      <a class="compact-row" href="{% url 'receipt' tenant.slug payment.pk %}">
+        <span><strong>{{ payment.number }}</strong><small>{{ payment.created_at|date:'d M Y H:i' }} · {{ payment.get_method_display }}</small></span>
+        <strong>₹{{ payment.amount|floatformat:2 }}</strong>
+      </a>
+    {% empty %}
+      {% if not item.waived %}<p class="muted">No payments recorded for this bill.</p>{% endif %}
+    {% endfor %}
+  </article>
+  {% empty %}
+  <div class="empty">
+    <h3>No bills yet</h3>
+    <p>Save billing terms and generate periods through today, or create a one-off invoice.</p>
+    <a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">Create one-off invoice</a>
+  </div>
+  {% endfor %}
+</section>
 {% endblock %}

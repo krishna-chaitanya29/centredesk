@@ -31,7 +31,12 @@
       {% if 'records' in permissions %}<a href="{% url 'edit' tenant.slug 'batch' b.pk %}">Edit batch</a>{% endif %}
     </div>
     <h2 id="batch-{{ b.pk }}-title">{{ b.name }}</h2>
-    <p class="muted">{{ b.course }}{% if b.fee_cycle != 'none' and b.default_fee %} · {{ b.get_fee_cycle_display }} ₹{{ b.default_fee|floatformat:0 }}{% endif %}{% if b.created_at %} · Started {{ b.created_at|date:'d M Y' }}{% endif %}</p>
+    <p class="muted">{{ b.course }}{% if b.created_at %} · Started {{ b.created_at|date:'d M Y' }}{% endif %}</p>
+    {% if b.fee_cycle != 'none' and b.default_fee %}
+    <div class="fee-chip-row" style="margin-bottom:8px;">
+      <span class="fee-chip info">{{ b.get_fee_cycle_display }} · ₹{{ b.default_fee|floatformat:0 }}</span>
+    </div>
+    {% endif %}
 
     <div class="batch-summary-pills" aria-label="Batch summary">
       <span><strong>{{ row.student_count }}</strong> student{{ row.student_count|pluralize }}</span>

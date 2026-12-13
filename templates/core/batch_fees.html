@@ -29,7 +29,7 @@
             <small>{{ row.student.code }}{% if row.student.guardian %} · {{ row.student.guardian }}{% endif %}{% if row.student.phone %} · {{ row.student.phone }}{% endif %}</small>
             <div class="batch-fee-mobile-details"><span>{% if row.schedule %}₹{{ row.schedule.amount|floatformat:0 }} / {{ row.schedule.get_interval_months_display }}{% else %}Fee plan not set{% endif %}</span><span>Billed ₹{{ row.billed|floatformat:0 }} · Paid ₹{{ row.paid|floatformat:0 }}</span><strong>Pending ₹{{ row.pending|floatformat:0 }}</strong></div>
           </td>
-          <td><span class="badge {% if row.status == 'Overdue' or row.status == 'Pending confirmation' %}warning{% elif row.status == 'Paid' %}success{% elif row.status == 'No bills' %}neutral{% endif %}">{{ row.status }}</span></td>
+          <td><span class="fee-chip {% if row.status == 'Overdue' %}danger{% elif row.status == 'Pending confirmation' %}warning{% elif row.status == 'Paid' %}success{% elif row.status == 'No bills' %}neutral{% else %}info{% endif %}">{{ row.status }}</span></td>
           <td>
             <div class="actions">
               {% if row.next_unpaid %}<a class="button" href="{% url 'invoice' tenant.slug row.next_unpaid.pk %}">Collect</a>{% endif %}
@@ -62,7 +62,7 @@
           <td class="num">₹{{ i.amount|floatformat:2 }}</td>
           <td class="num">₹{{ i.paid|floatformat:2 }}</td>
           <td class="num">{% if i.balance > 0 %}<strong>₹{{ i.balance|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}</td>
-          <td><span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span></td>
+          <td><span class="fee-chip {% if i.state == 'Overdue' %}danger{% elif i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% else %}info{% endif %}">{{ i.state }}</span></td>
           <td>{% if i.available_balance > 0 %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="subtle-link" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</td>
         </tr>
         {% empty %}
