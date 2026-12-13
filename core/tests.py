@@ -432,13 +432,13 @@ class AppTests(TestCase):
         add_page = self.client.get(self.url('add', kind='person'))
         self.assertNotContains(add_page, 'aadhaar_last4')
         self.assertContains(add_page, 'photo-processing-status')
-        base={'kind':'student','guardian':'Mother','joined_on':str(self.today),'active':'on','code_prefix':'BG','standard_fee':'1250.00','school_roll_number':'COL-7'}
+        base={'kind':'student','guardian':'Mother','joined_on':str(self.today),'active':'on','code_prefix':'BG','standard_fee':'1250.00'}
         self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'One',**base}).status_code,302)
         self.assertEqual(self.client.post(self.url('add',kind='person'),{'name':'Two',**base}).status_code,302)
         one=Person.objects.get(name='One'); two=Person.objects.get(name='Two')
         self.assertEqual((one.code,two.code),('BG001','BG002'))
         self.assertEqual(one.standard_fee,Decimal('1250.00'))
-        self.assertEqual(one.school_roll_number,'COL-7')
+        self.assertNotContains(add_page, 'school_roll_number')
         self.t.refresh_from_db()
         self.assertEqual(self.t.person_code_prefix,'BG')
         missing=self.client.post(self.url('add',kind='person'),{'name':'Missing',**{**base,'guardian':''}})
@@ -447,7 +447,7 @@ class AppTests(TestCase):
         self.assertEqual(staff.status_code,302)
         self.assertIsNone(Person.objects.get(name='Support').standard_fee)
         self.assertEqual(Person.objects.get(name='Support').guardian,'')
-        public=self.client.post(reverse('payment_portal',kwargs={'slug':'alpha'}),{'action':'search','query':'COL-7'})
+        public=self.client.post(reverse('payment_portal',kwargs={'slug':'alpha'}),{'action':'search','query':'BG001'})
         self.assertContains(public,'One')
         self.assertNotContains(public,'1250.00')
     def test_person_batch_assignments_and_tenant_boundary(self):
@@ -679,13 +679,13 @@ class AppTests(TestCase):
         self.assertNotContains(page,'Edit attendance')
     def test_attendance_view_is_saved_per_user_and_reset(self):
         view_url=self.url('attendance_display')
-        data={'action':'save','date':str(self.today),'kind':'student','layout':'grid','columns':'4','show_photo':'on','show_code':'on','show_school_roll':'on'}
+        data={'action':'save','date':str(self.today),'kind':'student','layout':'grid','columns':'4','show_photo':'on','show_code':'on','show_guardian':'on'}
         self.assertEqual(self.client.get(view_url).status_code,405)
         response=self.client.post(view_url,data,HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.json()['layout'],'grid')
         self.assertEqual(response.json()['columns'],4)
-        self.assertTrue(response.json()['show_school_roll'])
+        self.assertTrue(response.json()['show_guardian'])
         self.assertFalse(response.json()['show_phone'])
         self.assertContains(self.client.get(self.url('attendance'), {'show': '1'}),'data-layout="grid"')
         self.assertEqual(AttendanceDisplayPreference.objects.count(),1)

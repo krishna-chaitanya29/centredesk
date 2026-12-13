@@ -17,7 +17,7 @@
     {% if person.has_photo %}<img src="{% url 'attendance_person_photo' tenant.slug person.pk %}" alt="{{ person.name }}" width="80" height="80">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ person.name|first|upper }}</span>{% endif %}
     <div>
       <h2>{{ person.name }}</h2>
-      {% if person.guardian %}<p>Guardian: {{ person.guardian }}</p>{% endif %}
+      {% if person.guardian or person.father_name %}<p>Father / guardian: {{ person.guardian|default:person.father_name }}</p>{% endif %}
       {% if person.phone %}<p>Phone: <a href="tel:{{ person.phone }}">{{ person.phone }}</a></p>{% endif %}
       {% if person.email %}<p>Email: {{ person.email }}</p>{% endif %}
       <p>Batches: {% with p=person %}{% include 'core/person_batch_names.html' %}{% endwith %}</p>

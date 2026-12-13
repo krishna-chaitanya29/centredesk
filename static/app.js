@@ -102,8 +102,9 @@ const updateAttendanceDisplay = () => {
     const layoutLabels = { list: 'List', grid: 'Cards', quick: 'Quick grid' };
     summaryEl.textContent = `Display options (View: ${layoutLabels[layout] || layout} · ${attendanceDisplayForm.elements.columns.value} col)`;
   }
-  ['photo', 'code', 'kind', 'school_roll', 'guardian', 'phone'].forEach(field => {
-    attendanceRoster.dataset[`show${field.replace(/_(.)/g, (_, letter) => letter.toUpperCase()).replace(/^./, letter => letter.toUpperCase())}`] = String(attendanceDisplayForm.elements[`show_${field}`].checked);
+  ['photo', 'code', 'kind', 'guardian', 'phone'].forEach(field => {
+    const el = attendanceDisplayForm.elements[`show_${field}`];
+    if (el) attendanceRoster.dataset[`show${field.replace(/_(.)/g, (_, letter) => letter.toUpperCase()).replace(/^./, letter => letter.toUpperCase())}`] = String(el.checked);
   });
 };
 attendanceDisplayForm?.addEventListener('change', updateAttendanceDisplay);
@@ -120,7 +121,10 @@ attendanceDisplayForm?.addEventListener('submit', async event => {
     const saved = await response.json();
     attendanceDisplayForm.elements.layout.value = saved.layout;
     attendanceDisplayForm.elements.columns.value = saved.columns;
-    ['photo', 'code', 'kind', 'school_roll', 'guardian', 'phone'].forEach(field => { attendanceDisplayForm.elements[`show_${field}`].checked = saved[`show_${field}`]; });
+    ['photo', 'code', 'kind', 'guardian', 'phone'].forEach(field => {
+      const el = attendanceDisplayForm.elements[`show_${field}`];
+      if (el) el.checked = saved[`show_${field}`];
+    });
     updateAttendanceDisplay();
     document.getElementById('attendance-view-feedback').textContent = submitter?.value === 'reset' ? 'Default view restored.' : 'View saved for this account.';
   } catch (error) {

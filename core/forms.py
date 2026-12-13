@@ -64,8 +64,8 @@ class PersonForm(TenantForm):
     loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
     class Meta:
         model = Person
-        fields = ['name', 'kind', 'email', 'phone', 'guardian', 'school_roll_number', 'standard_fee', 'joined_on', 'active']
-        labels = {'guardian': 'Father / mother / guardian', 'school_roll_number': 'School / college roll number', 'standard_fee': 'Agreed fee (INR)'}
+        fields = ['name', 'kind', 'email', 'phone', 'guardian', 'standard_fee', 'joined_on', 'active']
+        labels = {'guardian': 'Father / mother / guardian', 'standard_fee': 'Agreed fee (INR)'}
         help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.'}
         widgets = {
             'joined_on': forms.DateInput(attrs={'type': 'date'}),
@@ -90,7 +90,7 @@ class PersonForm(TenantForm):
         else:
             self.fields['code_prefix'].initial = tenant.person_code_prefix
         if not self.instance.has_photo: self.fields.pop('remove_photo')
-        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'school_roll_number', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
+        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
     def clean_phone(self):
         value = (self.cleaned_data.get('phone') or '').strip()
@@ -108,7 +108,6 @@ class PersonForm(TenantForm):
         else:
             data['guardian'] = ''
             data['standard_fee'] = None
-            data['school_roll_number'] = ''
         name = (data.get('name') or '').strip()
         phone_digits = _normalize_phone(data.get('phone'))
         if name and phone_digits and data.get('active', True):
@@ -431,11 +430,11 @@ class AttendanceHistoryFilter(forms.Form):
 class AttendanceDisplayForm(forms.ModelForm):
     class Meta:
         model = AttendanceDisplayPreference
-        fields = ['layout', 'columns', 'show_photo', 'show_code', 'show_kind', 'show_school_roll', 'show_guardian', 'show_phone']
-        labels = {'show_photo': 'Photo', 'show_code': 'Centre code', 'show_kind': 'Person type', 'show_school_roll': 'School / college roll', 'show_guardian': 'Guardian', 'show_phone': 'Phone'}
+        fields = ['layout', 'columns', 'show_photo', 'show_code', 'show_kind', 'show_guardian', 'show_phone']
+        labels = {'show_photo': 'Photo', 'show_code': 'Centre code', 'show_kind': 'Person type', 'show_guardian': 'Father / guardian', 'show_phone': 'Phone'}
 
 class PublicFeeSearchForm(forms.Form):
-    query = forms.CharField(min_length=2, max_length=120, label='Student, guardian, centre/school roll or phone', help_text='Enter at least two characters. Phone search needs the full registered number.', widget=forms.TextInput(attrs={'type': 'search', 'placeholder': 'Search by student name, roll code, guardian or phone...'}))
+    query = forms.CharField(min_length=2, max_length=120, label='Student, father / guardian, roll code or phone', help_text='Enter at least two characters. Phone search needs the full registered number.', widget=forms.TextInput(attrs={'type': 'search', 'placeholder': 'Search by student name, roll code, father / guardian or phone...'}))
 
 class PublicFeeVerifyForm(forms.Form):
     student_id = forms.IntegerField(widget=forms.HiddenInput)

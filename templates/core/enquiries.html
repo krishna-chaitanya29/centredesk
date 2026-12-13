@@ -37,7 +37,7 @@
         <div class="compact-record-heading">
           <div>
             <strong>{{ row.student_name }}</strong>
-            <small>{{ row.phone }}{% if row.guardian_name %} · Guardian: {{ row.guardian_name }}{% endif %}</small>
+            <small>{{ row.phone }}{% if row.guardian_name %} · Father / guardian: {{ row.guardian_name }}{% endif %}</small>
             {% if row.course_interest or row.preferred_batch %}
               <small>{% if row.course_interest %}{{ row.course_interest }}{% endif %}{% if row.preferred_batch %} · Batch: {{ row.preferred_batch.name }}{% endif %}</small>
             {% endif %}

@@ -50,9 +50,8 @@
       </div>
       <div class="id-card-info">
         <h2>{{ item.person.name }}</h2>
-        <p><strong>Guardian:</strong> {{ item.person.guardian|default:'—' }}</p>
+        <p><strong>Father / guardian:</strong> {{ item.person.guardian|default:item.person.father_name|default:'—' }}</p>
         <p><strong>Phone:</strong> {{ item.person.phone|default:'—' }}</p>
-        {% if item.person.school_roll_number %}<p><strong>Roll:</strong> {{ item.person.school_roll_number }}</p>{% endif %}
         <p><strong>Batches:</strong> {% for b in item.batches %}{{ b }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</p>
       </div>
       <div class="id-card-qr" aria-label="Fee portal QR">
