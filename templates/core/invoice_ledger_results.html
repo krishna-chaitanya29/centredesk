@@ -6,9 +6,15 @@
       <tbody>
         {% for i in rows %}
         <tr>
-          <td><a class="invoice-student-name" href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a><small><a href="{% url 'invoice' tenant.slug i.pk %}">{{ i.number }}</a> · {{ i.student.code }} · {{ i.description }}</small></td>
-          <td>{% if i.period_start %}{{ i.period_start|date:'M Y' }}{% else %}One-off{% endif %}</td>
-          <td>{{ i.due_date|date:'d M Y' }}</td>
+          <td>
+            <a class="invoice-student-name" href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a>
+            <div class="fee-chip-row">
+              {% for bname in i.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+              <span class="fee-chip tone-muted"><a href="{% url 'invoice' tenant.slug i.pk %}">{{ i.number }}</a> · {{ i.student.code }}</span>
+            </div>
+          </td>
+          <td><span class="fee-chip tone-period">{{ i.period_label }}</span></td>
+          <td><span class="fee-chip tone-{{ i.due_tone }}">{{ i.due_date|date:'d M Y' }}</span></td>
           <td class="num">₹{{ i.amount|floatformat:2 }}</td>
           <td class="num">₹{{ i.paid|floatformat:2 }}</td>
           <td class="num">{% if i.balance > 0 %}<strong>₹{{ i.balance|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}</td>
@@ -23,7 +29,11 @@
     {% for i in rows %}
     <article class="invoice-mobile-row">
       <div class="invoice-mobile-head"><div><a href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a><small>{{ i.student.code }} · <a href="{% url 'invoice' tenant.slug i.pk %}">{{ i.number }}</a></small></div><span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span></div>
-      <p class="invoice-mobile-description">{{ i.description }}</p>
+      <div class="fee-chip-row">
+        {% for bname in i.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+        <span class="fee-chip tone-period">{{ i.period_label }}</span>
+        <span class="fee-chip tone-{{ i.due_tone }}">Due {{ i.due_date|date:'d M Y' }}</span>
+      </div>
       <div class="invoice-mobile-bottom"><span><small>Balance due</small><strong>₹{{ i.balance|floatformat:2 }}</strong></span><span><small>Due date</small><strong>{{ i.due_date|date:'d M Y' }}</strong></span><a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">{% if i.balance > 0 %}Collect{% else %}View{% endif %}</a></div>
       <details><summary>Payment breakdown</summary><div><span>{% if i.period_start %}Period {{ i.period_start|date:'M Y' }}{% else %}One-off charge{% endif %}</span><span>Total ₹{{ i.amount|floatformat:2 }}</span><span>Paid ₹{{ i.paid|floatformat:2 }}</span></div></details>
     </article>

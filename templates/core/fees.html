@@ -48,8 +48,13 @@
             {% if person.has_photo %}<img class="student-result-photo" src="{% url 'finance_student_photo' tenant.slug person.pk %}" alt="" loading="lazy">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ person.name|first|upper }}</span>{% endif %}
             <span>
               <strong>{{ person.name }}</strong>
-              <small>{{ person.code }} · {{ person.guardian|default:person.father_name|default:'Guardian not recorded' }}{% if person.phone %} · {{ person.phone }}{% endif %}</small>
-              <small>{% if person.batch_names %}{{ person.batch_names|join:', ' }}{% else %}No batch{% endif %} · Paid ₹{{ person.fee_paid|floatformat:0 }} · Pending ₹{{ person.fee_pending|floatformat:0 }}</small>
+              <span class="fee-chip-row">
+                <span class="fee-chip tone-muted">{{ person.code }}</span>
+                {% for bname in person.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+                {% for pm in person.pending_months %}<span class="fee-chip tone-period">{{ pm }}</span>{% endfor %}
+                <span class="fee-chip tone-paid">Paid ₹{{ person.fee_paid|floatformat:0 }}</span>
+                {% if person.fee_pending > 0 %}<span class="fee-chip tone-warning">Due ₹{{ person.fee_pending|floatformat:0 }}</span>{% endif %}
+              </span>
             </span>
             <span class="badge {% if person.fee_status == 'Overdue' or person.fee_status == 'Pending' or person.fee_status == 'Part paid' %}warning{% elif person.fee_status == 'Paid' %}success{% else %}neutral{% endif %}">{% if person.fee_pending > 0 %}₹{{ person.fee_pending|floatformat:0 }} due{% else %}{{ person.fee_status }}{% endif %}</span>
           </a>
@@ -87,7 +92,7 @@
           <td><a href="{% url 'student_fees' tenant.slug p.invoice.student.pk %}">{{ p.invoice.student.name }}</a><small><a href="{% url 'invoice' tenant.slug p.invoice.pk %}">{{ p.invoice.number }}</a> · {{ p.invoice.description }}</small></td>
           <td>{{ p.get_method_display }}{% if p.reference %}<small>Ref: {{ p.reference }}</small>{% endif %}</td>
           <td class="num"><strong>₹{{ p.amount|floatformat:2 }}</strong></td>
-          <td>{{ p.recorded_by.username|default:'Staff' }}</td>
+          <td>{{ p.recorded_by.get_full_name|default:p.recorded_by.username|default:'Staff' }}</td>
           <td>
             {% if is_owner %}
             <div class="actions">
@@ -145,7 +150,12 @@
       <div class="due-queue-row">
         <div>
           <a href="{% url 'student_fees' tenant.slug i.student.pk %}"><strong>{{ i.student.name }}</strong></a>
-          <small>{{ i.student.code }} · {{ i.number }} · {{ i.description }} · Due {{ i.due_date|date:'d M Y' }}</small>
+          <div class="fee-chip-row">
+            {% for bname in i.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+            <span class="fee-chip tone-period">{{ i.period_label }}</span>
+            <span class="fee-chip tone-{{ i.due_tone }}">{% if i.state == 'Overdue' %}Overdue · {% else %}Due {% endif %}{{ i.due_date|date:'d M Y' }}</span>
+            <span class="fee-chip tone-muted">{{ i.student.code }} · {{ i.number }}</span>
+          </div>
         </div>
         <div class="actions">
           <span class="badge {% if i.state == 'Overdue' %}error{% else %}warning{% endif %}">{{ i.state }}</span>

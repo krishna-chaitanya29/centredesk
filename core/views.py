@@ -1288,8 +1288,11 @@ def fees(request):
         .prefetch_related(Prefetch('enrollments', queryset=Enrollment.objects.select_related('student').defer('student__photo_jpeg')))
     )
     batch_student_ids = {}
+    student_batch_names = {}
     for batch in batches_list:
         s_ids = [e.student_id for e in batch.enrollments.all()]
+        for sid in s_ids:
+            student_batch_names.setdefault(sid, []).append(batch.name)
         batch_student_ids[str(batch.pk)] = set(s_ids)
         billed = sum((student_totals.get(sid, {}).get('billed', Decimal('0')) for sid in s_ids), Decimal('0'))
         collected = sum((student_totals.get(sid, {}).get('paid', Decimal('0')) for sid in s_ids), Decimal('0'))
@@ -1327,6 +1330,21 @@ def fees(request):
         except ValidationError:
             return ''
 
+    today = timezone.localdate()
+    student_pending_months = {}
+    for inv in all_invoices:
+        inv.batch_names = student_batch_names.get(inv.student_id, [])
+        if inv.period_start and inv.period_end:
+            if inv.period_start.year == inv.period_end.year and inv.period_start.month == inv.period_end.month:
+                inv.period_label = inv.period_start.strftime('%b %Y')
+            else:
+                inv.period_label = f"{inv.period_start.strftime('%b %Y')}–{inv.period_end.strftime('%b %Y')}"
+        else:
+            inv.period_label = inv.description
+        inv.due_tone = 'danger' if inv.state == 'Overdue' else ('warning' if inv.due_date <= today and inv.balance > 0 else 'neutral')
+        if inv.balance > 0:
+            student_pending_months.setdefault(inv.student_id, []).append(inv.period_label)
+
     for inv in due_invoices:
         inv.whatsapp_url = _fee_wa_link(inv.student, inv.balance, inv.due_date)
 
@@ -1363,6 +1381,7 @@ def fees(request):
             person.fee_paid = st['paid']
             person.fee_pending = st['pending']
             person.next_unpaid_id = st['next_unpaid_id']
+            person.pending_months = student_pending_months.get(person.pk, [])[:3]
             person.whatsapp_url = _fee_wa_link(person, st['pending']) if st['pending'] > 0 else ''
             if st['billed'] == 0:
                 person.fee_status = 'No bills'

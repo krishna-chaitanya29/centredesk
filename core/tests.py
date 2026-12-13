@@ -2106,3 +2106,20 @@ class QaAuditRegressionTests(TestCase):
         Membership.objects.create(user=t_user, institute=self.t, role='teacher')
         self.client.force_login(t_user)
         self.assertEqual(self.client.get(reverse('reports', kwargs={'slug': self.t.slug})).status_code, 403)
+
+        # 7. Offline fee collection auto-tags collector name in reference & renders scannable chips
+        self.client.force_login(self.owner)
+        inv_cash = Invoice.objects.create(institute=self.t, student=self.student, description='Tuition · Jan 2027', amount=Decimal('1000.00'), due_date=timezone.localdate())
+        self.client.post(reverse('fees', kwargs={'slug': self.t.slug}), {
+            'action': 'quick_collect',
+            'invoice_id': str(inv_cash.pk),
+            'method': 'cash',
+            'amount': '400.00',
+            'reference': '',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        p_cash = Payment.objects.filter(invoice=inv_cash).first()
+        self.assertIn(self.owner.username, p_cash.reference)
+        fees_page = self.client.get(reverse('fees', kwargs={'slug': self.t.slug}))
+        self.assertContains(fees_page, 'fee-chip-row')
+        self.assertContains(fees_page, 'tone-batch')

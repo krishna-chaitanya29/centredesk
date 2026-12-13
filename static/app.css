@@ -3785,7 +3785,31 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
 .schedule-weekly-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .schedule-weekdays-field { grid-column: 1 / -1; }
 .filters { align-items: end; gap: 12px; }
+/* Loop 3 QA Polish */
 .filters .field { margin-bottom: 0; }
+.fee-kpi-trio { gap: 14px; }
+.fee-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
+.fee-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.fee-chip.tone-batch { background: #e0e7ff; color: #3730a3; }
+.fee-chip.tone-period { background: #f3e8ff; color: #6b21a8; }
+.fee-chip.tone-warning { background: #fef3c7; color: #92400e; }
+.fee-chip.tone-danger { background: #fee2e2; color: #991b1b; }
+.fee-chip.tone-paid { background: #dcfce7; color: #166534; }
+.fee-chip.tone-neutral, .fee-chip.tone-muted { background: var(--surface-subtle); color: var(--muted); border: 1px solid var(--border); }
+[data-theme="dark"] .fee-chip.tone-batch { background: rgba(99, 102, 241, .2); color: #c7d2fe; }
+[data-theme="dark"] .fee-chip.tone-period { background: rgba(168, 85, 247, .2); color: #e9d5ff; }
+[data-theme="dark"] .fee-chip.tone-warning { background: rgba(245, 158, 11, .2); color: #fde68a; }
+[data-theme="dark"] .fee-chip.tone-danger { background: rgba(239, 68, 68, .2); color: #fecaca; }
+[data-theme="dark"] .fee-chip.tone-paid { background: rgba(34, 197, 94, .2); color: #bbf7d0; }
 .panel-heading { flex-wrap: wrap; gap: 10px; }
 .stat.danger { border-color: #fca5a5 !important; border-top-color: #dc2626 !important; background: rgba(220, 38, 38, .08) !important; }
 .stat.danger strong { color: #b91c1c !important; }

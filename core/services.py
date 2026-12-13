@@ -231,6 +231,17 @@ def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, 
     lock_writable(tenant)
     invoice = Invoice.objects.select_for_update().get(pk=invoice_id, institute=tenant)
     amount = Decimal(amount)
+    if method not in dict(Payment.METHODS): raise ValidationError('Invalid payment method.')
+    raw_ref = (reference or '').strip()
+    if method != 'cash' and not raw_ref: raise ValidationError('A transaction reference is required.')
+    if user and method in ('cash', 'upi', 'bank', 'cheque'):
+        collector_name = (user.get_full_name() or user.username).strip()
+        if not raw_ref:
+            reference = f'Collected by {collector_name}'[:120]
+        elif collector_name.lower() not in raw_ref.lower():
+            reference = f'{raw_ref} (by {collector_name})'[:120]
+        else:
+            reference = raw_ref[:120]
     existing = Payment.objects.filter(idempotency_key=key).first()
     if existing:
         if (existing.institute_id, existing.invoice_id, existing.amount, existing.method, existing.reference) != (tenant.pk, invoice.pk, amount, method, reference):
@@ -240,8 +251,6 @@ def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, 
         raise ValidationError('Payment must be positive and cannot exceed the available outstanding balance.')
     if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
         raise ValidationError('An online payment is in progress. Confirm or reconcile it before recording another payment.')
-    if method not in dict(Payment.METHODS): raise ValidationError('Invalid payment method.')
-    if method != 'cash' and not reference.strip(): raise ValidationError('A transaction reference is required.')
     status = 'pending_confirmation' if require_confirmation else 'confirmed'
     confirmed_by = None if require_confirmation else user
     confirmed_at = None if require_confirmation else timezone.now()
