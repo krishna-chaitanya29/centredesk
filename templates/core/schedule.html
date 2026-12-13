@@ -7,9 +7,9 @@
     {% csrf_token %}
     <input type="hidden" name="action" value="weekly">
     {% if weekly_form.non_field_errors %}<div class="notice error">{{ weekly_form.non_field_errors }}</div>{% endif %}
-    <div class="wa-form-grid">
+    <div class="schedule-weekly-grid">
       {% for field in weekly_form %}
-        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label><div class="wa-check-inline">{{ field }}</div>{{ field.errors }}</div>
+        <div class="field {% if field.name == 'weekdays' %}schedule-weekdays-field{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{% if field.name == 'weekdays' %}<div class="wa-check-inline">{{ field }}</div>{% else %}{{ field }}{% endif %}{{ field.errors }}</div>
       {% endfor %}
     </div>
     <button class="button">Generate weekly sessions</button>

@@ -18,7 +18,7 @@
     <strong><em>₹</em>{{ total_collected|floatformat:0 }}</strong>
     <small>Cash ₹{{ cash_collected|floatformat:0 }} · Online ₹{{ online_collected|floatformat:0 }} · Billed ₹{{ total_billed|floatformat:0 }}</small>
   </div>
-  <div class="stat {% if overdue_count %}warning{% endif %}">
+  <div class="stat {% if overdue_count %}danger{% elif total_pending > 0 %}warning{% else %}accent{% endif %}">
     <span>Pending &amp; overdue</span>
     <strong><em>₹</em>{{ total_pending|floatformat:0 }}</strong>
     <small>{% if overdue_count %}{{ overdue_count }} overdue (₹{{ overdue_amount|floatformat:0 }}){% else %}No overdue invoices{% endif %}</small>

@@ -1072,18 +1072,6 @@ textarea {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
-select {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  padding-right: 36px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 16px 16px;
-  cursor: pointer;
-}
-
 input[type="search"] {
   padding-left: 36px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
@@ -3430,8 +3418,8 @@ code { background: var(--surface-subtle); padding: 2px 6px; border-radius: 5px; 
 .wa-header-bar h1 { margin: 0; font-size: 1.35rem; color: #fff; }
 .wa-header-bar p { margin: 2px 0 0; font-size: .84rem; color: rgba(255, 255, 255, .86); }
 .wa-avatar { width: 42px; height: 42px; border-radius: 999px; background: #25d366; color: #052e16; display: grid; place-items: center; font-weight: 800; font-size: .95rem; flex-shrink: 0; }
-.wa-btn-green { background: #16a34a; border-color: #16a34a; color: #fff; }
-.wa-btn-green:hover { background: #15803d; border-color: #15803d; color: #fff; }
+.button.wa-btn-green, .wa-btn-green { background: #16a34a !important; background-image: none !important; border-color: #16a34a !important; color: #fff !important; }
+.button.wa-btn-green:hover, .wa-btn-green:hover { background: #15803d !important; border-color: #15803d !important; color: #fff !important; }
 .wa-theme-shell .whatsapp-campaign-panel, .wa-theme-shell .wa-runner-panel { border-top: 3px solid #128c7e; }
 .wa-chat-canvas { background: #efeae2; border-color: #cbd5c0; }
 .wa-bubble { background: #d9fdd3; color: #111b21; padding: 12px 14px; border-radius: 12px 12px 2px 12px; border: 1px solid #b7e4b0; display: grid; gap: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
@@ -3695,11 +3683,11 @@ select:not([multiple]) {
 
 /* Motion effects */
 @keyframes cdFadeSlideUp {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: .96; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 .panel, .stat, .app-tile, .compact-record, .notice {
-  animation: cdFadeSlideUp var(--dur-base) var(--ease-snappy) both;
+  animation: cdFadeSlideUp 140ms var(--ease-snappy) both;
 }
 .app-home-grid .app-tile:nth-child(1), .stats .stat:nth-child(1) { animation-delay: 20ms; }
 .app-home-grid .app-tile:nth-child(2), .stats .stat:nth-child(2) { animation-delay: 50ms; }
@@ -3791,3 +3779,15 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
   .attendance-buttons button, .attendance-buttons label { min-height: 44px; }
 }
 .checkbox-field label, .batch-tab, .attendance-batch-chips a { min-height: 44px; display: inline-flex; align-items: center; }
+
+/* Loop 2 QA Polish: WhatsApp bubble wrap, Schedule weekly grid, Filter alignment, Empty checkbox list, Stat danger */
+.wa-live-preview-box, .wa-bubble, .wa-current-msg { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.schedule-weekly-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.schedule-weekdays-field { grid-column: 1 / -1; }
+.filters { align-items: end; gap: 12px; }
+.panel-heading { flex-wrap: wrap; gap: 10px; }
+.stat.danger { border-color: #fca5a5; background: rgba(220, 38, 38, .08); }
+.stat.danger strong { color: #b91c1c; }
+[data-theme="dark"] .stat.danger strong { color: #fca5a5; }
+.form-panel ul:empty::before { content: "None added yet."; display: block; color: var(--muted); font-size: .85rem; padding: 6px 2px; }
+.attendance-view-switch label { display: inline-flex; align-items: center; gap: 8px; }

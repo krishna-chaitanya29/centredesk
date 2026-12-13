@@ -2599,7 +2599,7 @@ def enquiries(request):
     elif follow_up == 'overdue':
         qs = qs.filter(follow_up_date__lt=today).exclude(status__in=('converted', 'lost'))
     return render(request, 'core/enquiries.html', {
-        'title': 'Admissions & enquiries',
+        'title': 'Enquiries',
         'form': form,
         'rows': list(qs[:150]),
         'status': status,

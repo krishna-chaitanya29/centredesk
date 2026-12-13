@@ -5,7 +5,7 @@
     <p class="muted">Printable ID cards with Parent Fee Portal QR codes ({{ cards|length }} shown).</p>
   </div>
   <div class="actions">
-    <button class="button" type="button" onclick="window.print()">Print all ID cards</button>
+    <button class="button" type="button" onclick="window.print()" {% if not cards %}disabled{% endif %}>Print all ID cards</button>
     <a class="button secondary" href="{% url 'people' tenant.slug %}">Back to people</a>
   </div>
 </div>

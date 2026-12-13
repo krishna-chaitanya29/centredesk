@@ -97,6 +97,11 @@ const updateAttendanceDisplay = () => {
   attendanceRoster.dataset.layout = layout;
   if (attendanceQuickHint) attendanceQuickHint.hidden = layout !== 'quick';
   attendanceRoster.style.setProperty('--attendance-columns', attendanceDisplayForm.elements.columns.value);
+  const summaryEl = attendanceDisplayForm.closest('details')?.querySelector('summary');
+  if (summaryEl) {
+    const layoutLabels = { list: 'List', grid: 'Cards', quick: 'Quick grid' };
+    summaryEl.textContent = `Display options (View: ${layoutLabels[layout] || layout} · ${attendanceDisplayForm.elements.columns.value} col)`;
+  }
   ['photo', 'code', 'kind', 'school_roll', 'guardian', 'phone'].forEach(field => {
     attendanceRoster.dataset[`show${field.replace(/_(.)/g, (_, letter) => letter.toUpperCase()).replace(/^./, letter => letter.toUpperCase())}`] = String(attendanceDisplayForm.elements[`show_${field}`].checked);
   });
@@ -487,9 +492,12 @@ if (waBuilder) {
       const token = btn.dataset.token || '';
       const start = msgInput.selectionStart ?? msgInput.value.length;
       const end = msgInput.selectionEnd ?? msgInput.value.length;
-      msgInput.value = msgInput.value.slice(0, start) + token + msgInput.value.slice(end);
+      const before = msgInput.value.slice(0, start);
+      const needsSpace = before.length > 0 && !/\s$/.test(before);
+      const insert = (needsSpace ? ' ' : '') + token;
+      msgInput.value = before + insert + msgInput.value.slice(end);
       msgInput.focus();
-      msgInput.selectionStart = msgInput.selectionEnd = start + token.length;
+      msgInput.selectionStart = msgInput.selectionEnd = start + insert.length;
       updatePreview();
     });
   });

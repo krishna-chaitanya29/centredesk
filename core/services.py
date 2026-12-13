@@ -617,6 +617,7 @@ def convert_enquiry_to_student(tenant, user, enquiry_id):
     save_record(person, tenant, user, code_prefix=tenant.person_code_prefix)
     if enquiry.preferred_batch_id:
         Enrollment.objects.get_or_create(institute=tenant, student=person, batch=enquiry.preferred_batch)
+        apply_batch_fee_to_student(enquiry.preferred_batch, person, tenant, user, force=False)
     enquiry.status = 'converted'
     enquiry.converted_person = person
     enquiry.save(update_fields=['status', 'converted_person'])
