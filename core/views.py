@@ -1063,17 +1063,45 @@ def attendance_history(request):
 @tenant_view('finance')
 def fees(request):
     if request.method == 'POST':
-        if request.POST.get('action') != 'generate_due_all':
-            raise Http404
-        try:
-            created, checked = generate_all_due_invoices(request.tenant, request.user)
-            if created:
-                messages.success(request, f'Generated {created} due invoice(s) across {checked} active billing schedule(s).')
-            else:
-                messages.info(request, f'All {checked} active billing schedule(s) are already up to date.')
-        except ValidationError as error:
-            messages.error(request, '; '.join(error.messages))
-        return redirect('fees', slug=request.tenant.slug)
+        action = request.POST.get('action')
+        if action == 'generate_due_all':
+            try:
+                created, checked = generate_all_due_invoices(request.tenant, request.user)
+                if created:
+                    messages.success(request, f'Generated {created} due invoice(s) across {checked} active billing schedule(s).')
+                else:
+                    messages.info(request, f'All {checked} active billing schedule(s) are already up to date.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+            return redirect('fees', slug=request.tenant.slug)
+        if action == 'quick_collect':
+            inv_id = request.POST.get('invoice_id')
+            method = request.POST.get('method', 'cash')
+            reference = request.POST.get('reference', '').strip()
+            idem_key = request.POST.get('idempotency_key') or str(uuid.uuid4())
+            if method not in ('cash', 'upi', 'bank', 'cheque'):
+                messages.error(request, 'Select a valid offline collection method.')
+                return redirect('fees', slug=request.tenant.slug)
+            try:
+                amount_dec = Decimal(request.POST.get('amount', '0'))
+                if amount_dec <= 0:
+                    raise ValidationError('Enter an amount greater than ₹0.')
+                inv = get_object_or_404(Invoice, pk=inv_id, institute=request.tenant)
+                payment = record_payment(
+                    request.tenant, request.user, inv.pk, amount_dec, method,
+                    reference[:120], idem_key,
+                    require_confirmation=request.tenant.require_admin_payment_confirmation,
+                )
+                if payment.status == 'confirmed':
+                    messages.success(request, f'Collected ₹{payment.amount:.2f} from {inv.student.name} ({payment.number}).')
+                else:
+                    messages.info(request, f'Recorded ₹{payment.amount:.2f} for {inv.student.name} — awaiting owner confirmation.')
+            except (InvalidOperation, ValueError):
+                messages.error(request, 'Enter a valid payment amount.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+            return redirect('fees', slug=request.tenant.slug)
+        raise Http404
     active_schedule_count = BillingSchedule.objects.filter(institute=request.tenant, active=True, student__active=True).count()
     all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student').defer('student__photo_jpeg').prefetch_related('payments'))
     total_billed = sum((i.amount for i in all_invoices if not i.waived), Decimal('0'))
@@ -1127,10 +1155,24 @@ def fees(request):
     pending_confirmations = list(Payment.objects.filter(institute=request.tenant, status='pending_confirmation').select_related('invoice__student', 'recorded_by').order_by('-created_at'))
     pending_conf_total = sum((p.amount for p in pending_confirmations), Decimal('0'))
 
-    show_due = request.GET.get('show_due') == '1'
     all_due = [i for i in all_invoices if i.balance > 0]
     due_total_count = len(all_due)
-    due_invoices = sorted(all_due, key=lambda i: (0 if i.state == 'Overdue' else 1, i.due_date, i.pk))[:20] if show_due else []
+    due_invoices = sorted(all_due, key=lambda i: (0 if i.state == 'Overdue' else 1, i.due_date, i.pk))[:25]
+    portal_base = request.build_absolute_uri('/').rstrip('/')
+
+    def _fee_wa_link(student_obj, amount_val, due_dt=None):
+        if not student_obj.phone:
+            return ''
+        try:
+            pay_url = f'{portal_base}/pay/{request.tenant.slug}/student/{student_obj.pk}/'
+            due_str = f' (due {due_dt.strftime("%d %b %Y")})' if due_dt else ''
+            msg = f'Hi {student_obj.name}, gentle fee reminder from {request.tenant.name}: ₹{amount_val:.2f} pending{due_str}. View & pay here: {pay_url}'
+            return click_to_chat(student_obj.phone, msg)
+        except ValidationError:
+            return ''
+
+    for inv in due_invoices:
+        inv.whatsapp_url = _fee_wa_link(inv.student, inv.balance, inv.due_date)
 
     state = request.GET.get('state', '')
     batch_id = request.GET.get('batch', '')
@@ -1165,6 +1207,7 @@ def fees(request):
             person.fee_paid = st['paid']
             person.fee_pending = st['pending']
             person.next_unpaid_id = st['next_unpaid_id']
+            person.whatsapp_url = _fee_wa_link(person, st['pending']) if st['pending'] > 0 else ''
             if st['billed'] == 0:
                 person.fee_status = 'No bills'
             elif st['pending'] == 0:
@@ -1175,12 +1218,18 @@ def fees(request):
                 person.fee_status = 'Part paid'
             else:
                 person.fee_status = 'Pending'
+    active_tab = request.GET.get('tab', '')
+    if q or state or batch_id or request.GET.get('page'):
+        active_tab = 'ledger'
+    elif active_tab not in ('due', 'batches', 'ledger', 'controls'):
+        active_tab = 'due' if due_total_count else 'batches'
     return render(request, 'core/fees.html', {
         'title': 'Fees & payments',
         'rows': invoices, 'q': q, 'state': state, 'batch_id': batch_id, 'batches_list': batches_list,
         'states': ['Open', 'Part paid', 'Pending confirmation', 'Overdue', 'Paid', 'Waived'],
         'student_query': student_query, 'students': students,
-        'due_invoices': due_invoices, 'due_total_count': due_total_count, 'show_due': show_due,
+        'due_invoices': due_invoices, 'due_total_count': due_total_count, 'show_due': True,
+        'active_tab': active_tab,
         'show_ledger': show_ledger, 'ledger_page': ledger_page, 'total_invoice_count': len(all_invoices),
         'total_billed': total_billed, 'total_collected': total_collected, 'total_pending': total_pending,
         'overdue_count': len(overdue_invoices), 'overdue_amount': overdue_amount,

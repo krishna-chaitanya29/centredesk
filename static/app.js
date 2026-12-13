@@ -623,3 +623,55 @@ if (photoStatusBox) {
     }
   });
 }
+
+const feeTabsShell = document.querySelector('[data-fee-tabs]');
+if (feeTabsShell) {
+  const tabBtns = feeTabsShell.querySelectorAll('[data-fee-tab]');
+  const tabPanels = feeTabsShell.querySelectorAll('[data-fee-panel]');
+  const activateTab = name => {
+    tabBtns.forEach(btn => {
+      const active = btn.dataset.feeTab === name;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    tabPanels.forEach(panel => {
+      panel.hidden = panel.dataset.feePanel !== name;
+    });
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', name);
+    window.history.replaceState({}, '', url);
+  };
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => activateTab(btn.dataset.feeTab));
+  });
+}
+
+const qcModal = document.getElementById('quick-collect-modal');
+if (qcModal) {
+  const qcInvoiceId = document.getElementById('qc-invoice-id');
+  const qcIdemKey = document.getElementById('qc-idem-key');
+  const qcSubtitle = document.getElementById('qc-subtitle');
+  const qcAmount = document.getElementById('qc-amount');
+  const qcRef = document.getElementById('qc-ref');
+  const qcFullLink = document.getElementById('qc-full-link');
+  const qcClose = document.getElementById('qc-close-btn');
+
+  document.addEventListener('click', e => {
+    const trigger = e.target.closest('[data-quick-collect]');
+    if (!trigger) return;
+    if (qcInvoiceId) qcInvoiceId.value = trigger.dataset.invoiceId || '';
+    if (qcIdemKey) qcIdemKey.value = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+    if (qcSubtitle) qcSubtitle.textContent = `${trigger.dataset.studentName || ''} · ${trigger.dataset.invoiceNumber || ''}`;
+    if (qcAmount) {
+      qcAmount.value = trigger.dataset.balance || '';
+      qcAmount.max = trigger.dataset.balance || '';
+    }
+    if (qcRef) qcRef.value = '';
+    if (qcFullLink) qcFullLink.href = trigger.dataset.fullUrl || '#';
+    if (typeof qcModal.showModal === 'function') qcModal.showModal();
+  });
+  qcClose?.addEventListener('click', () => qcModal.close());
+  qcModal.addEventListener('click', e => {
+    if (e.target === qcModal) qcModal.close();
+  });
+}

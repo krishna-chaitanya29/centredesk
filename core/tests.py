@@ -1122,8 +1122,20 @@ class AppTests(TestCase):
         search_resp = self.client.get(self.url('fees'), {'student': 'Alice'})
         self.assertContains(search_resp, self.url('invoice', pk=self.invoice.pk))
         self.assertContains(search_resp, self.invoice.number)
-        due_resp = self.client.get(self.url('fees'), {'show_due': '1'})
+        due_resp = self.client.get(self.url('fees'))
         self.assertContains(due_resp, 'Due &amp; overdue queue (2)')
+        self.assertContains(due_resp, 'https://wa.me/919876543210?text=')
+        qc_res = self.client.post(self.url('fees'), {
+            'action': 'quick_collect',
+            'invoice_id': str(inv2.pk),
+            'method': 'cash',
+            'amount': '500.00',
+            'reference': 'DESK-1',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        self.assertRedirects(qc_res, self.url('fees'))
+        inv2.refresh_from_db()
+        self.assertEqual(inv2.balance, Decimal('0'))
         filtered = self.client.get(self.url('fees'), {'batch': str(self.batch.pk)})
         self.assertEqual([i.pk for i in filtered.context['rows']], [self.invoice.pk])
         self.assertNotIn(inv2.pk, [i.pk for i in filtered.context['rows']])

@@ -3716,3 +3716,75 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
   .panel, .stat, .app-tile, .compact-record, .notice, details[open] > :not(summary) { animation: none !important; }
   .button, .app-tile, .stat, .compact-record, .attention-pill, .mobile-bottom-nav a { transition: none !important; }
 }
+
+/* Redesigned Fees & Payments Desk */
+.fee-kpi-trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fee-tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.fee-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-weight: 650;
+  font-size: .88rem;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy), transform var(--dur-fast) var(--ease-snappy);
+}
+.fee-tab-btn:hover { background: var(--surface); color: var(--ink); }
+.fee-tab-btn.is-active { background: var(--surface); color: var(--teal); box-shadow: var(--shadow-sm); }
+.fee-tab-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  font-size: .74rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.fee-tab-btn.is-active .fee-tab-count { background: var(--mint); color: var(--mint-ink); }
+.fee-batch-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.batch-strip-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  text-decoration: none;
+  transition: transform var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) var(--ease-snappy), box-shadow var(--dur-fast) var(--ease-snappy);
+}
+.batch-strip-card:hover { transform: translateY(-2px); border-color: var(--teal); box-shadow: var(--shadow-sm); text-decoration: none; }
+.batch-strip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.batch-strip-meta { display: flex; justify-content: space-between; gap: 8px; font-size: .78rem; color: var(--muted); flex-wrap: wrap; }
+.quick-collect-dialog {
+  width: min(440px, calc(100vw - 24px));
+  padding: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+.quick-collect-dialog::backdrop { background: rgba(15, 23, 42, .55); backdrop-filter: blur(2px); }
+.quick-collect-form { display: grid; gap: 14px; }
+.qc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.qc-head h2 { margin: 0; font-size: 1.15rem; }
+.qc-head p { margin: 2px 0 0; font-size: .85rem; }
+@media (max-width: 760px) {
+  .fee-kpi-trio { grid-template-columns: 1fr; }
+  .fee-tab-btn { flex: 1 1 calc(50% - 6px); justify-content: center; padding: 8px 10px; }
+}
