@@ -480,7 +480,8 @@ def signup(request):
         login(request, user)
         messages.success(request, f'Welcome to CentreDesk! Your {days}-day free workspace for {tenant.name} is ready.')
         return redirect('centre_home', slug=tenant.slug)
-    return render(request, 'core/form.html', {'form': form, 'title': site.offer_title, 'subtitle': site.offer_subtitle, 'submit_label': 'Create free workspace'})
+    subtitle = f'Create a new institute workspace under your signed-in account ({request.user.username}).' if request.user.is_authenticated else site.offer_subtitle
+    return render(request, 'core/form.html', {'form': form, 'title': site.offer_title, 'subtitle': subtitle, 'submit_label': 'Create free workspace'})
 
 @tenant_view()
 def centre_root(request):
@@ -2216,8 +2217,8 @@ def whatsapp_center(request):
         draft_form = AnnouncementDraftForm(request.POST, tenant=request.tenant)
         if not request.tenant.subscription.writable:
             draft_form.add_error(None, 'This centre is read-only. Ask the owner to renew before preparing messages.')
-        elif not connection or not connection.enabled:
-            draft_form.add_error(None, 'Ask the owner to enable this centre’s WhatsApp number first.')
+        elif request.POST.get('send_official') == '1' and (not connection or not connection.has_official_api):
+            draft_form.add_error(None, 'Configure Official WhatsApp Cloud API settings above first.')
         elif draft_form.is_valid():
             person = draft_form.cleaned_data['person']
             draft_text = draft_form.cleaned_data['message'].strip()
@@ -2236,8 +2237,6 @@ def whatsapp_center(request):
         campaign_form = WhatsAppCampaignForm(request.POST, tenant=request.tenant)
         if not request.tenant.subscription.writable:
             campaign_form.add_error(None, 'This centre is read-only. Ask the owner to renew before preparing messages.')
-        elif not connection or not connection.enabled:
-            campaign_form.add_error(None, 'Ask the owner to enable this centre’s WhatsApp number first.')
         elif campaign_form.is_valid():
             cd = campaign_form.cleaned_data
             mode = cd['mode']
@@ -2285,7 +2284,7 @@ def whatsapp_center(request):
             )
             if not campaign_queue:
                 campaign_form.add_error(None, 'No eligible recipients with a valid phone number matched your selection.')
-            elif connection.has_official_api and request.POST.get('preview_only') != '1':
+            elif connection and connection.has_official_api and request.POST.get('preview_only') != '1':
                 tpl_name = (cd.get('template_name') or '').strip()
                 tpl_lang = (cd.get('template_lang') or '').strip()
                 sent_ok = 0
@@ -2333,7 +2332,7 @@ def whatsapp_center(request):
         'official_summary': official_summary,
         'fee_due_count': fee_due_count,
         'eligible_count': eligible_count,
-        'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable),
+        'can_draft': bool(eligible_count and request.tenant.subscription.writable),
     })
 
 @tenant_view('finance')
@@ -2675,6 +2674,88 @@ def refund_payment_view(request, pk):
 
 @tenant_view('audit')
 def audit_log(request):
-    requested = True
-    rows = AuditEvent.objects.filter(institute=request.tenant).select_related('actor')[:50]
-    return render(request, 'core/audit.html', {'title': 'Activity log', 'requested': requested, 'rows': rows})
+    actor_filter = request.GET.get('actor', '').strip()
+    base_qs = AuditEvent.objects.filter(institute=request.tenant).select_related('actor')
+    actors = sorted({a for a in base_qs.exclude(actor__isnull=True).values_list('actor__username', flat=True).distinct()})
+    if actor_filter:
+        base_qs = base_qs.filter(actor__username=actor_filter)
+    rows = base_qs[:50]
+    return render(request, 'core/audit.html', {
+        'title': 'Activity log',
+        'requested': True,
+        'rows': rows,
+        'actors': actors,
+        'actor_filter': actor_filter,
+    })
+
+@tenant_view('finance')
+def reports_view(request):
+    today = timezone.localdate()
+    try:
+        year = int(request.GET.get('year', today.year))
+        month = int(request.GET.get('month', today.month))
+        if not (1 <= month <= 12):
+            raise ValueError
+    except ValueError:
+        year, month = today.year, today.month
+    start_date = today.replace(year=year, month=month, day=1)
+    if month == 12:
+        end_date = today.replace(year=year + 1, month=1, day=1) - timedelta(days=1)
+    else:
+        end_date = today.replace(year=year, month=month + 1, day=1) - timedelta(days=1)
+
+    invoices = list(Invoice.objects.filter(institute=request.tenant, due_date__range=(start_date, end_date)).prefetch_related('payments'))
+    billed = sum((i.amount for i in invoices if not i.waived), Decimal('0'))
+    payments = list(Payment.objects.filter(institute=request.tenant, status='confirmed', created_at__date__range=(start_date, end_date)))
+    collected = sum((p.amount for p in payments), Decimal('0'))
+    cash_total = sum((p.amount for p in payments if p.method == 'cash'), Decimal('0'))
+    online_total = collected - cash_total
+    pending = sum((i.balance for i in invoices), Decimal('0'))
+
+    att_qs = Attendance.objects.filter(institute=request.tenant, date__range=(start_date, end_date))
+    att_total = att_qs.count()
+    att_present = att_qs.filter(status__in=('present', 'late')).count()
+    att_absent = att_qs.filter(status='absent').count()
+    att_pct = round(att_present * 100 / att_total) if att_total else 0
+
+    batches_summary = []
+    for b in Batch.objects.filter(institute=request.tenant, active=True).prefetch_related('enrollments'):
+        s_ids = [e.student_id for e in b.enrollments.all()]
+        b_att = att_qs.filter(person_id__in=s_ids)
+        b_tot = b_att.count()
+        b_pres = b_att.filter(status__in=('present', 'late')).count()
+        b_pct = round(b_pres * 100 / b_tot) if b_tot else 0
+        b_col = sum((p.amount for p in payments if p.invoice.student_id in s_ids), Decimal('0'))
+        batches_summary.append({'batch': b, 'students': len(s_ids), 'collected': b_col, 'attendance_pct': b_pct})
+
+    if request.GET.get('export') == 'csv':
+        response = HttpResponse(content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="{request.tenant.slug}-report-{year}-{month:02d}.csv"'
+        response.write('\ufeff')
+        w = csv.writer(response)
+        w.writerow(['Monthly Report', request.tenant.name, start_date.strftime('%B %Y')])
+        w.writerow(['Billed (INR)', f'{billed:.2f}', 'Collected (INR)', f'{collected:.2f}', 'Pending (INR)', f'{pending:.2f}'])
+        w.writerow(['Attendance %', f'{att_pct}%', 'Present/Late', att_present, 'Absent', att_absent])
+        w.writerow([])
+        w.writerow(['Batch', 'Students', 'Collected (INR)', 'Attendance %'])
+        for row in batches_summary:
+            w.writerow([row['batch'].name, row['students'], f'{row["collected"]:.2f}', f'{row["attendance_pct"]}%'])
+        return response
+
+    return render(request, 'core/reports.html', {
+        'title': 'Monthly reports',
+        'month_label': start_date.strftime('%B %Y'),
+        'year': year,
+        'month': month,
+        'months': [(m, today.replace(month=m, day=1).strftime('%B')) for m in range(1, 13)],
+        'billed': billed,
+        'collected': collected,
+        'cash_total': cash_total,
+        'online_total': online_total,
+        'pending': pending,
+        'att_total': att_total,
+        'att_present': att_present,
+        'att_absent': att_absent,
+        'att_pct': att_pct,
+        'batches_summary': batches_summary,
+    })

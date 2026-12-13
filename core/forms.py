@@ -326,15 +326,22 @@ class InstituteSettingsForm(forms.ModelForm):
     person_code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Default student code prefix')
     class Meta:
         model = Institute
-        fields = ['name', 'institute_type', 'city', 'admin_name', 'contact_phone', 'address', 'person_code_prefix']
+        fields = ['name', 'institute_type', 'city', 'admin_name', 'contact_phone', 'address', 'person_code_prefix', 'gstin', 'tax_rate']
         labels = {
             'name': 'Institute or coaching centre name',
             'institute_type': 'Institute type',
             'city': 'City',
             'admin_name': 'Owner / admin full name',
             'address': 'Centre address',
+            'gstin': 'GSTIN (optional)',
+            'tax_rate': 'Tax / GST % (optional)',
         }
         widgets = {'address': forms.Textarea(attrs={'rows': 2})}
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['tax_rate'].required = False
+    def clean_tax_rate(self):
+        return self.cleaned_data.get('tax_rate') or 0
     def clean_person_code_prefix(self):
         return self.cleaned_data['person_code_prefix'].upper()
 

@@ -1,0 +1,52 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Monthly reports</h1>
+    <p class="muted">{{ month_label }} · Collection vs. attendance summary</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="?year={{ year }}&amp;month={{ month }}&amp;export=csv">Export CSV</a>
+  </div>
+</div>
+
+<form method="get" class="filters">
+  <div class="field">
+    <label for="rep-month">Month</label>
+    <select id="rep-month" name="month">
+      {% for m_val, m_name in months %}<option value="{{ m_val }}" {% if month == m_val %}selected{% endif %}>{{ m_name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="rep-year">Year</label>
+    <input id="rep-year" type="number" name="year" value="{{ year }}" min="2020" max="2035">
+  </div>
+  <button class="button secondary">Apply</button>
+</form>
+
+<section class="stats fee-kpi-trio">
+  <div class="stat accent"><span>Collected ({{ month_label }})</span><strong><em>₹</em>{{ collected|floatformat:0 }}</strong><small>Cash ₹{{ cash_total|floatformat:0 }} · Online ₹{{ online_total|floatformat:0 }}</small></div>
+  <div class="stat"><span>Billed / Pending</span><strong><em>₹</em>{{ billed|floatformat:0 }}</strong><small>Pending ₹{{ pending|floatformat:0 }}</small></div>
+  <div class="stat {% if att_pct == 0 and att_total == 0 %}warning{% endif %}"><span>Attendance rate</span><strong>{{ att_pct }}<em>%</em></strong><small>{{ att_present }} present · {{ att_absent }} absent ({{ att_total }} marked)</small></div>
+</section>
+
+<section class="panel spaced">
+  <div class="section-heading"><h2>Batch breakdown</h2><span class="muted">Collections and attendance for {{ month_label }}</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Batch</th><th>Students</th><th class="num">Collected</th><th class="num">Attendance %</th></tr></thead>
+      <tbody>
+        {% for row in batches_summary %}
+        <tr>
+          <td><a href="{% url 'batch_detail' tenant.slug row.batch.slug %}"><strong>{{ row.batch.name }}</strong></a><small>{{ row.batch.course }}</small></td>
+          <td>{{ row.students }}</td>
+          <td class="num"><strong>₹{{ row.collected|floatformat:0 }}</strong></td>
+          <td class="num"><span class="badge {% if row.attendance_pct >= 75 %}success{% else %}warning{% endif %}">{{ row.attendance_pct }}%</span></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="empty">No active batches found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

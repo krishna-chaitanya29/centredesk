@@ -24,6 +24,8 @@ class Institute(models.Model):
     admin_name = models.CharField(max_length=120, blank=True, default='')
     contact_phone = models.CharField(max_length=24, blank=True, default='')
     address = models.CharField(max_length=300, blank=True, default='')
+    gstin = models.CharField(max_length=20, blank=True, default='')
+    tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), validators=[MinValueValidator(Decimal('0.00'))])
     require_admin_payment_confirmation = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return self.name

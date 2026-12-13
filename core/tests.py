@@ -2079,3 +2079,30 @@ class QaAuditRegressionTests(TestCase):
         exp_res = self.client.get(reverse('batch_export', kwargs={'slug': self.t.slug, 'batch_slug': batch.slug}))
         self.assertEqual(exp_res.status_code, 200)
         self.assertIn('NEET Term Batch', exp_res.content.decode('utf-8-sig'))
+
+        # 5. Zero-setup WhatsApp queue, Activity actor filter, Monthly reports & Subscription SLA
+        wa_zero = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+            'action': 'campaign',
+            'mode': 'all',
+            'message': 'Zero setup hello {name}',
+        })
+        self.assertEqual(wa_zero.status_code, 200)
+        self.assertContains(wa_zero, 'Recipient queue')
+
+        act_res = self.client.get(reverse('audit', kwargs={'slug': self.t.slug}), {'actor': self.owner.username})
+        self.assertEqual(act_res.status_code, 200)
+
+        rep_res = self.client.get(reverse('reports', kwargs={'slug': self.t.slug}))
+        self.assertContains(rep_res, 'Monthly reports')
+        rep_csv = self.client.get(reverse('reports', kwargs={'slug': self.t.slug}), {'export': 'csv'})
+        self.assertEqual(rep_csv.status_code, 200)
+        self.assertIn('Monthly Report', rep_csv.content.decode('utf-8-sig'))
+
+        sub_sla = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
+        self.assertContains(sub_sla, 'Verified within 2 hours')
+
+        # 6. Teacher cannot access Monthly reports (finance permission)
+        t_user = User.objects.create_user('qa_teacher_rep', 't@example.com', 'Pass1234!')
+        Membership.objects.create(user=t_user, institute=self.t, role='teacher')
+        self.client.force_login(t_user)
+        self.assertEqual(self.client.get(reverse('reports', kwargs={'slug': self.t.slug})).status_code, 403)

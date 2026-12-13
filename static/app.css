@@ -3787,4 +3787,7 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
 @media (max-width: 760px) {
   .fee-kpi-trio { grid-template-columns: 1fr; }
   .fee-tab-btn { flex: 1 1 calc(50% - 6px); justify-content: center; padding: 8px 10px; }
+  .attendance-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; }
+  .attendance-buttons button, .attendance-buttons label { min-height: 44px; }
 }
+.checkbox-field label, .batch-tab, .attendance-batch-chips a { min-height: 44px; display: inline-flex; align-items: center; }

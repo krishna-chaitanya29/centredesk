@@ -38,7 +38,7 @@
   <section class="panel" id="self-serve-checkout" data-qr-base="{% url 'subscription_upi_qr' tenant.slug %}">
     {{ plan_prices|json_script:"sub-plan-prices" }}
     <h2>Self-serve UPI checkout</h2>
-    <p class="muted">Scan the UPI QR (or pay to <code>{{ upi_id }}</code>) and enter your 12-digit UTR reference to submit your renewal or upgrade.</p>
+    <p class="muted">Scan the UPI QR (or pay to <code>{{ upi_id }}</code>) and enter your 12-digit UTR reference to submit your renewal or upgrade. <strong>Verified within 2 hours.</strong></p>
     <div class="sub-checkout-qr">
       <img id="sub-upi-qr-img" src="{% url 'subscription_upi_qr' tenant.slug %}?plan={{ sub.plan }}&amp;cycle=monthly" alt="CentreDesk subscription UPI QR" width="150" height="150">
       <div>

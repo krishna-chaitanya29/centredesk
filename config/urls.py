@@ -55,6 +55,7 @@ urlpatterns = [
     path('i/<slug:slug>/attendance/history/', views.attendance_history, name='attendance_history'),
     path('i/<slug:slug>/whatsapp/', views.whatsapp_center, name='whatsapp_center'),
     path('i/<slug:slug>/fees/', views.fees, name='fees'),
+    path('i/<slug:slug>/reports/', views.reports_view, name='reports'),
     path('i/<slug:slug>/fees/batch/<int:pk>/', views.batch_fees, name='batch_fees'),
     path('i/<slug:slug>/fees/confirmation-mode/', views.toggle_admin_confirmation, name='toggle_admin_confirmation'),
     path('i/<slug:slug>/fees/student/<int:pk>/', views.student_fees, name='student_fees'),
