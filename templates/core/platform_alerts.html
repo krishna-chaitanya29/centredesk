@@ -2,14 +2,29 @@
 <div class="page-heading">
   <div>
     <h1>Broadcast alerts</h1>
-    <p class="muted">Show important announcements or maintenance notices to all CentreDesk users or only selected institutes.</p>
+    <p class="muted">Publish system notices, billing reminders, or maintenance banners to all CentreDesk institutes or selected centres.</p>
   </div>
-  <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
+  </div>
 </div>
+
+<section class="stats" aria-label="Alert summary">
+  <div class="stat accent"><span>Active alerts</span><strong>{{ active_alerts_count }}</strong><small>Currently visible to users</small></div>
+  <div class="stat"><span>Paused alerts</span><strong>{{ paused_alerts_count }}</strong><small>Hidden without deleting</small></div>
+  <div class="stat"><span>Global broadcasts</span><strong>{{ global_alerts_count }}</strong><small>Shown to every institute</small></div>
+  <div class="stat"><span>Targeted notices</span><strong>{{ targeted_alerts_count }}</strong><small>Scoped to selected centres</small></div>
+</section>
 
 <div class="dashboard-grid">
   <section class="panel platform-provision-panel">
-    <h2>Create new alert</h2>
+    <div class="panel-heading">
+      <div>
+        <h2>Create broadcast alert</h2>
+        <p class="muted">Choose severity level, message, and target institutes.</p>
+      </div>
+      <span class="fee-chip info">Live banner</span>
+    </div>
     <form method="post" class="stack-form">
       {% csrf_token %}
       <input type="hidden" name="action" value="create">
@@ -19,25 +34,48 @@
   </section>
 
   <section class="panel platform-activity-panel">
-    <h2>Existing alerts ({{ alerts|length }})</h2>
-    <div class="compact-records" style="display:grid;gap:10px;">
+    <div class="panel-heading">
+      <div>
+        <h2>Broadcast history ({{ alerts|length }})</h2>
+        <p class="muted">Pause, reactivate, or remove published alerts anytime.</p>
+      </div>
+    </div>
+    <div class="compact-records" style="display:grid;gap:12px;">
       {% for a in alerts %}
       <article class="compact-record">
         <div class="compact-record-heading">
           <div>
             <strong>{{ a.title }}</strong>
-            <small>{{ a.get_level_display }} · {% if a.target_all %}All institutes{% else %}Selected: {% for i in a.target_institutes.all %}{{ i.name }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}{% endif %}</small>
+            <div class="fee-chip-row" style="margin-top:6px;">
+              <span class="fee-chip {% if a.level == 'danger' or a.level == 'error' %}danger{% elif a.level == 'warning' %}warning{% elif a.level == 'success' %}success{% else %}info{% endif %}">{{ a.get_level_display }}</span>
+              <span class="fee-chip {% if a.active %}success{% else %}neutral{% endif %}">{% if a.active %}Active{% else %}Paused{% endif %}</span>
+              {% if a.target_all %}
+                <span class="fee-chip info">All institutes</span>
+              {% else %}
+                {% for i in a.target_institutes.all %}
+                  <span class="fee-chip neutral">{{ i.name }}</span>
+                {% empty %}
+                  <span class="fee-chip warning">No target selected</span>
+                {% endfor %}
+              {% endif %}
+            </div>
           </div>
-          <span class="badge {% if a.active %}success{% else %}neutral{% endif %}">{% if a.active %}Active{% else %}Paused{% endif %}</span>
+          <small class="muted">{{ a.created_at|date:'d M Y, H:i' }}</small>
         </div>
-        <p class="compact-record-meta">{{ a.message }}</p>
-        <div class="actions">
-          <form method="post">{% csrf_token %}<input type="hidden" name="action" value="toggle"><input type="hidden" name="alert_id" value="{{ a.pk }}"><button class="button secondary">{% if a.active %}Pause{% else %}Activate{% endif %}</button></form>
-          <form method="post" data-confirm="Delete this alert?">{% csrf_token %}<input type="hidden" name="action" value="delete"><input type="hidden" name="alert_id" value="{{ a.pk }}"><button class="text-button danger">Delete</button></form>
+        <p class="compact-record-meta" style="margin:10px 0 12px;">{{ a.message }}</p>
+        <div class="actions" style="justify-content:space-between;align-items:center;">
+          <small class="muted">{% if a.created_by %}By {{ a.created_by.username }}{% else %}System{% endif %}</small>
+          <div class="actions">
+            <form method="post">{% csrf_token %}<input type="hidden" name="action" value="toggle"><input type="hidden" name="alert_id" value="{{ a.pk }}"><button class="button secondary">{% if a.active %}Pause{% else %}Activate{% endif %}</button></form>
+            <form method="post" data-confirm="Delete this alert?">{% csrf_token %}<input type="hidden" name="action" value="delete"><input type="hidden" name="alert_id" value="{{ a.pk }}"><button class="text-button danger">Delete</button></form>
+          </div>
         </div>
       </article>
       {% empty %}
-      <p class="muted">No alerts created yet.</p>
+      <div class="empty-state-box">
+        <strong>No broadcast alerts yet</strong>
+        <p class="muted">Use the form on the left to publish your first announcement.</p>
+      </div>
       {% endfor %}
     </div>
   </section>

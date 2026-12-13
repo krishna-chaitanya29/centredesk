@@ -1,23 +1,49 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
   <div>
-    <h1>Official landing page</h1>
-    <p class="muted">Control the public CentreDesk homepage (<code>/</code>), product demo video URL, and free trial offer days.</p>
+    <h1>Official landing page &amp; UPI settings</h1>
+    <p class="muted">Control the public CentreDesk homepage (<code>/</code>), product demo video URL, free trial offer days, and operator UPI ID.</p>
   </div>
   <div class="actions">
     <a class="button secondary" href="{% url 'home' %}" target="_blank" rel="noopener noreferrer">View live site ↗</a>
-    <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+    <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
   </div>
 </div>
 
-<section class="panel platform-editor-panel">
-  <form method="post" class="stack-form">
-    {% csrf_token %}
-    {% include 'core/form_fields.html' %}
-    <div class="form-footer">
-      <span class="muted">{% if site.updated_at %}Last updated {{ site.updated_at|date:'d M Y, H:i' }}{% if site.updated_by %} by {{ site.updated_by.username }}{% endif %}{% else %}Using default shipped copy{% endif %}</span>
-      <button class="button">Publish official site changes</button>
+<div class="platform-editor-grid">
+  <section class="panel platform-editor-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Site configuration</h2>
+        <p class="muted">Saved values update the public landing page and self-serve checkout immediately.</p>
+      </div>
+      {% if site.updated_at %}<span class="fee-chip success">Customized</span>{% else %}<span class="fee-chip neutral">Default copy</span>{% endif %}
     </div>
-  </form>
-</section>
+    <form method="post" class="stack-form">
+      {% csrf_token %}
+      {% include 'core/form_fields.html' %}
+      <div class="form-footer">
+        <span class="muted">{% if site.updated_at %}Last updated {{ site.updated_at|date:'d M Y, H:i' }}{% if site.updated_by %} by {{ site.updated_by.username }}{% endif %}{% else %}Using default shipped copy{% endif %}</span>
+        <button class="button">Publish official site changes</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="panel platform-editor-help">
+    <h2>Quick checklist</h2>
+    <div class="fee-chip-row" style="margin-bottom:12px;">
+      <span class="fee-chip info">Public /</span>
+      <span class="fee-chip success">Instant publish</span>
+    </div>
+    <p class="muted">Changes made here immediately reflect on the public landing page and subscription checkout QR.</p>
+    <ul class="muted" style="padding-left:18px;display:grid;gap:8px;">
+      <li>Verify the demo video URL loads cleanly on mobile and desktop.</li>
+      <li>Keep the free trial offer days aligned with your onboarding messaging.</li>
+      <li>Double-check the operator UPI ID before enabling self-serve checkout.</li>
+    </ul>
+    <div class="actions" style="margin-top:14px;">
+      <a class="button secondary full" href="{% url 'platform_pages' %}">Manage policy pages</a>
+    </div>
+  </aside>
+</div>
 {% endblock %}

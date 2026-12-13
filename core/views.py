@@ -239,7 +239,19 @@ def platform_alerts(request):
             messages.success(request, 'Alert deleted.')
             return redirect('platform_alerts')
     alerts = list(PlatformAlert.objects.prefetch_related('target_institutes').select_related('created_by'))
-    return render(request, 'core/platform_alerts.html', {'title': 'Broadcast alerts', 'form': form, 'alerts': alerts})
+    active_alerts_count = sum(1 for a in alerts if a.active)
+    paused_alerts_count = len(alerts) - active_alerts_count
+    global_alerts_count = sum(1 for a in alerts if a.target_all)
+    targeted_alerts_count = len(alerts) - global_alerts_count
+    return render(request, 'core/platform_alerts.html', {
+        'title': 'Broadcast alerts',
+        'form': form,
+        'alerts': alerts,
+        'active_alerts_count': active_alerts_count,
+        'paused_alerts_count': paused_alerts_count,
+        'global_alerts_count': global_alerts_count,
+        'targeted_alerts_count': targeted_alerts_count,
+    })
 
 @login_required(login_url='/platform/login/')
 def platform_pricing(request):
@@ -286,10 +298,16 @@ def platform_pricing(request):
             return redirect('platform_pricing')
     plan_forms = [(obj, PlatformPlanConfigForm(instance=obj, prefix=obj.code)) for obj in plans_qs]
     orders = list(SubscriptionOrder.objects.select_related('institute', 'created_by')[:50])
+    pending_orders_count = sum(1 for o in orders if o.status == 'pending_verification')
+    paid_orders_count = sum(1 for o in orders if o.status == 'paid')
+    active_plans_count = sum(1 for p in plans_qs if p.is_active)
     return render(request, 'core/platform_pricing.html', {
         'title': 'Platform plans & pricing',
         'plan_forms': plan_forms,
         'orders': orders,
+        'pending_orders_count': pending_orders_count,
+        'paid_orders_count': paid_orders_count,
+        'active_plans_count': active_plans_count,
     })
 
 def home(request):

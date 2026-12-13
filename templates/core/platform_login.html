@@ -1,7 +1,12 @@
 {% extends 'base.html' %}{% block content %}
-<div class="auth-card panel"><h1>Super-admin sign in</h1>
+<div class="auth-card panel">
+  <div class="fee-chip-row" style="margin-bottom:10px;">
+    <span class="fee-chip info">Platform Operator</span>
+    <span class="fee-chip neutral">Restricted access</span>
+  </div>
+  <h1>Super-admin sign in</h1>
   <p class="muted">Dedicated sign-in for the CentreDesk service operator. Institute staff should use the standard <a href="{% url 'login' %}">workspace login</a>.</p>
-  <form method="post">
+  <form method="post" class="stack-form">
     {% csrf_token %}
     {% include 'core/form_fields.html' %}
     <button class="button full">Sign in to Platform</button>

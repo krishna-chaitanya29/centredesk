@@ -31,22 +31,41 @@
 
 <section class="panel spaced">
   <div class="section-heading"><h2>Batch breakdown</h2><span class="muted">Collections and attendance for {{ month_label }}</span></div>
-  <div class="table-wrap">
+  <div class="table-wrap platform-institutes-table">
     <table>
       <thead><tr><th>Batch</th><th>Students</th><th class="num">Collected</th><th class="num">Attendance %</th></tr></thead>
       <tbody>
         {% for row in batches_summary %}
         <tr>
           <td><a href="{% url 'batch_detail' tenant.slug row.batch.slug %}"><strong>{{ row.batch.name }}</strong></a><small>{{ row.batch.course }}</small></td>
-          <td>{{ row.students }}</td>
+          <td><span class="fee-chip neutral">{{ row.students }} students</span></td>
           <td class="num"><strong>₹{{ row.collected|floatformat:0 }}</strong></td>
-          <td class="num"><span class="badge {% if row.attendance_pct >= 75 %}success{% else %}warning{% endif %}">{{ row.attendance_pct }}%</span></td>
+          <td class="num"><span class="fee-chip {% if row.attendance_pct >= 75 %}success{% else %}warning{% endif %}">{{ row.attendance_pct }}%</span></td>
         </tr>
         {% empty %}
         <tr><td colspan="4" class="empty">No active batches found.</td></tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="platform-institutes-mobile" aria-label="Batch breakdown">
+    {% for row in batches_summary %}
+    <article class="platform-institute-card">
+      <div class="platform-institute-head">
+        <div>
+          <strong><a href="{% url 'batch_detail' tenant.slug row.batch.slug %}">{{ row.batch.name }}</a></strong>
+          <small>{{ row.batch.course|default:'Batch' }}</small>
+        </div>
+        <span class="fee-chip {% if row.attendance_pct >= 75 %}success{% else %}warning{% endif %}">{{ row.attendance_pct }}% att.</span>
+      </div>
+      <div class="fee-chip-row">
+        <span class="fee-chip neutral">{{ row.students }} students</span>
+        <span class="fee-chip info">Collected ₹{{ row.collected|floatformat:0 }}</span>
+      </div>
+    </article>
+    {% empty %}
+    <p class="muted">No active batches found.</p>
+    {% endfor %}
   </div>
 </section>
 {% endblock %}

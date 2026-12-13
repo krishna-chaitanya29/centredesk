@@ -1,5 +1,14 @@
 {% extends 'base.html' %}{% block content %}
-<div class="page-heading"><div><h1>Activity log</h1><p class="muted">Review recent changes when you need to investigate a record.</p></div></div>
+<div class="page-heading">
+  <div>
+    <h1>Activity log</h1>
+    <p class="muted">Review recent changes when you need to audit a record or fee collection.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'centre_home' tenant.slug %}">← Home</a>
+  </div>
+</div>
+
 <form method="get" class="filters">
   <div class="field">
     <label for="actor">Filter by actor</label>
@@ -10,7 +19,46 @@
   </div>
   {% if actor_filter %}<a class="button secondary" href="{% url 'audit' tenant.slug %}">Clear filter</a>{% endif %}
 </form>
-<div class="activity-toolbar"><p class="muted">Showing {{ rows|length }} recent recorded change(s).</p></div>
-<div class="table-wrap audit-table"><table><thead><tr><th>Time · IST</th><th>Actor</th><th>Action</th><th>Record</th></tr></thead><tbody>{% for e in rows %}<tr><td>{{ e.created_at|date:'d M Y H:i' }}</td><td>{{ e.actor.username|default:'System' }}</td><td>{{ e.action|capfirst }}</td><td>{{ e.object_type }} #{{ e.object_id }}</td></tr>{% empty %}<tr><td colspan="4" class="empty">No recorded activity yet.</td></tr>{% endfor %}</tbody></table></div>
-<div class="compact-records audit-mobile" aria-label="Activity log">{% for e in rows %}<article class="compact-record"><div class="compact-record-heading"><div><strong>{{ e.action|capfirst }}</strong><small>{{ e.actor.username|default:'System' }} · {{ e.object_type }} #{{ e.object_id }}</small></div><time>{{ e.created_at|date:'d M Y H:i' }}</time></div></article>{% empty %}<p class="empty">No recorded activity yet.</p>{% endfor %}</div>
+
+<div class="activity-toolbar">
+  <p class="muted">Showing {{ rows|length }} recent recorded change(s).</p>
+  {% if actor_filter %}<span class="fee-chip info">Filtered by {{ actor_filter }}</span>{% endif %}
+</div>
+
+<div class="table-wrap audit-table">
+  <table>
+    <thead><tr><th>Time · IST</th><th>Actor</th><th>Action</th><th>Record</th></tr></thead>
+    <tbody>
+      {% for e in rows %}
+      <tr>
+        <td>{{ e.created_at|date:'d M Y H:i' }}</td>
+        <td><span class="fee-chip neutral">{{ e.actor.username|default:'System' }}</span></td>
+        <td><span class="fee-chip info">{{ e.action|capfirst }}</span></td>
+        <td><code>{{ e.object_type }} #{{ e.object_id }}</code></td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="4" class="empty">No recorded activity yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="compact-records audit-mobile" aria-label="Activity log">
+  {% for e in rows %}
+  <article class="compact-record">
+    <div class="compact-record-heading">
+      <div>
+        <strong>{{ e.action|capfirst }}</strong>
+        <div class="fee-chip-row" style="margin-top:4px;">
+          <span class="fee-chip neutral">{{ e.actor.username|default:'System' }}</span>
+          <span class="fee-chip info">{{ e.object_type }} #{{ e.object_id }}</span>
+        </div>
+      </div>
+      <time>{{ e.created_at|date:'d M Y H:i' }}</time>
+    </div>
+  </article>
+  {% empty %}
+  <p class="empty">No recorded activity yet.</p>
+  {% endfor %}
+</div>
 {% endblock %}

@@ -1,30 +1,46 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
-  <div><h1>Public pages</h1><p class="muted">Manage the information linked in every CentreDesk footer. Saved changes appear immediately to visitors.</p></div>
-  <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+  <div>
+    <h1>Public pages</h1>
+    <p class="muted">Manage the official landing page and legal/footer pages linked across CentreDesk.</p>
+  </div>
+  <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
 </div>
+
 <section class="platform-page-list" aria-label="Public information pages">
   <article class="platform-page-row">
     <div class="platform-page-identity">
       <strong>Official Landing Page</strong>
-      <small>/ · Hero, demo video, 3-month free offer</small>
+      <small><code>/</code> · Hero, demo video, free trial offer &amp; operator UPI ID</small>
     </div>
     <div class="platform-page-state">
-      <span class="badge success">Superadmin controlled</span>
-      <small>Controls public homepage copy, demo video URL &amp; free trial days</small>
+      <span class="fee-chip success">Superadmin controlled</span>
+      <small>Controls public homepage copy, demo video URL &amp; trial days</small>
     </div>
-    <div class="actions"><a class="button" href="{% url 'platform_site_edit' %}">Edit official site</a><a href="{% url 'home' %}" target="_blank" rel="noopener noreferrer">View live ↗</a></div>
+    <div class="actions">
+      <a class="button" href="{% url 'platform_site_edit' %}">Edit official site</a>
+      <a class="button secondary" href="{% url 'home' %}" target="_blank" rel="noopener noreferrer">View live ↗</a>
+    </div>
   </article>
   {% for row in rows %}
   <article class="platform-page-row">
     <div class="platform-page-identity">
       <strong>{{ row.title }}</strong>
-      <small>/{% if row.key == 'terms' %}terms{% elif row.key == 'privacy' %}privacy{% elif row.key == 'shipping' %}shipping{% elif row.key == 'refunds' %}refunds{% else %}contact{% endif %}/</small>
+      <small><code>/{% if row.key == 'terms' %}terms{% elif row.key == 'privacy' %}privacy{% elif row.key == 'shipping' %}shipping{% elif row.key == 'refunds' %}refunds{% else %}contact{% endif %}/</code></small>
     </div>
     <div class="platform-page-state">
-      {% if row.saved %}<span class="badge success">Customized</span><small>Updated {{ row.saved.updated_at|date:'d M Y, H:i' }}{% if row.saved.updated_by %} by {{ row.saved.updated_by.username }}{% endif %}</small>{% else %}<span class="badge neutral">Default copy</span><small>Using the text shipped with CentreDesk</small>{% endif %}
+      {% if row.saved %}
+        <span class="fee-chip success">Customized</span>
+        <small>Updated {{ row.saved.updated_at|date:'d M Y, H:i' }}{% if row.saved.updated_by %} by {{ row.saved.updated_by.username }}{% endif %}</small>
+      {% else %}
+        <span class="fee-chip neutral">Default copy</span>
+        <small>Using shipped CentreDesk text</small>
+      {% endif %}
     </div>
-    <div class="actions"><a class="button secondary" href="{% url 'platform_page_edit' row.key %}">Edit page</a><a href="{% url row.key %}" target="_blank" rel="noopener noreferrer">View live ↗</a></div>
+    <div class="actions">
+      <a class="button secondary" href="{% url 'platform_page_edit' row.key %}">Edit page</a>
+      <a class="button secondary" href="{% url row.key %}" target="_blank" rel="noopener noreferrer">View live ↗</a>
+    </div>
   </article>
   {% endfor %}
 </section>

@@ -1,11 +1,18 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
-  <div><h1>{{ invoice.number }}</h1>
+  <div>
+    <h1>{{ invoice.number }}</h1>
     <p class="muted"><a href="{% url 'student_fees' tenant.slug invoice.student.pk %}">{{ invoice.student.name }} · {{ invoice.student.code }} — view full fee account</a></p>
+    <div class="fee-chip-row" style="margin-top:8px;">
+      <span class="fee-chip {% if invoice.state == 'Overdue' %}danger{% elif invoice.state == 'Pending confirmation' %}warning{% elif invoice.state == 'Paid' %}success{% else %}info{% endif %}">{{ invoice.state }}</span>
+      <span class="fee-chip neutral">Due {{ invoice.due_date|date:'d M Y' }}</span>
+      <span class="fee-chip {% if invoice.available_balance > 0 %}warning{% else %}success{% endif %}">Balance ₹{{ invoice.available_balance|floatformat:0 }}</span>
+      {% if invoice.paid > 0 %}<span class="fee-chip success">Paid ₹{{ invoice.paid|floatformat:0 }}</span>{% endif %}
+    </div>
   </div>
   <div class="actions">
     {% if whatsapp_reminder_url %}<a class="button secondary" href="{{ whatsapp_reminder_url }}" target="_blank" rel="noopener">Remind on WhatsApp</a>{% endif %}
-    <a href="{% url 'fees' tenant.slug %}" class="button secondary">Back to ledger</a>
+    <a href="{% url 'fees' tenant.slug %}" class="button secondary">← Back to ledger</a>
   </div>
 </div>
 

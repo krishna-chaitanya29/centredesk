@@ -3,20 +3,50 @@
   <div>
     <h1>Institute profile</h1>
     <p class="muted">Update your coaching centre’s name, type, city, contact details, and default student code prefix.</p>
+    <div class="fee-chip-row" style="margin-top:8px;">
+      <span class="fee-chip info">Slug: {{ tenant.slug }}</span>
+      <span class="fee-chip neutral">Prefix: {{ tenant.person_code_prefix }}</span>
+      <span class="fee-chip neutral">INR · IST</span>
+    </div>
   </div>
   <div class="actions">
     <a class="button secondary" href="{% url 'academic_years' tenant.slug %}">Academic years &amp; rollover</a>
-    <a class="button secondary" href="{% url 'dashboard' tenant.slug %}">Back to overview</a>
+    <a class="button secondary" href="{% url 'dashboard' tenant.slug %}">← Overview</a>
   </div>
 </div>
 
-<section class="panel form-panel">
-  <form method="post">
-    {% csrf_token %}
-    {% include 'core/form_fields.html' %}
-    <div class="actions">
-      <button class="button">Save profile</button>
+<div class="dashboard-grid">
+  <section class="panel form-panel">
+    <div class="panel-heading">
+      <h2>Centre details</h2>
+      <span class="fee-chip success">Live profile</span>
     </div>
-  </form>
-</section>
+    <form method="post" class="stack-form">
+      {% csrf_token %}
+      {% include 'core/form_fields.html' %}
+      <div class="actions">
+        <button class="button">Save profile</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="panel">
+    <h2>Related configuration</h2>
+    <p class="muted">Quick shortcuts to other centre-level controls.</p>
+    <div class="compact-records" style="display:grid;gap:10px;margin-top:12px;">
+      <a class="compact-record" href="{% url 'academic_years' tenant.slug %}">
+        <strong>Academic years &amp; rollover</strong>
+        <small class="muted">Create sessions (e.g. 2026–27) and promote batches</small>
+      </a>
+      <a class="compact-record" href="{% url 'gateway_settings' tenant.slug %}">
+        <strong>Payment gateway &amp; UPI</strong>
+        <small class="muted">Configure Razorpay, Cashfree, PhonePe, or Direct UPI QR</small>
+      </a>
+      <a class="compact-record" href="{% url 'team' tenant.slug %}">
+        <strong>Team &amp; access</strong>
+        <small class="muted">Manage manager, teacher, and accountant logins</small>
+      </a>
+    </div>
+  </aside>
+</div>
 {% endblock %}

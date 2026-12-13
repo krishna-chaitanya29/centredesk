@@ -2,19 +2,31 @@
 <div class="page-heading">
   <div>
     <h1>Plans &amp; pricing control</h1>
-    <p class="muted">Edit plan names, INR monthly/annual prices, student limits, and feature summaries shown on the landing and subscription pages.</p>
+    <p class="muted">Configure INR monthly/annual pricing, student caps, and approve self-serve UPI subscription orders.</p>
   </div>
   <div class="actions">
-    <a class="button secondary" href="{% url 'platform_site_edit' %}">Site content &amp; UPI ID</a>
-    <a class="button secondary" href="{% url 'platform' %}">Back to platform</a>
+    <a class="button secondary" href="{% url 'platform_site_edit' %}">Site &amp; UPI settings</a>
+    <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
   </div>
 </div>
+
+<section class="stats" aria-label="Pricing summary">
+  <div class="stat"><span>Active plans</span><strong>{{ active_plans_count }}</strong><small>Shown on landing &amp; checkout</small></div>
+  <div class="stat {% if pending_orders_count %}warn{% else %}accent{% endif %}"><span>Pending UTR orders</span><strong>{{ pending_orders_count }}</strong><small>Awaiting operator verification</small></div>
+  <div class="stat accent"><span>Approved orders</span><strong>{{ paid_orders_count }}</strong><small>Recent {{ orders|length }} orders shown</small></div>
+</section>
 
 <div class="card-grid">
   {% for plan_obj, form in plan_forms %}
   <section class="panel">
-    <h2>{{ plan_obj.get_code_display }}</h2>
-    <form method="post">
+    <div class="panel-heading">
+      <h2>{{ plan_obj.get_code_display }}</h2>
+      <div class="fee-chip-row">
+        {% if plan_obj.is_featured %}<span class="fee-chip info">Featured</span>{% endif %}
+        <span class="fee-chip {% if plan_obj.is_active %}success{% else %}neutral{% endif %}">{% if plan_obj.is_active %}Visible{% else %}Hidden{% endif %}</span>
+      </div>
+    </div>
+    <form method="post" class="stack-form">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_plan">
       <input type="hidden" name="code" value="{{ plan_obj.code }}">
@@ -28,8 +40,14 @@
 </div>
 
 <section class="panel spaced">
-  <h2>Self-serve subscription checkout orders</h2>
-  <div class="table-wrap">
+  <div class="panel-heading">
+    <div>
+      <h2>Self-serve subscription checkout orders</h2>
+      <p class="muted">Verify UTR references before activating institute subscriptions.</p>
+    </div>
+    {% if pending_orders_count %}<span class="fee-chip warning">{{ pending_orders_count }} pending review</span>{% endif %}
+  </div>
+  <div class="table-wrap platform-institutes-table">
     <table>
       <thead><tr><th>Order</th><th>Institute</th><th>Plan &amp; Cycle</th><th>Amount</th><th>UTR / Reference</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
@@ -37,10 +55,10 @@
         <tr>
           <td><strong>{{ o.number }}</strong><small>{{ o.created_at|date:'d M Y H:i' }}</small></td>
           <td><a href="{% url 'platform_institute_detail' o.institute.pk %}">{{ o.institute.name }}</a></td>
-          <td>{{ o.get_plan_display }}<small>{{ o.get_billing_cycle_display }}</small></td>
-          <td>₹{{ o.amount_inr }}</td>
+          <td><div class="fee-chip-row"><span class="fee-chip info">{{ o.get_plan_display }}</span><span class="fee-chip neutral">{{ o.get_billing_cycle_display }}</span></div></td>
+          <td><strong>₹{{ o.amount_inr }}</strong></td>
           <td><code>{{ o.utr_reference }}</code></td>
-          <td><span class="badge {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
+          <td><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
           <td>
             {% if o.status == 'pending_verification' %}
             <div class="actions">
@@ -55,6 +73,34 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+
+  <div class="platform-institutes-mobile" aria-label="Checkout orders">
+    {% for o in orders %}
+    <article class="platform-institute-card">
+      <div class="platform-institute-head">
+        <div>
+          <strong><a href="{% url 'platform_institute_detail' o.institute.pk %}">{{ o.institute.name }}</a></strong>
+          <small>{{ o.number }} · {{ o.created_at|date:'d M Y H:i' }}</small>
+        </div>
+        <span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span>
+      </div>
+      <div class="fee-chip-row">
+        <span class="fee-chip info">{{ o.get_plan_display }}</span>
+        <span class="fee-chip neutral">{{ o.get_billing_cycle_display }}</span>
+        <span class="fee-chip success">₹{{ o.amount_inr }}</span>
+      </div>
+      <small class="muted">UTR: <code>{{ o.utr_reference }}</code></small>
+      {% if o.status == 'pending_verification' %}
+      <div class="actions">
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="approve_order"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button">Activate</button></form>
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel_order"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button secondary">Cancel</button></form>
+      </div>
+      {% endif %}
+    </article>
+    {% empty %}
+    <p class="muted">No self-serve checkout orders submitted yet.</p>
+    {% endfor %}
   </div>
 </section>
 {% endblock %}

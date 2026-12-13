@@ -4007,3 +4007,12 @@ body {
 [data-theme="dark"] .stat.danger strong { color: #fca5a5; }
 .form-panel ul:empty::before { content: "None added yet."; display: block; color: var(--muted); font-size: .85rem; padding: 6px 2px; }
 .attendance-view-switch label { display: inline-flex; align-items: center; gap: 8px; }
+
+.empty-state-box {
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  text-align: center;
+  display: grid;
+  gap: 6px;
+}

@@ -1,1 +1,84 @@
-{% extends 'base.html' %}{% block content %}<div class="page-heading"><div><h1>Team & access</h1><p class="muted">Login accounts are separate from student and staff records.</p></div></div><div class="dashboard-grid"><section class="panel team-access-panel"><h2>Workspace access</h2>{% if requested %}<div class="activity-toolbar"><p class="muted">{{ team_count }} team account(s).</p><a class="button secondary" href="{% url 'team' tenant.slug %}">Hide list</a></div>{% for m in rows %}<div class="compact-row"><span><strong>{{ m.user.username }}</strong><small>{{ m.user.email }} · {{ m.get_role_display }}</small></span>{% if m.role != 'owner' %}<form method="post" action="{% url 'revoke_member' tenant.slug m.pk %}" data-confirm="Revoke this user’s access to this institute?">{% csrf_token %}<button class="text-button danger">Revoke</button></form>{% endif %}</div>{% endfor %}{% else %}<section class="activity-prompt"><div><h3>{{ team_count }} team account(s)</h3><p class="muted">Tap to load the list of staff logins and roles.</p></div><a class="button secondary" href="?show=1">Show team members ({{ team_count }})</a></section>{% endif %}<div class="sandbox-box"><h3>Role guide</h3><p><strong>Manager:</strong> records, attendance, finance and activity.</p><p><strong>Teacher:</strong> records visibility and institute-wide attendance.</p><p><strong>Accountant:</strong> records visibility and finance.</p><p><strong>Viewer:</strong> overview, people, batches and schedule.</p><p>Only owners manage access and subscription plans.</p></div></section><section class="panel team-login-panel"><h2>Create a team login</h2><p class="muted">Use a unique username and share the temporary password securely. Existing-account invitations are not supported yet.</p><form method="post">{% csrf_token %}{% include 'core/form_fields.html' %}<button class="button">Create account</button></form></section></div>{% endblock %}
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Team &amp; access</h1>
+    <p class="muted">Login accounts are separate from student and staff records. Assign role-based permissions for your centre.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'centre_home' tenant.slug %}">← Home</a>
+  </div>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel team-access-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Workspace access</h2>
+        <p class="muted">{{ team_count }} team account(s) configured.</p>
+      </div>
+      <span class="fee-chip info">{{ team_count }} member(s)</span>
+    </div>
+
+    {% if requested %}
+      <div class="activity-toolbar">
+        <p class="muted">Showing all workspace logins</p>
+        <a class="button secondary" href="{% url 'team' tenant.slug %}">Hide list</a>
+      </div>
+      <div class="compact-records" style="display:grid;gap:10px;">
+        {% for m in rows %}
+        <div class="compact-row">
+          <div>
+            <strong>{{ m.user.username }}</strong>
+            <div class="fee-chip-row" style="margin-top:4px;">
+              <span class="fee-chip {% if m.role == 'owner' %}success{% elif m.role == 'manager' %}info{% else %}neutral{% endif %}">{{ m.get_role_display }}</span>
+              {% if m.user.email %}<span class="fee-chip neutral">{{ m.user.email }}</span>{% endif %}
+            </div>
+          </div>
+          {% if m.role != 'owner' %}
+          <form method="post" action="{% url 'revoke_member' tenant.slug m.pk %}" data-confirm="Revoke this user’s access to this institute?">
+            {% csrf_token %}
+            <button class="text-button danger">Revoke</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <section class="activity-prompt">
+        <div>
+          <h3>{{ team_count }} team account(s)</h3>
+          <p class="muted">Tap to load the list of staff logins and roles.</p>
+        </div>
+        <a class="button secondary" href="?show=1">Show team members ({{ team_count }})</a>
+      </section>
+    {% endif %}
+
+    <div class="sandbox-box spaced">
+      <h3>Role permissions guide</h3>
+      <div class="fee-chip-row" style="margin:8px 0;">
+        <span class="fee-chip success">Owner: Full + billing</span>
+        <span class="fee-chip info">Manager: Ops + finance</span>
+        <span class="fee-chip neutral">Teacher: Attendance</span>
+        <span class="fee-chip neutral">Accountant: Finance</span>
+        <span class="fee-chip neutral">Viewer: Read-only</span>
+      </div>
+      <p class="muted">Only owners can manage team access, payment gateway credentials, and subscription plans.</p>
+    </div>
+  </section>
+
+  <section class="panel team-login-panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Create a team login</h2>
+        <p class="muted">Use a unique username and share the temporary password securely.</p>
+      </div>
+      <span class="fee-chip success">Instant access</span>
+    </div>
+    <form method="post" class="stack-form">
+      {% csrf_token %}
+      {% include 'core/form_fields.html' %}
+      <button class="button full">Create account</button>
+    </form>
+  </section>
+</div>
+{% endblock %}
