@@ -3874,6 +3874,98 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
   background: var(--surface-subtle);
 }
 .attendance-customize-drawer[open] > summary { margin-bottom: 12px; }
+
+/* Global Modern SaaS Design Upgrade: Topbar Gradient, Account Popover, Canvas & Surfaces */
+.topbar {
+  background: radial-gradient(circle at 88% 0%, rgba(99, 102, 241, 0.34), transparent 46%), linear-gradient(135deg, #0b1120 0%, #16203a 55%, #1e1b4b 100%) !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18) !important;
+  box-shadow: 0 6px 24px -8px rgba(15, 23, 42, 0.4);
+}
+.standalone-account-panel, .topbar-more-panel {
+  border-radius: 14px !important;
+  padding: 8px !important;
+  box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.28), 0 0 0 1px var(--border-strong) !important;
+}
+.menu-user-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+.menu-user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--accent-gradient);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: .92rem;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(79, 70, 229, .28);
+}
+.menu-user-meta { display: grid; gap: 2px; min-width: 0; }
+.menu-user-meta strong { font-size: .88rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-user-meta .badge { justify-self: start; font-size: .7rem; padding: 2px 8px; }
+.menu-section { display: grid; gap: 2px; padding: 4px 0; }
+.menu-section + .menu-section { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 6px; }
+.standalone-account-panel a, .standalone-account-panel button {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px !important;
+  padding: 8px 10px !important;
+  border-radius: 9px !important;
+  font-size: .86rem !important;
+  font-weight: 600 !important;
+  color: var(--ink-secondary) !important;
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+.standalone-account-panel a svg, .standalone-account-panel button svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  opacity: .78;
+}
+.standalone-account-panel a:hover, .standalone-account-panel button:hover {
+  background: var(--surface-subtle) !important;
+  color: var(--ink) !important;
+}
+.standalone-account-panel a[aria-current="page"] {
+  background: var(--mint) !important;
+  color: var(--mint-ink) !important;
+}
+.standalone-account-panel a[aria-current="page"] svg { opacity: 1; }
+.standalone-account-panel .menu-signout-btn { color: #dc2626 !important; }
+.standalone-account-panel .menu-signout-btn:hover { background: rgba(220, 38, 38, .09) !important; }
+[data-theme="dark"] .standalone-account-panel .menu-signout-btn { color: #fca5a5 !important; }
+
+body {
+  background-image: radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.05), transparent 38%), radial-gradient(circle at 90% 10%, rgba(16, 185, 129, 0.04), transparent 34%);
+}
+[data-theme="dark"] body {
+  background-image: radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.12), transparent 40%), radial-gradient(circle at 90% 10%, rgba(16, 185, 129, 0.07), transparent 35%);
+}
+.panel, .stat, .app-tile {
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 8px 22px -14px rgba(15, 23, 42, .12);
+}
+.table-wrap { border-radius: 12px; }
+.table-wrap thead th {
+  background: var(--surface-subtle);
+  font-size: .76rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.table-wrap tbody tr:hover { background: rgba(99, 102, 241, .03); }
+.button:not(.secondary):not(.wa-btn-green):not(.danger) {
+  box-shadow: 0 2px 8px -2px rgba(67, 56, 202, .35), inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+.button:not(:disabled):hover { transform: translateY(-1px); }
 .panel-heading { flex-wrap: wrap; gap: 10px; }
 .stat.danger { border-color: #fca5a5 !important; border-top-color: #dc2626 !important; background: rgba(220, 38, 38, .08) !important; }
 .stat.danger strong { color: #b91c1c !important; }
