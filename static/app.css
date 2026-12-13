@@ -1214,15 +1214,7 @@ input[type="checkbox"] {
   background: var(--surface-subtle);
 }
 
-.checkbox-field {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  align-items: center;
-  gap: 0 10px;
-}
-.checkbox-field input[type="checkbox"] { margin: 0; }
-.checkbox-field label { margin: 0; min-height: 44px; display: flex; align-items: center; }
-.checkbox-field .help, .checkbox-field .errorlist { grid-column: 1 / -1; }
+/* Modern toggle .checkbox-field rules live below (~line 3468) */
 
 .choice-empty {
   margin: 8px;
@@ -3465,6 +3457,7 @@ code { background: var(--surface-subtle); padding: 2px 6px; border-radius: 5px; 
   .nav-group-label { display: none; }
 }
 
+.stack-form .field.checkbox-field,
 .checkbox-field {
   display: flex;
   align-items: center;
@@ -3473,6 +3466,10 @@ code { background: var(--surface-subtle); padding: 2px 6px; border-radius: 5px; 
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface-subtle);
+}
+.checkbox-field .checkbox-copy {
+  flex: 1;
+  min-width: 0;
 }
 .checkbox-field input[type="checkbox"] {
   appearance: none;

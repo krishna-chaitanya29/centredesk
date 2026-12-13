@@ -30,9 +30,7 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="save_plan">
       <input type="hidden" name="code" value="{{ plan_obj.code }}">
-      {% for field in form %}
-        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
-      {% endfor %}
+      {% include 'core/form_fields.html' %}
       <button class="button full">Save {{ plan_obj.label }}</button>
     </form>
   </section>
