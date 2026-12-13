@@ -3439,6 +3439,27 @@ code { background: var(--surface-subtle); padding: 2px 6px; border-radius: 5px; 
 [data-theme="dark"] .wa-bubble { background: #005c4b; color: #e9edef; border-color: #02735e; }
 [data-theme="dark"] .wa-bubble .wa-current-msg { color: #e9edef; }
 [data-theme="dark"] .wa-ticks { color: #53bdeb; }
+.wa-api-status-strip { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.wa-status-meta { display: flex; flex-wrap: wrap; gap: 16px 28px; flex: 1 1 420px; }
+.wa-status-meta > div { display: grid; gap: 2px; }
+.wa-status-meta strong { font-size: .92rem; color: var(--ink); }
+.wa-setup-drawer summary { list-style: none; }
+.wa-setup-drawer summary::-webkit-details-marker { display: none; }
+.wa-setup-body { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); min-width: min(520px, 100%); }
+.wa-composer-split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.wa-live-preview-box { display: grid; gap: 6px; }
+.wa-preview-canvas { padding: 14px; border-radius: 12px; border: 1px solid #cbd5c0; min-height: 132px; display: grid; align-content: center; }
+.wa-template-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+.wa-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.wa-kpi-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); display: grid; gap: 4px; }
+.wa-kpi-card small { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; color: var(--muted); }
+.wa-kpi-card strong { font-size: 1.4rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.wa-kpi-success { border-color: #86efac; }
+.wa-kpi-warn { border-color: #fca5a5; }
+@media (max-width: 820px) {
+  .wa-composer-split, .wa-template-fields { grid-template-columns: 1fr; }
+  .wa-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* Modern SaaS UI polish: grouped sidebar, pill toggles, interactive chips, photo processing feedback */
 .nav-group-label {

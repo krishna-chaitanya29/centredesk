@@ -1888,7 +1888,8 @@ def whatsapp_center(request):
     draft_text = None
     campaign_queue = []
     campaign_skipped = []
-    campaign_pacing = None
+    official_dispatched = False
+    official_summary = None
     fee_map = {}
     for inv in Invoice.objects.filter(institute=request.tenant, waived=False).select_related('student').prefetch_related('payments'):
         bal = inv.balance
@@ -1941,9 +1942,17 @@ def whatsapp_center(request):
         elif draft_form.is_valid():
             person = draft_form.cleaned_data['person']
             draft_text = draft_form.cleaned_data['message'].strip()
-            if draft_text:
+            if not draft_text:
+                draft_form.add_error('message', 'Write a message before sending.')
+            elif request.POST.get('send_official') == '1' and connection.has_official_api:
+                ok, detail = send_official_whatsapp_message(connection, to_phone=person.phone, message_text=draft_text)
+                if ok:
+                    audit(request.tenant, request.user, f'whatsapp official api 1-on-1 sent ({person.code})', connection)
+                    messages.success(request, f'Sent to {person.name} via Official WhatsApp Cloud API (ID: {detail}).')
+                    return redirect('whatsapp_center', slug=request.tenant.slug)
+                draft_form.add_error(None, f'Meta Cloud API error: {detail}')
+            else:
                 draft_url = click_to_chat(person.phone, draft_text)
-            else: draft_form.add_error('message', 'Write a message before opening WhatsApp.')
     elif request.method == 'POST' and request.POST.get('action') == 'campaign':
         campaign_form = WhatsAppCampaignForm(request.POST, tenant=request.tenant)
         if not request.tenant.subscription.writable:
@@ -1995,29 +2004,37 @@ def whatsapp_center(request):
                 fee_map=fee_map,
                 portal_base_url=portal_base_url,
             )
-            pacing_key = cd['pacing']
-            if pacing_key in PACING_PRESETS:
-                campaign_pacing = dict(PACING_PRESETS[pacing_key])
-            else:
-                campaign_pacing = {
-                    'min_delay': max(3, cd.get('min_delay_sec') or 5),
-                    'max_delay': max(3, cd.get('max_delay_sec') or 9),
-                    'pause_every': max(5, cd.get('batch_pause_every') or 20),
-                    'pause_sec': max(10, cd.get('batch_pause_sec') or 45),
-                    'label': f"Custom ({cd.get('min_delay_sec') or 5}–{cd.get('max_delay_sec') or 9}s)",
-                }
             if not campaign_queue:
                 campaign_form.add_error(None, 'No eligible recipients with a valid phone number matched your selection.')
-            elif request.POST.get('dispatch_official') == '1' and connection.has_official_api:
+            elif connection.has_official_api and request.POST.get('preview_only') != '1':
+                tpl_name = (cd.get('template_name') or '').strip()
+                tpl_lang = (cd.get('template_lang') or '').strip()
                 sent_ok = 0
                 for item in campaign_queue:
-                    ok, detail = send_official_whatsapp_message(connection, to_phone=item['wa_number'], message_text=item['message'])
+                    ok, detail = send_official_whatsapp_message(
+                        connection,
+                        to_phone=item['wa_number'],
+                        message_text=item['message'],
+                        template_name=tpl_name,
+                        template_lang=tpl_lang,
+                    )
                     item['api_status'] = 'Sent' if ok else 'Failed'
                     item['api_detail'] = detail
                     if ok:
                         sent_ok += 1
+                failed_count = len(campaign_queue) - sent_ok
+                official_dispatched = True
+                official_summary = {
+                    'total': len(campaign_queue),
+                    'sent': sent_ok,
+                    'failed': failed_count,
+                    'skipped': len(campaign_skipped),
+                }
                 audit(request.tenant, request.user, f'whatsapp official api sent ({sent_ok}/{len(campaign_queue)})', connection)
-                messages.success(request, f'Dispatched {sent_ok} of {len(campaign_queue)} message(s) via Official WhatsApp Cloud API.')
+                if failed_count:
+                    messages.warning(request, f'Official WhatsApp API: {sent_ok} sent, {failed_count} failed.')
+                else:
+                    messages.success(request, f'Delivered {sent_ok} of {len(campaign_queue)} message(s) via Official WhatsApp Cloud API.')
     elif request.method == 'POST':
         raise Http404
     eligible_count = draft_form.fields['person'].queryset.count()
@@ -2032,7 +2049,9 @@ def whatsapp_center(request):
         'draft_text': draft_text,
         'campaign_queue': campaign_queue,
         'campaign_skipped': campaign_skipped,
-        'campaign_pacing': campaign_pacing,
+        'is_official_api': bool(connection and connection.has_official_api),
+        'official_dispatched': official_dispatched,
+        'official_summary': official_summary,
         'fee_due_count': fee_due_count,
         'eligible_count': eligible_count,
         'can_draft': bool(connection and connection.enabled and eligible_count and request.tenant.subscription.writable),

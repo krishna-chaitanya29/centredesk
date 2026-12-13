@@ -436,13 +436,25 @@ if (waBuilder) {
   const form = document.getElementById('wa-campaign-form');
   const instituteName = waBuilder.dataset.instituteName || 'our centre';
   const msgInput = form?.querySelector('textarea[name="message"]');
-  const pacingSelect = form?.querySelector('select[name="pacing"]');
+  const previewEl = document.getElementById('wa-live-preview');
   const defaultAnnounce = `Hi {name}, update from ${instituteName}: `;
   const defaultFee = `Hi {name} ({code}), gentle reminder from ${instituteName}: your pending fee balance is INR {amount} (due {due_date}). View & pay here: {portal_url}`;
 
+  const updatePreview = () => {
+    if (!previewEl || !msgInput) return;
+    const raw = msgInput.value.trim() || defaultAnnounce;
+    const sample = raw
+      .replace(/\{name\}/g, 'Aarav Sharma')
+      .replace(/\{code\}/g, 'CD001')
+      .replace(/\{institute\}/g, instituteName)
+      .replace(/\{amount\}/g, '2,500.00')
+      .replace(/\{due_date\}/g, '15 Dec 2026')
+      .replace(/\{portal_url\}/g, 'https://centerdeskapp.duckdns.org/pay/...');
+    previewEl.textContent = sample;
+  };
+
   const syncSections = () => {
     const mode = form?.querySelector('input[name="mode"]:checked')?.value || 'all';
-    const pacing = pacingSelect?.value || 'safe';
     const toggle = (name, show) => {
       const el = form?.querySelector(`[data-wa-section="${name}"]`);
       if (el) el.hidden = !show;
@@ -452,7 +464,6 @@ if (waBuilder) {
     toggle('roles', mode === 'custom');
     toggle('students', mode === 'custom' || mode === 'fee_due');
     toggle('teachers', mode === 'custom');
-    toggle('custom_pacing', pacing === 'custom');
   };
 
   form?.querySelectorAll('input[name="mode"]').forEach(radio => {
@@ -465,10 +476,11 @@ if (waBuilder) {
         } else if (radio.value !== 'fee_due' && (!val || val === defaultFee.trim())) {
           msgInput.value = defaultAnnounce;
         }
+        updatePreview();
       }
     });
   });
-  pacingSelect?.addEventListener('change', syncSections);
+  msgInput?.addEventListener('input', updatePreview);
   waBuilder.querySelectorAll('.wa-token-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       if (!msgInput) return;
@@ -478,33 +490,20 @@ if (waBuilder) {
       msgInput.value = msgInput.value.slice(0, start) + token + msgInput.value.slice(end);
       msgInput.focus();
       msgInput.selectionStart = msgInput.selectionEnd = start + token.length;
+      updatePreview();
     });
   });
   syncSections();
+  updatePreview();
 }
 
 const waRunner = document.getElementById('wa-queue-runner');
-if (waRunner) {
+if (waRunner && document.getElementById('wa-current-card')) {
   const queue = JSON.parse(document.getElementById('wa-queue-data')?.textContent || '[]');
-  const pacing = JSON.parse(document.getElementById('wa-pacing-data')?.textContent || '{}');
-  const minDelay = Math.max(3, Number(pacing.min_delay || 5));
-  const maxDelay = Math.max(minDelay, Number(pacing.max_delay || 9));
-  const pauseEvery = Math.max(5, Number(pacing.pause_every || 20));
-  const pauseSec = Math.max(10, Number(pacing.pause_sec || 45));
-
-  const startBtn = document.getElementById('wa-start-btn');
-  const pauseBtn = document.getElementById('wa-pause-btn');
   const openBtn = document.getElementById('wa-open-current-btn');
   const markNextBtn = document.getElementById('wa-mark-next-btn');
   const skipBtn = document.getElementById('wa-skip-btn');
-  const autoOpenBox = document.getElementById('wa-auto-open');
-  const countdownEl = document.getElementById('wa-countdown-display');
-  const phaseEl = document.getElementById('wa-timer-phase');
   const sentCountEl = document.getElementById('wa-sent-count');
-  const etaEl = document.getElementById('wa-remaining-eta');
-  const progressFill = document.getElementById('wa-progress-fill');
-  const popupHint = document.getElementById('wa-popup-hint');
-
   const idxEl = document.getElementById('wa-current-index');
   const nameEl = document.getElementById('wa-current-name');
   const subEl = document.getElementById('wa-current-sub');
@@ -512,19 +511,6 @@ if (waRunner) {
 
   let currentIndex = 0;
   let completedCount = 0;
-  let openedSinceBreak = 0;
-  let secondsLeft = 0;
-  let running = false;
-  let timerId = null;
-
-  const formatSec = total => {
-    const s = Math.max(0, Math.round(total));
-    const mins = String(Math.floor(s / 60)).padStart(2, '0');
-    const secs = String(s % 60).padStart(2, '0');
-    return `${mins}:${secs}`;
-  };
-
-  const randomDelay = () => minDelay + Math.floor(Math.random() * (maxDelay - minDelay + 1));
 
   const setStatusBadge = (index, label, tone) => {
     const badge = waRunner.querySelector(`[data-wa-status="${index}"]`);
@@ -533,32 +519,15 @@ if (waRunner) {
     badge.className = `badge ${tone}`;
   };
 
-  const updateEta = () => {
-    const remaining = Math.max(0, queue.length - currentIndex);
-    const avgDelay = (minDelay + maxDelay) / 2;
-    const breaks = Math.floor(remaining / pauseEvery);
-    const estSec = remaining * avgDelay + breaks * pauseSec;
-    if (sentCountEl) sentCountEl.textContent = String(completedCount);
-    if (progressFill && queue.length) {
-      progressFill.style.width = `${Math.round((completedCount / queue.length) * 100)}%`;
-    }
-    if (etaEl) {
-      etaEl.textContent = remaining === 0 ? 'Queue complete' : `Est. remaining: ~${formatSec(estSec)}`;
-    }
-  };
-
   const renderCurrent = () => {
+    if (sentCountEl) sentCountEl.textContent = String(completedCount);
     if (currentIndex >= queue.length) {
-      running = false;
-      clearInterval(timerId);
-      if (countdownEl) countdownEl.textContent = 'Done';
-      if (phaseEl) phaseEl.textContent = `Finished ${completedCount} of ${queue.length} chats.`;
-      if (startBtn) startBtn.disabled = true;
-      if (pauseBtn) pauseBtn.disabled = true;
+      if (idxEl) idxEl.textContent = 'Done';
+      if (nameEl) nameEl.textContent = `Finished ${completedCount} of ${queue.length} chats`;
+      if (subEl) subEl.textContent = '';
       if (markNextBtn) markNextBtn.disabled = true;
       if (skipBtn) skipBtn.disabled = true;
       if (openBtn) openBtn.style.display = 'none';
-      updateEta();
       return;
     }
     const item = queue[currentIndex];
@@ -567,102 +536,14 @@ if (waRunner) {
     if (subEl) subEl.textContent = `${item.code} · ${item.kind} · ${item.phone}`;
     if (msgEl) msgEl.textContent = item.message;
     if (openBtn) openBtn.href = item.url;
-    updateEta();
   };
-
-  const openCurrentChat = () => {
-    const item = queue[currentIndex];
-    if (!item) return;
-    if (autoOpenBox?.checked) {
-      const win = window.open(item.url, 'centredesk_wa_tab', 'noopener');
-      if (!win && popupHint) {
-        popupHint.textContent = 'Popup blocked! Allow popups for this site or click "Open in WhatsApp ↗" below.';
-        popupHint.style.color = 'var(--danger, #dc2626)';
-      }
-    }
-    setStatusBadge(currentIndex, 'Opened', 'success');
-    completedCount += 1;
-    openedSinceBreak += 1;
-    currentIndex += 1;
-    renderCurrent();
-    if (currentIndex < queue.length && running) {
-      scheduleNextStep();
-    }
-  };
-
-  const scheduleNextStep = () => {
-    clearInterval(timerId);
-    if (!running || currentIndex >= queue.length) return;
-    const isBreak = openedSinceBreak > 0 && openedSinceBreak % pauseEvery === 0;
-    secondsLeft = isBreak ? pauseSec : randomDelay();
-    if (countdownEl) countdownEl.textContent = formatSec(secondsLeft);
-    if (phaseEl) {
-      phaseEl.textContent = isBreak
-        ? `Anti-ban cooldown break (${pauseSec}s) after ${pauseEvery} chats`
-        : `Next WhatsApp chat opens in ${secondsLeft}s`;
-    }
-    setStatusBadge(currentIndex, 'Waiting timer', 'info');
-    timerId = setInterval(() => {
-      if (!running) return;
-      secondsLeft -= 1;
-      if (countdownEl) countdownEl.textContent = formatSec(secondsLeft);
-      if (secondsLeft <= 0) {
-        clearInterval(timerId);
-        openCurrentChat();
-      }
-    }, 1000);
-  };
-
-  startBtn?.addEventListener('click', () => {
-    if (currentIndex >= queue.length) return;
-    running = true;
-    startBtn.disabled = true;
-    if (pauseBtn) {
-      pauseBtn.disabled = false;
-      pauseBtn.textContent = 'Pause';
-    }
-    openCurrentChat();
-  });
-
-  pauseBtn?.addEventListener('click', () => {
-    running = !running;
-    pauseBtn.textContent = running ? 'Pause' : 'Resume';
-    if (phaseEl) phaseEl.textContent = running ? 'Resumed timer…' : 'Paused — press Resume to continue';
-    if (running) {
-      if (secondsLeft <= 0) scheduleNextStep();
-      else {
-        clearInterval(timerId);
-        timerId = setInterval(() => {
-          if (!running) return;
-          secondsLeft -= 1;
-          if (countdownEl) countdownEl.textContent = formatSec(secondsLeft);
-          if (secondsLeft <= 0) {
-            clearInterval(timerId);
-            openCurrentChat();
-          }
-        }, 1000);
-      }
-    } else {
-      clearInterval(timerId);
-    }
-  });
 
   markNextBtn?.addEventListener('click', () => {
     if (currentIndex >= queue.length) return;
-    setStatusBadge(currentIndex, 'Sent', 'success');
+    setStatusBadge(currentIndex, 'Opened', 'success');
     completedCount += 1;
-    openedSinceBreak += 1;
     currentIndex += 1;
     renderCurrent();
-    if (currentIndex < queue.length) {
-      running = true;
-      if (startBtn) startBtn.disabled = true;
-      if (pauseBtn) {
-        pauseBtn.disabled = false;
-        pauseBtn.textContent = 'Pause';
-      }
-      scheduleNextStep();
-    }
   });
 
   skipBtn?.addEventListener('click', () => {
@@ -670,9 +551,6 @@ if (waRunner) {
     setStatusBadge(currentIndex, 'Skipped', 'neutral');
     currentIndex += 1;
     renderCurrent();
-    if (running && currentIndex < queue.length) {
-      scheduleNextStep();
-    }
   });
 
   renderCurrent();

@@ -1474,18 +1474,17 @@ class QaAuditRegressionTests(TestCase):
         all_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
             'action': 'campaign',
             'mode': 'all',
-            'pacing': 'safe',
             'message': 'Hi {name}, class update from {institute}.',
         })
         self.assertEqual(len(all_res.context['campaign_queue']), 3)
-        self.assertContains(all_res, 'Live paced queue')
+        self.assertContains(all_res, 'Recipient queue')
+        self.assertNotContains(all_res, 'Anti-ban')
         # 2. Custom batch A (student + teacher = 2)
         custom_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
             'action': 'campaign',
             'mode': 'custom',
             'batches': [str(self.batch_a.pk)],
             'include_roles': ['student', 'teacher'],
-            'pacing': 'balanced',
             'message': 'Batch A notice for {name}',
         })
         self.assertEqual(len(custom_res.context['campaign_queue']), 2)
@@ -1494,7 +1493,6 @@ class QaAuditRegressionTests(TestCase):
             'action': 'campaign',
             'mode': 'fee_due',
             'fee_scope': 'all_due',
-            'pacing': 'safe',
             'message': 'Hi {name}, pending INR {amount} at {portal_url}',
         })
         self.assertEqual(len(fee_res.context['campaign_queue']), 1)
@@ -1727,13 +1725,34 @@ class QaAuditRegressionTests(TestCase):
                 send_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
                     'action': 'campaign',
                     'mode': 'all',
-                    'pacing': 'safe',
                     'message': 'Hello {name} from {institute}',
                     'dispatch_official': '1',
                 })
                 self.assertEqual(send_res.status_code, 200)
                 self.assertTrue(mock_open.called)
+                self.assertContains(send_res, 'Official API Delivery Report')
                 self.assertContains(send_res, 'wamid.TEST123')
+                self.assertNotContains(send_res, 'Anti-ban')
+                # Preview-only skips API call
+                mock_open.reset_mock()
+                prev_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+                    'action': 'campaign',
+                    'mode': 'all',
+                    'message': 'Preview {name}',
+                    'preview_only': '1',
+                })
+                self.assertEqual(prev_res.status_code, 200)
+                self.assertFalse(mock_open.called)
+                self.assertContains(prev_res, 'Recipient queue')
+                # 1-on-1 direct Official API send
+                one_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.t.slug}), {
+                    'action': 'draft',
+                    'person': str(self.student.pk),
+                    'message': 'Direct API hello',
+                    'send_official': '1',
+                })
+                self.assertRedirects(one_res, reverse('whatsapp_center', kwargs={'slug': self.t.slug}))
+                self.assertTrue(mock_open.called)
 
     def test_mysql_heatwave_database_config_and_gateway_link_uniqueness(self):
         from config.settings import build_database_config

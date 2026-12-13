@@ -409,7 +409,11 @@ class PublicFeeVerifyForm(forms.Form):
     phone = forms.CharField(max_length=24, label='Registered phone number')
 
 class WhatsAppConnectionForm(forms.ModelForm):
-    send_mode = forms.ChoiceField(choices=WhatsAppConnection.MODES, required=False, initial='official_api', label='Sending method')
+    MODE_CHOICES = [
+        ('official_api', 'Official WhatsApp Cloud API (Meta)'),
+        ('click_to_chat', 'Manual WhatsApp Web links (no API token)'),
+    ]
+    send_mode = forms.ChoiceField(choices=MODE_CHOICES, required=False, initial='official_api', label='Sending method')
     access_token = forms.CharField(
         required=False,
         widget=forms.PasswordInput(render_value=False, attrs={'placeholder': 'Paste Meta Cloud API permanent token (leave blank to keep existing)'}),
@@ -444,7 +448,7 @@ class WhatsAppConsentForm(forms.Form):
 
 class AnnouncementDraftForm(forms.Form):
     person = forms.ModelChoiceField(queryset=Person.objects.none(), label='Recipient')
-    message = forms.CharField(max_length=500, widget=forms.Textarea(attrs={'rows': 4}), help_text='A draft opens in WhatsApp. Review and press Send there yourself.')
+    message = forms.CharField(max_length=500, widget=forms.Textarea(attrs={'rows': 4}), help_text='Send directly via Official Cloud API when configured, or open a pre-filled WhatsApp chat.')
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['person'].queryset = Person.objects.filter(institute=tenant, active=True).exclude(phone='')
@@ -465,11 +469,6 @@ class WhatsAppCampaignForm(forms.Form):
         ('all_due', 'All students with pending or overdue fees'),
         ('overdue_only', 'Overdue fees only'),
     ]
-    PACING_CHOICES = [
-        ('safe', 'Safe anti-ban (5–9s random delay + 45s break every 20 msgs)'),
-        ('balanced', 'Balanced (3–6s random delay + 30s break every 25 msgs)'),
-        ('custom', 'Custom interval (min 3s per message)'),
-    ]
     ROLE_CHOICES = [('student', 'Students'), ('teacher', 'Teachers'), ('staff', 'Other staff')]
     mode = forms.ChoiceField(choices=MODES, initial='all', label='Campaign type', widget=forms.RadioSelect)
     batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches')
@@ -477,16 +476,13 @@ class WhatsAppCampaignForm(forms.Form):
     students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Specific students')
     teachers = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Specific teachers / staff')
     fee_scope = forms.ChoiceField(choices=FEE_SCOPES, initial='all_due', required=False, label='Fee due filter')
-    pacing = forms.ChoiceField(choices=PACING_CHOICES, initial='safe', label='Anti-ban pacing')
-    min_delay_sec = forms.IntegerField(min_value=3, max_value=60, initial=5, required=False, label='Min delay (sec)')
-    max_delay_sec = forms.IntegerField(min_value=3, max_value=90, initial=9, required=False, label='Max delay (sec)')
-    batch_pause_every = forms.IntegerField(min_value=5, max_value=50, initial=20, required=False, label='Cooldown every (msgs)')
-    batch_pause_sec = forms.IntegerField(min_value=10, max_value=180, initial=45, required=False, label='Cooldown duration (sec)')
+    template_name = forms.CharField(max_length=120, required=False, label='Meta template override (optional)', widget=forms.TextInput(attrs={'placeholder': 'Leave blank to use saved default or 24h session text'}))
+    template_lang = forms.CharField(max_length=20, required=False, initial='en_US', label='Template language', widget=forms.TextInput(attrs={'placeholder': 'en_US'}))
     message = forms.CharField(
         max_length=1000,
         widget=forms.Textarea(attrs={'rows': 4}),
-        label='Message template',
-        help_text='Personalization variables: {name}, {code}, {institute}, {amount}, {due_date}, {portal_url}. Unique messages reduce spam flags.',
+        label='Message body',
+        help_text='Personalization variables: {name}, {code}, {institute}, {amount}, {due_date}, {portal_url}.',
     )
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)
@@ -501,11 +497,6 @@ class WhatsAppCampaignForm(forms.Form):
                 raise forms.ValidationError('Select at least one batch, student, or teacher.')
             if data.get('batches') and not data.get('include_roles') and not data.get('students') and not data.get('teachers'):
                 raise forms.ValidationError('Choose whether to include students, teachers, or staff from the selected batches.')
-        if data.get('pacing') == 'custom':
-            min_d = data.get('min_delay_sec') or 5
-            max_d = data.get('max_delay_sec') or 9
-            if max_d < min_d:
-                self.add_error('max_delay_sec', 'Max delay must be greater than or equal to min delay.')
         return data
 
 class PlatformProvisionForm(forms.Form):
