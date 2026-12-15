@@ -1,14 +1,20 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
   <div>
-    <span class="dashboard-eyebrow">{{ batch.course }}{% if batch.fee_cycle != 'none' and batch.default_fee %} · {{ batch.get_fee_cycle_display }} ₹{{ batch.default_fee|floatformat:0 }}{% endif %}{% if batch.created_at %} · Started {{ batch.created_at|date:'d M Y' }} ({{ batch.created_at|timesince }} ago){% endif %}</span>
     <h1>{{ batch.name }}</h1>
-    <p class="muted">{{ student_count }} student{{ student_count|pluralize }} · {{ teacher_count }} teacher{{ teacher_count|pluralize }}{% if staff_count %} · {{ staff_count }} staff{% endif %}</p>
+    <div class="fee-chip-row" style="margin-top:8px;">
+      {% if batch.course %}<span class="fee-chip info">{{ batch.course }}</span>{% endif %}
+      {% if batch.fee_cycle != 'none' and batch.default_fee %}<span class="fee-chip success">{{ batch.get_fee_cycle_display }} · ₹{{ batch.default_fee|floatformat:0 }}</span>{% endif %}
+      <span class="fee-chip neutral">{{ student_count }} student{{ student_count|pluralize }}</span>
+      <span class="fee-chip neutral">{{ teacher_count }} teacher{{ teacher_count|pluralize }}{% if staff_count %} · {{ staff_count }} staff{% endif %}</span>
+      {% if batch.created_at %}<span class="fee-chip neutral">Started {{ batch.created_at|date:'d M Y' }}</span>{% endif %}
+    </div>
   </div>
   <div class="actions">
-    <a class="button secondary" href="{% url 'batch_export' tenant.slug batch.slug %}">Export Excel / CSV</a>
-    {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'batch' batch.pk %}">Edit batch</a>{% endif %}
     {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}?batch={{ batch.pk }}&amp;kind=student">Take attendance</a>{% endif %}
+    {% if 'records' in permissions %}<button type="button" class="button secondary" onclick="document.getElementById('batch-quick-add-panel').toggleAttribute('hidden')">+ Add member</button>{% endif %}
+    {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'batch' batch.pk %}">Edit batch</a>{% endif %}
+    <a class="button secondary" href="{% url 'batch_export' tenant.slug batch.slug %}">Export CSV</a>
   </div>
 </div>
 
@@ -33,8 +39,11 @@
 {% endif %}
 
 {% if 'records' in permissions %}
-<details class="panel spaced" {% if quick_person_form.errors %}open{% endif %}>
-  <summary class="wa-queue-summary">+ Add student, teacher, or staff directly to this batch</summary>
+<section id="batch-quick-add-panel" class="panel spaced" {% if not quick_person_form.errors %}hidden{% endif %}>
+  <div class="panel-heading">
+    <h2>Add student, teacher, or staff to {{ batch.name }}</h2>
+    <button type="button" class="button secondary" onclick="document.getElementById('batch-quick-add-panel').setAttribute('hidden','')" aria-label="Close">✕</button>
+  </div>
   <form method="post" class="filters spaced">
     {% csrf_token %}
     <input type="hidden" name="action" value="quick_add_person">
@@ -44,10 +53,10 @@
     {% endfor %}
     <button class="button">Add to batch</button>
   </form>
-</details>
+</section>
 {% endif %}
 
-<div class="batch-tabs" role="tablist" aria-label="Batch sections">
+<div class="batch-tabs spaced" role="tablist" aria-label="Batch sections">
   <a class="batch-tab {% if tab == 'students' %}active{% endif %}" href="?tab=students{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Students ({{ student_count }})</a>
   <a class="batch-tab {% if tab == 'teachers' %}active{% endif %}" href="?tab=teachers{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Teachers &amp; staff ({{ teacher_count|add:staff_count }})</a>
   {% if 'finance' in permissions %}
@@ -63,7 +72,7 @@
   {% if not tab %}
   <div class="empty">
     <h2>On-demand batch details</h2>
-    <p class="muted">Select a section to load only what you need:</p>
+    <p class="muted">Select a section above or tap below to load roster details:</p>
     <div class="actions spaced">
       <a class="button" href="?tab=students">Show students ({{ student_count }})</a>
       <a class="button secondary" href="?tab=teachers">Show teachers &amp; staff ({{ teacher_count|add:staff_count }})</a>
@@ -98,15 +107,22 @@
     </form>
     {% endif %}
 
+    <div class="batch-member-list">
     {% for e in enrollments_page %}
-    <div class="compact-row">
-      <span>
+    <div class="batch-member-row">
+      <div class="batch-member-main">
         {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ e.student.pk }}" form="batch-transfer-students-form" aria-label="Select {{ e.student.name }}">{% endif %}
-        <a href="{% url 'person_detail' tenant.slug e.student.pk %}"><strong>{{ e.student.name }}</strong></a>
-        <small class="muted">{{ e.student.code }}{% if e.student.phone %} · {{ e.student.phone }}{% endif %}</small>
-      </span>
+        <span class="photo-placeholder" aria-hidden="true">{{ e.student.name|first|upper }}</span>
+        <div>
+          <a href="{% url 'person_detail' tenant.slug e.student.pk %}"><strong>{{ e.student.name }}</strong></a>
+          <div class="fee-chip-row">
+            <span class="fee-chip neutral">{{ e.student.code }}</span>
+            {% if e.student.phone %}<span class="fee-chip neutral">{{ e.student.phone }}</span>{% endif %}
+          </div>
+        </div>
+      </div>
       <div class="actions">
-        {% if 'finance' in permissions %}<a class="subtle-link" href="{% url 'student_fees' tenant.slug e.student.pk %}">Fees</a>{% endif %}
+        {% if 'finance' in permissions %}<a class="button secondary" href="{% url 'student_fees' tenant.slug e.student.pk %}">Fee account</a>{% endif %}
         {% if 'records' in permissions %}
         <form method="post" action="{% url 'remove' tenant.slug 'enrollment' e.pk %}" data-confirm="Remove this enrollment?">{% csrf_token %}<button class="text-button danger">Remove</button></form>
         {% endif %}
@@ -115,6 +131,7 @@
     {% empty %}
     <p class="muted spaced">{% if query %}No enrolled students matched "{{ query }}".{% else %}No students enrolled in this batch yet.{% endif %}</p>
     {% endfor %}
+    </div>
 
     {% if enrollments_page.has_other_pages %}
     <div class="actions spaced">
@@ -143,43 +160,80 @@
     {% endif %}
 
     <h2 class="batch-subheading">Teachers today</h2>
+    <div class="batch-member-list">
     {% for teacher in teacher_rows %}
-    <div class="compact-row">
-      <span>
+    <div class="batch-member-row">
+      <div class="batch-member-main">
         {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ teacher.person.pk }}" form="batch-transfer-staff-form" aria-label="Select {{ teacher.person.name }}">{% endif %}
-        <a href="{% url 'person_detail' tenant.slug teacher.person.pk %}"><strong>{{ teacher.person.name }}</strong></a>
-        <small class="muted">{{ teacher.person.code }}{% if teacher.is_lead %} · Lead teacher{% endif %}</small>
-      </span>
+        <span class="photo-placeholder" aria-hidden="true">{{ teacher.person.name|first|upper }}</span>
+        <div>
+          <a href="{% url 'person_detail' tenant.slug teacher.person.pk %}"><strong>{{ teacher.person.name }}</strong></a>
+          <div class="fee-chip-row">
+            <span class="fee-chip neutral">{{ teacher.person.code }}</span>
+            {% if teacher.is_lead %}<span class="fee-chip info">Lead teacher</span>{% endif %}
+          </div>
+        </div>
+      </div>
       <span class="badge {% if teacher.status == 'present' %}success{% elif teacher.status == 'absent' %}danger{% elif teacher.status == 'late' %}warning{% elif teacher.status == 'excused' %}info{% else %}neutral{% endif %}">{{ teacher.status|capfirst }}</span>
     </div>
     {% empty %}
     <p class="muted">No teachers assigned to this batch.</p>
     {% endfor %}
+    </div>
 
     {% if staff_rows %}
     <h2 class="batch-subheading spaced">Support staff today</h2>
+    <div class="batch-member-list">
     {% for s in staff_rows %}
-    <div class="compact-row">
-      <span>
+    <div class="batch-member-row">
+      <div class="batch-member-main">
         {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ s.person.pk }}" form="batch-transfer-staff-form" aria-label="Select {{ s.person.name }}">{% endif %}
-        <a href="{% url 'person_detail' tenant.slug s.person.pk %}"><strong>{{ s.person.name }}</strong></a>
-        <small class="muted">{{ s.person.code }}</small>
-      </span>
+        <span class="photo-placeholder" aria-hidden="true">{{ s.person.name|first|upper }}</span>
+        <div>
+          <a href="{% url 'person_detail' tenant.slug s.person.pk %}"><strong>{{ s.person.name }}</strong></a>
+          <div class="fee-chip-row"><span class="fee-chip neutral">{{ s.person.code }}</span></div>
+        </div>
+      </div>
       <span class="badge {% if s.status == 'present' %}success{% elif s.status == 'absent' %}danger{% elif s.status == 'late' %}warning{% elif s.status == 'excused' %}info{% else %}neutral{% endif %}">{{ s.status|capfirst }}</span>
     </div>
     {% endfor %}
+    </div>
     {% endif %}
 
   {% elif tab == 'fees' %}
     <p class="muted">Each student’s overall fee account is shown (25 per page).</p>
+    <div class="batch-member-list">
     {% for entry in fee_rows %}
-    <a class="compact-row" href="{% url 'student_fees' tenant.slug entry.person.pk %}">
-      <span><strong>{{ entry.person.name }}</strong> <small>{{ entry.account.periods_paid }} paid · {{ entry.account.periods_pending }} pending period(s)</small></span>
-      <strong>₹{{ entry.account.pending|floatformat:2 }} due</strong>
-    </a>
+    <div class="batch-member-row">
+      <div class="batch-member-main">
+        <span class="photo-placeholder" aria-hidden="true">{{ entry.person.name|first|upper }}</span>
+        <div>
+          <a href="{% url 'student_fees' tenant.slug entry.person.pk %}"><strong>{{ entry.person.name }}</strong></a>
+          <div class="fee-chip-row">
+            <span class="fee-chip neutral">{{ entry.person.code }}</span>
+            <span class="fee-chip tone-paid">{{ entry.account.periods_paid }} paid</span>
+            {% if entry.account.periods_pending %}
+              <span class="fee-chip {% if entry.account.overdue_count %}danger{% else %}warning{% endif %}">{{ entry.account.periods_pending }} pending</span>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        {% if entry.account.pending > 0 %}
+          <span class="fee-chip {% if entry.account.overdue_count %}danger{% else %}warning{% endif %}">₹{{ entry.account.pending_display }} due</span>
+          {% if entry.account.next_unpaid_id %}
+            <a class="button" href="{% url 'invoice' tenant.slug entry.account.next_unpaid_id %}">Collect</a>
+          {% endif %}
+        {% else %}
+          <span class="fee-chip success">Paid</span>
+        {% endif %}
+        <a class="button secondary" href="{% url 'student_fees' tenant.slug entry.person.pk %}">Account</a>
+      </div>
+    </div>
     {% empty %}
     <p class="muted spaced">{% if query %}No enrolled students matched "{{ query }}".{% else %}No students enrolled in this batch.{% endif %}</p>
     {% endfor %}
+    </div>
 
     {% if fee_page.has_other_pages %}
     <div class="actions spaced">

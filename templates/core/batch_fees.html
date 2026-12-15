@@ -31,7 +31,7 @@
           </td>
           <td><span class="fee-chip {% if row.status == 'Overdue' %}danger{% elif row.status == 'Pending confirmation' %}warning{% elif row.status == 'Paid' %}success{% elif row.status == 'No bills' %}neutral{% else %}info{% endif %}">{{ row.status }}</span></td>
           <td>
-            <div class="actions">
+            <div class="actions" style="flex-wrap:nowrap;white-space:nowrap;">
               {% if row.next_unpaid %}<a class="button" href="{% url 'invoice' tenant.slug row.next_unpaid.pk %}">Collect</a>{% endif %}
               <a class="button secondary" href="{% url 'student_fees' tenant.slug row.student.pk %}">Account</a>
             </div>

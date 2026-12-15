@@ -24,9 +24,9 @@
         <p class="muted">Showing all workspace logins</p>
         <a class="button secondary" href="{% url 'team' tenant.slug %}">Hide list</a>
       </div>
-      <div class="compact-records" style="display:grid;gap:10px;">
+      <div class="team-member-list">
         {% for m in rows %}
-        <div class="compact-row">
+        <div class="team-member-card">
           <div>
             <strong>{{ m.user.username }}</strong>
             <div class="fee-chip-row" style="margin-top:4px;">
@@ -37,7 +37,7 @@
           {% if m.role != 'owner' %}
           <form method="post" action="{% url 'revoke_member' tenant.slug m.pk %}" data-confirm="Revoke this user’s access to this institute?">
             {% csrf_token %}
-            <button class="text-button danger">Revoke</button>
+            <button class="button secondary danger-ghost">Revoke</button>
           </form>
           {% endif %}
         </div>

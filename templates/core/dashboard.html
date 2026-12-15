@@ -39,7 +39,7 @@
 </div>
 
 {% if 'finance' in permissions %}
-<div class="section-heading"><h2>Fee overview</h2><div class="actions">{% if pending_confirmation_count %}<a class="badge warning" href="{% url 'fees' tenant.slug %}#pending-conf-heading">{{ pending_confirmation_count }} pending confirmation</a>{% endif %}<a href="{% url 'fees' tenant.slug %}">Open fee operations</a></div></div>
+<div class="section-heading"><h2>Fee overview</h2><div class="actions">{% if pending_confirmation_count %}<a class="badge warning" href="{% url 'fees_approvals' tenant.slug %}">{{ pending_confirmation_count }} pending confirmation</a>{% endif %}<a href="{% url 'fees' tenant.slug %}">Open fee operations</a></div></div>
 <div class="finance-grid">
   <article class="panel money finance-collected"><span class="finance-label"><span class="finance-icon" aria-hidden="true">✓</span>Confirmed collections</span><strong>₹{{ collected|floatformat:2 }}</strong><small>{% if sandbox_enabled %}Includes sandbox entries when used locally{% else %}All confirmed fee receipts{% endif %}</small></article>
   <article class="panel money finance-outstanding"><span class="finance-label"><span class="finance-icon" aria-hidden="true">₹</span>Outstanding fees</span><strong>₹{{ outstanding|floatformat:2 }}</strong><small>Across all issued invoices</small></article>

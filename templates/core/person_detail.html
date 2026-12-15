@@ -60,7 +60,7 @@
   <section class="panel">
     <div class="panel-heading"><h2>Recent invoices</h2><a href="{% url 'student_fees' tenant.slug person.pk %}">Collect / manage</a></div>
     {% for inv in invoices %}
-      <div class="compact-row"><span><a href="{% url 'invoice' tenant.slug inv.pk %}"><strong>{{ inv.description }}</strong></a><small>{{ inv.number }} · Due {{ inv.due_date|date:'d M Y' }}</small></span><strong>{% if inv.balance > 0 %}₹{{ inv.balance|floatformat:0 }} due{% else %}{{ inv.state }}{% endif %}</strong></div>
+      <div class="compact-row"><span><a href="{% url 'invoice' tenant.slug inv.pk %}"><strong>{{ inv.description }}</strong></a><small>{{ inv.number }} · Due {{ inv.due_date|date:'d M Y' }}</small></span><span class="fee-chip {% if inv.state == 'Overdue' or inv.state == 'Pending confirmation' %}danger{% elif inv.state == 'Paid' %}success{% elif inv.state == 'Waived' %}neutral{% else %}warning{% endif %}">{% if inv.balance > 0 %}₹{{ inv.balance|floatformat:0 }} due{% else %}{{ inv.state }}{% endif %}</span></div>
     {% empty %}
       <p class="muted">No invoices recorded yet.</p>
     {% endfor %}

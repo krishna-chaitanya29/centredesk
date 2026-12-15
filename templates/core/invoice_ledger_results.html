@@ -2,7 +2,7 @@
   {% if show_ledger %}
   <div class="table-wrap invoice-table">
     <table>
-      <thead><tr><th>Student / invoice</th><th>Period</th><th>Due date</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Student / invoice</th><th>Period</th><th>Due date</th><th class="num">Billed</th><th class="num">Balance</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
         {% for i in rows %}
         <tr>
@@ -16,13 +16,12 @@
           </td>
           <td><span class="fee-chip tone-period">{{ i.period_label }}</span></td>
           <td><span class="fee-chip tone-{{ i.due_tone }}">{{ i.due_date|date:'d M Y' }}</span></td>
-          <td class="num">₹{{ i.amount|floatformat:2 }}</td>
-          <td class="num">₹{{ i.paid|floatformat:2 }}</td>
-          <td class="num">{% if i.balance > 0 %}<strong>₹{{ i.balance|floatformat:2 }}</strong>{% else %}<span class="muted">₹0.00</span>{% endif %}</td>
+          <td class="num"><strong>₹{{ i.amount|floatformat:0 }}</strong><small>Paid ₹{{ i.paid|floatformat:0 }}</small></td>
+          <td class="num">{% if i.balance > 0 %}<strong>₹{{ i.balance|floatformat:0 }}</strong>{% else %}<span class="muted">₹0</span>{% endif %}</td>
           <td><span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span></td>
-          <td>{% if i.balance > 0 %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="subtle-link" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</td>
+          <td class="actions">{% if i.balance > 0 %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="subtle-link" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</td>
         </tr>
-        {% empty %}<tr><td colspan="8" class="empty"><p>No invoices found. Set a student billing schedule or create a one-off invoice.</p><a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Create one-off invoice</a></td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="7" class="empty"><p>No invoices found. Set a student billing schedule or create a one-off invoice.</p><a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Create one-off invoice</a></td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

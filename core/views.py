@@ -1019,15 +1019,24 @@ def batch_detail(request, batch_slug):
         page_student_ids = [e.student_id for e in fee_page.object_list]
         fee_accounts = {}
         if page_student_ids:
-            for item in Invoice.objects.filter(institute=request.tenant, student_id__in=page_student_ids).prefetch_related('payments'):
-                account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})
+            for item in Invoice.objects.filter(institute=request.tenant, student_id__in=page_student_ids).prefetch_related('payments').order_by('due_date', 'pk'):
+                account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None})
                 account['paid'] += item.paid
                 account['pending'] += item.balance
-                account['periods_paid' if item.balance == 0 else 'periods_pending'] += 1
-        fee_rows = [
-            {'person': e.student, 'account': fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0})}
-            for e in fee_page.object_list
-        ]
+                if item.balance == 0:
+                    account['periods_paid'] += 1
+                else:
+                    account['periods_pending'] += 1
+                    if account['next_unpaid_id'] is None:
+                        account['next_unpaid_id'] = item.pk
+                    if item.state == 'Overdue':
+                        account['overdue_count'] += 1
+        fee_rows = []
+        for e in fee_page.object_list:
+            acct = fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None})
+            acct['paid_display'] = _fmt_inr(acct['paid'])
+            acct['pending_display'] = _fmt_inr(acct['pending'])
+            fee_rows.append({'person': e.student, 'account': acct})
 
     return render(request, 'core/batch_detail.html', {
         'title': batch.name,
@@ -2256,12 +2265,7 @@ def office_upi_qr(request, pk):
     if not conn or conn.provider != 'upi_direct' or not is_connection_ready(conn) or inv.balance <= 0:
         raise Http404
     uri = build_upi_uri(conn, inv.balance, f'{inv.number} {inv.student.code}')
-    qr = QRCode(border=2)
-    qr.add_data(uri)
-    qr.make(fit=True)
-    stream = BytesIO()
-    qr.make_image(image_factory=SvgPathImage).save(stream)
-    return HttpResponse(stream.getvalue(), content_type='image/svg+xml')
+    return _qr_svg_response(uri, box_size=6, border=2)
 
 @never_cache
 def public_upi_qr(request, slug, pk, invoice_pk):
@@ -2274,30 +2278,32 @@ def public_upi_qr(request, slug, pk, invoice_pk):
     if not conn or conn.provider != 'upi_direct' or not is_connection_ready(conn) or inv.balance <= 0:
         raise Http404
     uri = build_upi_uri(conn, inv.balance, f'{inv.number} {student.code}')
-    qr = QRCode(border=2)
-    qr.add_data(uri)
-    qr.make(fit=True)
-    stream = BytesIO()
-    qr.make_image(image_factory=SvgPathImage).save(stream)
-    return HttpResponse(stream.getvalue(), content_type='image/svg+xml')
+    return _qr_svg_response(uri, box_size=6, border=2)
 
 @tenant_view('finance')
 def payment_share(request):
     url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
     return render(request, 'core/payment_share.html', {'title': 'Share payment link', 'portal_url': url})
 
-@tenant_view('finance')
-def payment_qr(request):
-    url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
-    qr = QRCode(box_size=8, border=4)
-    qr.add_data(url)
+def _qr_svg_response(uri, *, box_size=6, border=2, filename=None):
+    """Render an XML-declared SVG QR code with an explicit white backdrop and dark ink."""
+    qr = QRCode(box_size=box_size, border=border)
+    qr.add_data(uri)
     qr.make(fit=True)
     output = BytesIO()
     qr.make_image(image_factory=SvgPathImage).save(output)
-    response = HttpResponse(output.getvalue(), content_type='image/svg+xml')
-    response['Content-Disposition'] = 'inline; filename="centre-payment-qr.svg"'
+    svg = output.getvalue().decode('utf-8')
+    svg = svg.replace('<path ', '<rect width="100%" height="100%" fill="#ffffff"/><path fill="#0f172a" ', 1)
+    response = HttpResponse(svg.encode('utf-8'), content_type='image/svg+xml')
+    if filename:
+        response['Content-Disposition'] = f'inline; filename="{filename}"'
     response['X-Content-Type-Options'] = 'nosniff'
     return response
+
+@tenant_view('finance')
+def payment_qr(request):
+    url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
+    return _qr_svg_response(url, box_size=8, border=4, filename='centre-payment-qr.svg')
 
 @never_cache
 def payment_portal(request, slug):
@@ -2856,10 +2862,7 @@ def subscription_upi_qr(request):
     payee = site.checkout_payee_name or 'CentreDesk SaaS'
     note = f'{request.tenant.slug} {plan} {cycle}'[:50]
     uri = f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote(payee)}&am={Decimal(amount):.2f}&cu=INR&tn={quote(note)}"
-    qr = QRCode(border=1, box_size=4)
-    qr.add_data(uri)
-    qr.make(fit=True)
-    return HttpResponse(qr.make_image(image_factory=SvgPathImage).to_string(), content_type='image/svg+xml')
+    return _qr_svg_response(uri, box_size=6, border=2, filename='centredesk-upi-qr.svg')
 
 @tenant_view('records')
 def academic_years(request):
