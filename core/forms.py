@@ -74,13 +74,19 @@ class PersonForm(TenantForm):
         labels = {'guardian': 'Father / mother / guardian', 'standard_fee': 'Agreed fee (INR)'}
         help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.'}
         widgets = {
+            'kind': forms.HiddenInput(),
             'joined_on': forms.DateInput(attrs={'type': 'date'}),
             'phone': forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}),
         }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         tenant = self.instance.institute
+        self.fields['kind'].required = False
+        if not self.instance.pk:
+            self.fields['kind'].initial = 'student'
         selected_kind = self.data.get('kind') if self.is_bound else (self.instance.kind or 'student')
+        if not selected_kind:
+            selected_kind = 'student'
         self.fields['guardian'].required = selected_kind == 'student'
         self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True)
         if self.instance.pk:
@@ -98,6 +104,10 @@ class PersonForm(TenantForm):
         if not self.instance.has_photo: self.fields.pop('remove_photo')
         self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean_kind(self):
+        return self.cleaned_data.get('kind') or 'teacher'
+    def clean_kind(self):
+        return self.cleaned_data.get('kind') or (self.instance.kind if self.instance and self.instance.pk else 'student')
     def clean_phone(self):
         value = (self.cleaned_data.get('phone') or '').strip()
         if value:
@@ -166,37 +176,44 @@ class PersonForm(TenantForm):
 
 class TeacherForm(TenantForm):
     code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as CD001, CD002.')
+    kind = forms.ChoiceField(choices=[('teacher', 'Teaching staff'), ('staff', 'Other staff')], initial='teacher', label='Role')
     email = forms.EmailField(required=True, label='Email address', widget=forms.EmailInput(attrs={'placeholder': 'teacher@example.com'}))
     phone = forms.RegexField(PHONE_REGEX, max_length=24, required=True, label='Phone / WhatsApp', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}))
     address = forms.CharField(max_length=300, required=False, label='Address', widget=forms.Textarea(attrs={'rows': 2, 'placeholder': 'Street, area, city'}))
     qualification = forms.CharField(max_length=160, required=False, label='Qualification', widget=forms.TextInput(attrs={'placeholder': 'e.g. M.Sc Mathematics, B.Ed'}))
-    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches', help_text='Optional. Assign batches this teacher teaches.')
+    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches', help_text='Optional. Assign batches for this teacher or staff member.')
     photo_capture = forms.FileField(required=False, label='Take photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}))
     photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}))
     remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
     loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
     class Meta:
         model = Person
-        fields = ['name', 'email', 'phone', 'address', 'qualification', 'joined_on', 'active']
+        fields = ['name', 'kind', 'email', 'phone', 'address', 'qualification', 'joined_on', 'active']
         widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         tenant = self.instance.institute
-        self.instance.kind = 'teacher'
+        if not self.instance.pk and not self.is_bound:
+            self.instance.kind = 'teacher'
+        self.fields['kind'].required = False
         self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True)
         if self.instance.pk:
             self.fields.pop('code_prefix')
             if self.instance.updated_at:
                 self.fields['loaded_updated_at'].initial = self.instance.updated_at.isoformat()
-            teacher_ids = list(Batch.objects.filter(institute=tenant).filter(Q(teacher=self.instance) | Q(additional_teachers=self.instance)).values_list('pk', flat=True))
-            self.fields['batches'].queryset = Batch.objects.filter(institute=tenant).filter(Q(active=True) | Q(pk__in=teacher_ids)).distinct()
-            self.fields['batches'].initial = teacher_ids
+            teacher_ids = set(Batch.objects.filter(institute=tenant).filter(Q(teacher=self.instance) | Q(additional_teachers=self.instance)).values_list('pk', flat=True))
+            staff_ids = set(self.instance.staff_batches.values_list('pk', flat=True))
+            selected = list(teacher_ids | staff_ids)
+            self.fields['batches'].queryset = Batch.objects.filter(institute=tenant).filter(Q(active=True) | Q(pk__in=selected)).distinct()
+            self.fields['batches'].initial = selected
         else:
             self.fields['code_prefix'].initial = tenant.person_code_prefix
         if not self.instance.has_photo:
             self.fields.pop('remove_photo')
-        self.order_fields(['name', 'email', 'phone', 'address', 'qualification', 'code_prefix', 'batches', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
+        self.order_fields(['name', 'kind', 'email', 'phone', 'address', 'qualification', 'code_prefix', 'batches', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean_kind(self):
+        return self.cleaned_data.get('kind') or 'teacher'
     def clean_phone(self):
         value = (self.cleaned_data.get('phone') or '').strip()
         phone_validator(value)
@@ -204,7 +221,8 @@ class TeacherForm(TenantForm):
         return value
     def clean(self):
         data = super().clean()
-        self.instance.kind = 'teacher'
+        if data.get('kind') not in ('teacher', 'staff'):
+            data['kind'] = 'teacher'
         if self.instance.pk and self.instance.updated_at:
             loaded_at = (data.get('loaded_updated_at') or '').strip()
             if loaded_at and loaded_at != self.instance.updated_at.isoformat():

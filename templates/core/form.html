@@ -4,8 +4,8 @@
   <div><h1>{{ title }}</h1><p class="muted">{{ subtitle }}</p></div>
   {% if not editing_pk and kind == 'person' or not editing_pk and kind == 'teacher' %}
   <div class="actions">
-    <a class="button {% if kind == 'person' %}primary{% else %}secondary{% endif %}" href="{% url 'add' tenant.slug 'person' %}">Student / Staff form</a>
-    <a class="button {% if kind == 'teacher' %}primary{% else %}secondary{% endif %}" href="{% url 'add' tenant.slug 'teacher' %}">Teacher form</a>
+    <a class="button {% if kind == 'person' %}primary{% else %}secondary{% endif %}" href="{% url 'add' tenant.slug 'person' %}">Student form</a>
+    <a class="button {% if kind == 'teacher' %}primary{% else %}secondary{% endif %}" href="{% url 'add' tenant.slug 'teacher' %}">Teacher / Staff form</a>
   </div>
   {% endif %}
 </div>

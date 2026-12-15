@@ -668,7 +668,7 @@ def person_detail(request, pk):
 
 FORM_CONFIG = {
     'person': (Person, PersonForm, 'Person', 'people'),
-    'teacher': (Person, TeacherForm, 'Teacher', 'people'),
+    'teacher': (Person, TeacherForm, 'Teacher / staff', 'people'),
     'batch': (Batch, BatchForm, 'Batch', 'batches'),
     'enrollment': (Enrollment, EnrollmentForm, 'Enrollment', 'batches'),
     'session': (ClassSession, SessionForm, 'Class session', 'schedule'),
@@ -680,13 +680,13 @@ def record_form(request, kind, pk=None):
     required = 'finance' if kind == 'invoice' else 'records'
     if required not in request.permissions: raise PermissionDenied
     if pk and kind not in ('person', 'teacher', 'batch', 'session'): raise Http404
-    if kind == 'person' and not pk and request.method == 'GET' and request.GET.get('kind') == 'teacher':
+    if kind == 'person' and not pk and request.method == 'GET' and request.GET.get('kind') in ('teacher', 'staff'):
         return redirect('add', slug=request.tenant.slug, kind='teacher')
     model, form_class, label, target = FORM_CONFIG[kind]
     instance = get_object_or_404(model, pk=pk, institute=request.tenant) if pk else None
-    if kind == 'person' and instance and instance.kind == 'teacher' and request.method == 'GET':
+    if kind == 'person' and instance and instance.kind in ('teacher', 'staff') and request.method == 'GET':
         return redirect('edit', slug=request.tenant.slug, kind='teacher', pk=instance.pk)
-    if kind == 'teacher' and instance and instance.kind != 'teacher':
+    if kind == 'teacher' and instance and instance.kind not in ('teacher', 'staff'):
         raise Http404
     is_person_like = kind in ('person', 'teacher')
     form = form_class(request.POST or None, request.FILES or None, instance=instance, tenant=request.tenant) if is_person_like else form_class(request.POST or None, instance=instance, tenant=request.tenant)
@@ -694,7 +694,7 @@ def record_form(request, kind, pk=None):
         try:
             with transaction.atomic():
                 draft = form.save(commit=False)
-                if kind == 'teacher':
+                if kind == 'teacher' and draft.kind not in ('teacher', 'staff'):
                     draft.kind = 'teacher'
                 obj = save_record(draft, request.tenant, request.user, code_prefix=form.cleaned_data.get('code_prefix') if is_person_like and not pk else None)
                 if is_person_like: sync_person_batches(obj, list(form.cleaned_data['batches']), request.tenant, request.user)
@@ -706,8 +706,8 @@ def record_form(request, kind, pk=None):
             if not pk and is_person_like and obj.kind == 'student':
                 messages.success(request, f'Admitted {obj.name} ({obj.code}). Confirm billing terms or collect payment below.')
                 return redirect('person_detail', slug=request.tenant.slug, pk=obj.pk)
-            if not pk and is_person_like and obj.kind == 'teacher':
-                messages.success(request, f'Added teacher {obj.name} ({obj.code}).')
+            if not pk and is_person_like and obj.kind in ('teacher', 'staff'):
+                messages.success(request, f'Added {obj.get_kind_display().lower()} {obj.name} ({obj.code}).')
                 return redirect('person_detail', slug=request.tenant.slug, pk=obj.pk)
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
