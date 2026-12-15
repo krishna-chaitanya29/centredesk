@@ -165,6 +165,8 @@ class Person(TenantModel):
     kind = models.CharField(max_length=12, choices=KINDS)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=24, blank=True)
+    address = models.CharField(max_length=300, blank=True)
+    qualification = models.CharField(max_length=160, blank=True)
     whatsapp_opt_in = models.BooleanField(default=False, help_text='This person or their guardian agreed to receive WhatsApp messages from this centre.')
     guardian = models.CharField(max_length=120, blank=True)
     father_name = models.CharField(max_length=120, blank=True)
@@ -241,6 +243,7 @@ class Batch(TenantModel):
     academic_year = models.ForeignKey(AcademicYear, on_delete=models.SET_NULL, null=True, blank=True, related_name='batches')
     fee_cycle = models.CharField(max_length=16, choices=FEE_CYCLES, default='none')
     default_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(Decimal('0.01'))])
+    due_day = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)])
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     teacher = models.ForeignKey(Person, on_delete=models.SET_NULL, null=True, blank=True, related_name='teaching_batches')
     additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
@@ -268,6 +271,8 @@ class Batch(TenantModel):
         if self.teacher_id and self.teacher.kind != 'teacher': raise ValidationError({'teacher': 'Choose teaching staff.'})
         if self.fee_cycle != 'none' and not self.default_fee:
             raise ValidationError({'default_fee': 'Enter the fee amount for this billing cycle.'})
+        if self.due_day and self.due_day > 28:
+            raise ValidationError({'due_day': 'Choose a due day from 1 to 28.'})
     @property
     def fee_interval_months(self):
         return 1 if self.fee_cycle == 'monthly' else (3 if self.fee_cycle == 'term' else None)

@@ -28,9 +28,9 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
-from .forms import InstituteForm, SignupForm, PersonForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
+from .forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from .access import tenant_view
-from .services import save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import add_months, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
@@ -668,6 +668,7 @@ def person_detail(request, pk):
 
 FORM_CONFIG = {
     'person': (Person, PersonForm, 'Person', 'people'),
+    'teacher': (Person, TeacherForm, 'Teacher', 'people'),
     'batch': (Batch, BatchForm, 'Batch', 'batches'),
     'enrollment': (Enrollment, EnrollmentForm, 'Enrollment', 'batches'),
     'session': (ClassSession, SessionForm, 'Class session', 'schedule'),
@@ -678,29 +679,54 @@ def record_form(request, kind, pk=None):
     if kind not in FORM_CONFIG: raise Http404
     required = 'finance' if kind == 'invoice' else 'records'
     if required not in request.permissions: raise PermissionDenied
-    if pk and kind not in ('person', 'batch', 'session'): raise Http404
+    if pk and kind not in ('person', 'teacher', 'batch', 'session'): raise Http404
+    if kind == 'person' and not pk and request.method == 'GET' and request.GET.get('kind') == 'teacher':
+        return redirect('add', slug=request.tenant.slug, kind='teacher')
     model, form_class, label, target = FORM_CONFIG[kind]
     instance = get_object_or_404(model, pk=pk, institute=request.tenant) if pk else None
-    form = form_class(request.POST or None, request.FILES or None, instance=instance, tenant=request.tenant) if kind == 'person' else form_class(request.POST or None, instance=instance, tenant=request.tenant)
+    if kind == 'person' and instance and instance.kind == 'teacher' and request.method == 'GET':
+        return redirect('edit', slug=request.tenant.slug, kind='teacher', pk=instance.pk)
+    if kind == 'teacher' and instance and instance.kind != 'teacher':
+        raise Http404
+    is_person_like = kind in ('person', 'teacher')
+    form = form_class(request.POST or None, request.FILES or None, instance=instance, tenant=request.tenant) if is_person_like else form_class(request.POST or None, instance=instance, tenant=request.tenant)
     if request.method == 'POST' and form.is_valid():
         try:
             with transaction.atomic():
-                obj = save_record(form.save(commit=False), request.tenant, request.user, code_prefix=form.cleaned_data.get('code_prefix') if kind == 'person' and not pk else None)
-                if kind == 'person': sync_person_batches(obj, list(form.cleaned_data['batches']), request.tenant, request.user)
+                draft = form.save(commit=False)
+                if kind == 'teacher':
+                    draft.kind = 'teacher'
+                obj = save_record(draft, request.tenant, request.user, code_prefix=form.cleaned_data.get('code_prefix') if is_person_like and not pk else None)
+                if is_person_like: sync_person_batches(obj, list(form.cleaned_data['batches']), request.tenant, request.user)
                 if kind == 'batch':
                     form.save_m2m()
                     sync_batch_students(obj, list(form.cleaned_data['students']), request.tenant, request.user)
         except ValidationError as e: form.add_error(None, '; '.join(e.messages))
         else:
-            if kind == 'person' and not pk and obj.kind == 'student':
+            if not pk and is_person_like and obj.kind == 'student':
                 messages.success(request, f'Admitted {obj.name} ({obj.code}). Confirm billing terms or collect payment below.')
+                return redirect('person_detail', slug=request.tenant.slug, pk=obj.pk)
+            if not pk and is_person_like and obj.kind == 'teacher':
+                messages.success(request, f'Added teacher {obj.name} ({obj.code}).')
                 return redirect('person_detail', slug=request.tenant.slug, pk=obj.pk)
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
             if kind == 'session': return redirect(f"{reverse('schedule', kwargs={'slug': request.tenant.slug})}?when=upcoming")
             return redirect(target, slug=request.tenant.slug)
     can_delete_batch = kind == 'batch' and instance and not instance.enrollments.exists() and not instance.sessions.exists()
-    return render(request, 'core/form.html', {'title': f'{"Edit" if pk else "Add"} {label.lower()}', 'form': form, 'subtitle': 'All dates and session times use India Standard Time (IST).', 'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}), 'multipart': kind == 'person', 'person_code': instance.code if kind == 'person' and instance else None, 'person_form': kind == 'person', 'editing_batch': kind == 'batch' and instance, 'can_delete_batch': can_delete_batch})
+    return render(request, 'core/form.html', {
+        'title': f'{"Edit" if pk else "Add"} {label.lower()}',
+        'form': form,
+        'kind': kind,
+        'editing_pk': pk,
+        'subtitle': 'All dates and session times use India Standard Time (IST).',
+        'cancel_url': reverse(target, kwargs={'slug': request.tenant.slug}),
+        'multipart': is_person_like,
+        'person_code': instance.code if is_person_like and instance else None,
+        'person_form': kind == 'person',
+        'editing_batch': kind == 'batch' and instance,
+        'can_delete_batch': can_delete_batch,
+    })
 
 @tenant_view()
 def batches(request):
@@ -1581,7 +1607,12 @@ def student_fees(request, pk):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
     schedule = BillingSchedule.objects.filter(institute=request.tenant, student=student).first()
     action = request.POST.get('action') if request.method == 'POST' else None
-    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': student.joined_on})
+    student_batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=student).distinct().order_by('name'))
+    default_due_day = student_batches[0].due_day if student_batches else 1
+    first_month = student.joined_on.replace(day=1)
+    if default_due_day < student.joined_on.day:
+        first_month = add_months(first_month, 1)
+    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': first_month, 'due_day': default_due_day})
     waiver = BillingWaiver.objects.filter(institute=request.tenant, schedule=schedule).first() if schedule else None
     waiver_form = BillingWaiverForm(request.POST if action == 'record_waiver' else None, prefix='waiver', initial={'starts_on': student.joined_on, 'ends_on': schedule.starts_on - timedelta(days=1) if schedule else None})
     if request.method == 'POST':
@@ -1595,6 +1626,8 @@ def student_fees(request, pk):
                             raise ValidationError('The first billing month and interval are locked after bills or a waiver are recorded. Adjust the fee amount for future periods.')
                     obj = form.save(commit=False)
                     obj.institute, obj.student = request.tenant, student
+                    if not (request.POST.get('due_day') or '').strip() and not schedule:
+                        obj.due_day = default_due_day
                     obj.full_clean()
                     obj.save()
                     audit(request.tenant, request.user, 'billing schedule saved', obj)

@@ -1,12 +1,20 @@
 {% extends 'base.html' %}
 {% block content %}
-<div class="page-heading"><div><h1>{{ title }}</h1><p class="muted">{{ subtitle }}</p></div></div>
+<div class="page-heading">
+  <div><h1>{{ title }}</h1><p class="muted">{{ subtitle }}</p></div>
+  {% if not editing_pk and kind == 'person' or not editing_pk and kind == 'teacher' %}
+  <div class="actions">
+    <a class="button {% if kind == 'person' %}primary{% else %}secondary{% endif %}" href="{% url 'add' tenant.slug 'person' %}">Student / Staff form</a>
+    <a class="button {% if kind == 'teacher' %}primary{% else %}secondary{% endif %}" href="{% url 'add' tenant.slug 'teacher' %}">Teacher form</a>
+  </div>
+  {% endif %}
+</div>
 <section class="panel form-panel">
-  <form method="post"{% if multipart %} enctype="multipart/form-data"{% endif %}>
+  <form method="post"{% if multipart %} enctype="multipart/form-data"{% endif %} class="stack-form">
     {% csrf_token %}
     {% if person_code %}<div class="notice">Centre code: <strong>{{ person_code }}</strong>. The code stays with this person.</div>{% endif %}
     {% include 'core/form_fields.html' %}
-    {% if person_form %}
+    {% if multipart %}
     <div id="photo-processing-status" class="photo-status-box" hidden>
       <img id="photo-preview-img" src="" alt="Selected photo preview">
       <div>

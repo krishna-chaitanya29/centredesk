@@ -164,14 +164,68 @@ class PersonForm(TenantForm):
             apply_pending_person_photo(person)
         return person
 
+class TeacherForm(TenantForm):
+    code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as CD001, CD002.')
+    email = forms.EmailField(required=True, label='Email address', widget=forms.EmailInput(attrs={'placeholder': 'teacher@example.com'}))
+    phone = forms.RegexField(PHONE_REGEX, max_length=24, required=True, label='Phone / WhatsApp', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}))
+    address = forms.CharField(max_length=300, required=False, label='Address', widget=forms.Textarea(attrs={'rows': 2, 'placeholder': 'Street, area, city'}))
+    qualification = forms.CharField(max_length=160, required=False, label='Qualification', widget=forms.TextInput(attrs={'placeholder': 'e.g. M.Sc Mathematics, B.Ed'}))
+    batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches', help_text='Optional. Assign batches this teacher teaches.')
+    photo_capture = forms.FileField(required=False, label='Take photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}))
+    photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}))
+    remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
+    loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
+    class Meta:
+        model = Person
+        fields = ['name', 'email', 'phone', 'address', 'qualification', 'joined_on', 'active']
+        widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        tenant = self.instance.institute
+        self.instance.kind = 'teacher'
+        self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True)
+        if self.instance.pk:
+            self.fields.pop('code_prefix')
+            if self.instance.updated_at:
+                self.fields['loaded_updated_at'].initial = self.instance.updated_at.isoformat()
+            teacher_ids = list(Batch.objects.filter(institute=tenant).filter(Q(teacher=self.instance) | Q(additional_teachers=self.instance)).values_list('pk', flat=True))
+            self.fields['batches'].queryset = Batch.objects.filter(institute=tenant).filter(Q(active=True) | Q(pk__in=teacher_ids)).distinct()
+            self.fields['batches'].initial = teacher_ids
+        else:
+            self.fields['code_prefix'].initial = tenant.person_code_prefix
+        if not self.instance.has_photo:
+            self.fields.pop('remove_photo')
+        self.order_fields(['name', 'email', 'phone', 'address', 'qualification', 'code_prefix', 'batches', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
+    def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean_phone(self):
+        value = (self.cleaned_data.get('phone') or '').strip()
+        phone_validator(value)
+        validate_real_phone(value)
+        return value
+    def clean(self):
+        data = super().clean()
+        self.instance.kind = 'teacher'
+        if self.instance.pk and self.instance.updated_at:
+            loaded_at = (data.get('loaded_updated_at') or '').strip()
+            if loaded_at and loaded_at != self.instance.updated_at.isoformat():
+                raise forms.ValidationError('This record was updated in another tab or by another user. Reload the page before saving your changes.')
+        name = (data.get('name') or '').strip()
+        phone_digits = _normalize_phone(data.get('phone'))
+        if name and phone_digits and data.get('active', True):
+            candidates = Person.objects.filter(institute=self.instance.institute, active=True, name__iexact=name).exclude(pk=self.instance.pk).exclude(phone='')
+            if any(_normalize_phone(existing) == phone_digits for existing in candidates.values_list('phone', flat=True)):
+                raise forms.ValidationError('An active person with this name and phone number already exists in this institute.')
+        return data
+
 class BatchForm(TenantForm):
     students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Enrolled students')
     class Meta:
         model = Batch
-        fields = ['name', 'course', 'fee_cycle', 'default_fee', 'teacher', 'additional_teachers', 'staff_members', 'active']
+        fields = ['name', 'course', 'fee_cycle', 'default_fee', 'due_day', 'teacher', 'additional_teachers', 'staff_members', 'active']
         labels = {
             'fee_cycle': 'Batch fee schedule',
             'default_fee': 'Fee per cycle (₹)',
+            'due_day': 'Fee due day (1–28)',
             'teacher': 'Lead teacher',
             'additional_teachers': 'Other teachers',
             'staff_members': 'Other staff',
@@ -179,9 +233,11 @@ class BatchForm(TenantForm):
         widgets = {
             'additional_teachers': forms.CheckboxSelectMultiple,
             'staff_members': forms.CheckboxSelectMultiple,
+            'due_day': forms.NumberInput(attrs={'min': 1, 'max': 28}),
         }
         help_texts = {
             'default_fee': 'Applied to newly enrolled students without a conflicting schedule.',
+            'due_day': 'Day of each billing month/term when fees are due (1–28).',
         }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -189,6 +245,7 @@ class BatchForm(TenantForm):
         self.fields['teacher'].empty_label = 'No lead teacher assigned yet'
         self.fields['fee_cycle'].required = False
         self.fields['default_fee'].required = False
+        self.fields['due_day'].required = False
         self.fields['default_fee'].widget.attrs['placeholder'] = 'e.g. 1500'
         self.fields['teacher'].queryset = self.fields['teacher'].queryset.filter(kind='teacher').filter(Q(active=True) | Q(pk=self.instance.teacher_id))
         self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher', active=True)
@@ -209,9 +266,16 @@ class BatchForm(TenantForm):
             return f'{person.name} — {", ".join(names)}' if names else f'{person.name} — no batch yet'
         self.fields['teacher'].label_from_instance = teacher_label
         self.fields['additional_teachers'].label_from_instance = teacher_label
-        self.order_fields(['name', 'course', 'fee_cycle', 'default_fee', 'teacher', 'additional_teachers', 'staff_members', 'students', 'active'])
+        self.order_fields(['name', 'course', 'fee_cycle', 'default_fee', 'due_day', 'teacher', 'additional_teachers', 'staff_members', 'students', 'active'])
     def clean_fee_cycle(self):
         return self.cleaned_data.get('fee_cycle') or 'none'
+    def clean_due_day(self):
+        val = self.cleaned_data.get('due_day')
+        if val is None:
+            return 1
+        if val < 1 or val > 28:
+            raise forms.ValidationError('Choose a due day from 1 to 28.')
+        return val
     def clean(self):
         data = super().clean()
         if data.get('fee_cycle') and data['fee_cycle'] != 'none' and not data.get('default_fee'):
@@ -280,12 +344,17 @@ class BillingScheduleForm(forms.ModelForm):
     class Meta:
         model = BillingSchedule
         fields = ['amount', 'interval_months', 'starts_on', 'due_day', 'active']
-        widgets = {'starts_on': forms.DateInput(attrs={'type': 'date'})}
+        widgets = {
+            'starts_on': forms.DateInput(attrs={'type': 'date'}),
+            'due_day': forms.HiddenInput(),
+        }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['amount'].label = 'Fee for each billing period (INR)'
-        self.fields['starts_on'].label = 'First billing month'
-        self.fields['due_day'].help_text = 'Day 1–28 of the first month in each period.'
+        self.fields['starts_on'].label = 'First billing date'
+        self.fields['due_day'].required = False
+    def clean_due_day(self):
+        return self.cleaned_data.get('due_day') or (self.instance.due_day if self.instance and self.instance.pk else 1)
 
 class BillingWaiverForm(forms.ModelForm):
     class Meta:

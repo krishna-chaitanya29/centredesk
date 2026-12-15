@@ -2212,6 +2212,7 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertIsNone(summary[self.b2.pk]['attendance_pct'])
 
     def test_student_fees_defaults_starts_on_to_joined_on(self):
+        from .services import add_months
         mid_month = self.today.replace(day=15)
         s = Person.objects.create(
             institute=self.t, name='Mid Month', kind='student', code='RA002',
@@ -2219,4 +2220,53 @@ class ReviewFixesRegressionTests(TestCase):
         )
         res = self.client.get(reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': s.pk}))
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.context['form'].initial['starts_on'], mid_month)
+        # Since default due_day=1 < joined_on.day=15, starts_on advances to next month's 1st so student isn't immediately overdue
+        self.assertEqual(res.context['form'].initial['starts_on'], add_months(mid_month.replace(day=1), 1))
+
+    def test_batch_due_day_propagates_to_enrolled_student_schedule(self):
+        res = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'batch'}), {
+            'name': 'Physics Batch',
+            'course': 'Physics',
+            'fee_cycle': 'monthly',
+            'default_fee': '2000.00',
+            'due_day': '10',
+            'students': [str(self.student.pk)],
+            'active': 'on',
+        })
+        self.assertEqual(res.status_code, 302)
+        batch = Batch.objects.get(institute=self.t, name='Physics Batch')
+        self.assertEqual(batch.due_day, 10)
+        sched = BillingSchedule.objects.get(institute=self.t, student=self.student)
+        self.assertEqual(sched.due_day, 10)
+        self.assertEqual(sched.amount, Decimal('2000.00'))
+
+    def test_separate_teacher_form_requires_name_email_phone_and_saves_address_qualification(self):
+        bad = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'teacher'}), {
+            'name': 'Prof. Nair',
+            'email': '',
+            'phone': '',
+            'code_prefix': 'RA',
+            'joined_on': self.today.isoformat(),
+            'active': 'on',
+        })
+        self.assertEqual(bad.status_code, 200)
+        self.assertContains(bad, 'This field is required')
+
+        ok = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'teacher'}), {
+            'name': 'Prof. Nair',
+            'email': 'nair@example.com',
+            'phone': '+91 98765 43219',
+            'address': '42 MG Road, Bengaluru',
+            'qualification': 'M.Sc Physics, B.Ed',
+            'code_prefix': 'RA',
+            'joined_on': self.today.isoformat(),
+            'active': 'on',
+        })
+        self.assertEqual(ok.status_code, 302)
+        teacher = Person.objects.get(institute=self.t, name='Prof. Nair')
+        self.assertEqual(teacher.kind, 'teacher')
+        self.assertEqual(teacher.qualification, 'M.Sc Physics, B.Ed')
+        self.assertEqual(teacher.address, '42 MG Road, Bengaluru')
+        detail = self.client.get(reverse('person_detail', kwargs={'slug': self.t.slug, 'pk': teacher.pk}))
+        self.assertContains(detail, 'M.Sc Physics, B.Ed')
+        self.assertContains(detail, '42 MG Road, Bengaluru')

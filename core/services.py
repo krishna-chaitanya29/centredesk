@@ -181,9 +181,11 @@ def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False):
     if existing and not force:
         return existing
     today = timezone.localdate()
+    batch_due_day = min(max(int(batch.due_day or 1), 1), 28)
     if existing:
         existing.amount = batch.default_fee
         existing.interval_months = interval
+        existing.due_day = batch_due_day
         existing.active = True
         existing.full_clean()
         existing.save()
@@ -195,7 +197,7 @@ def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False):
         amount=batch.default_fee,
         interval_months=interval,
         starts_on=today.replace(day=1),
-        due_day=min(today.day, 28),
+        due_day=batch_due_day,
         active=True,
     )
     sched.full_clean()
