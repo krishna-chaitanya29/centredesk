@@ -5,7 +5,7 @@
   </div>
   <div class="actions">
     <a class="button secondary" href="{% url 'fees' tenant.slug %}">Back to fees</a>
-    <a class="button secondary" href="{% url 'batches' tenant.slug %}">View batch roster</a>
+    <a class="button secondary" href="{% url 'batch_detail' tenant.slug batch.slug %}">View batch roster</a>
   </div>
 </div>
 

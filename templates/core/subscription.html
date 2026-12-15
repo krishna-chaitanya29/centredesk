@@ -7,22 +7,6 @@
   <span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span>
 </div>
 
-<div class="card-grid">
-  {% for key, plan in plans.items %}
-  {% if plan.is_active %}
-  <article class="panel subscription-plan {% if plan.is_featured %}featured{% endif %}">
-    <div class="fee-chip-row" style="margin-bottom:8px;">
-      {% if plan.is_featured %}<span class="fee-chip info">Most popular</span>{% endif %}
-      <span class="fee-chip success">Up to {{ plan.students }} students</span>
-    </div>
-    <h2>{{ plan.label }} · ₹{{ plan.price_inr }}/mo</h2>
-    <p class="muted">{{ plan.summary }}</p>
-    <p><strong>Annual:</strong> ₹{{ plan.annual_inr }}/yr</p>
-  </article>
-  {% endif %}
-  {% endfor %}
-</div>
-
 <div class="dashboard-grid spaced">
   <section class="panel current-plan-panel">
     <h2>Your current plan</h2>
@@ -60,6 +44,22 @@
       <button class="button">Submit payment &amp; activate request</button>
     </form>
   </section>
+</div>
+
+<div class="card-grid spaced">
+  {% for key, plan in plans.items %}
+  {% if plan.is_active %}
+  <article class="panel subscription-plan {% if plan.is_featured %}featured{% endif %}">
+    <div class="fee-chip-row" style="margin-bottom:8px;">
+      {% if plan.is_featured %}<span class="fee-chip info">Most popular</span>{% endif %}
+      <span class="fee-chip success">Up to {{ plan.students }} students</span>
+    </div>
+    <h2>{{ plan.label }} · ₹{{ plan.price_inr }}/mo</h2>
+    <p class="muted">{{ plan.summary }}</p>
+    <p><strong>Annual:</strong> ₹{{ plan.annual_inr }}/yr</p>
+  </article>
+  {% endif %}
+  {% endfor %}
 </div>
 
 {% if orders %}

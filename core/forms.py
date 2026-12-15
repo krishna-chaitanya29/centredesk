@@ -22,6 +22,12 @@ def _normalize_phone(value):
         return digits[1:]
     return digits
 
+def validate_real_phone(value):
+    digits = re.sub(r'\D', '', value or '')
+    if len(digits) < 10 or len(digits) > 15 or len(set(digits)) == 1 or len(set(digits[-10:])) == 1:
+        raise forms.ValidationError('Enter a valid 10-digit phone number (avoid repeated digits like 0000000000).')
+    return value
+
 class InstituteForm(forms.Form):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
     institute_type = forms.ChoiceField(choices=Institute.INSTITUTE_TYPES, initial='coaching', required=False, label='Institute type')
@@ -96,6 +102,7 @@ class PersonForm(TenantForm):
         value = (self.cleaned_data.get('phone') or '').strip()
         if value:
             phone_validator(value)
+            validate_real_phone(value)
         return value
     def clean(self):
         data = super().clean()
@@ -251,6 +258,14 @@ class SessionForm(TenantForm):
             self.fields['starts_at'].initial = now.strftime('%Y-%m-%dT%H:%M')
             self.fields['ends_at'].initial = (now + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')
 
+    def clean(self):
+        data = super().clean()
+        starts_at = data.get('starts_at')
+        ends_at = data.get('ends_at')
+        if starts_at and ends_at and ends_at <= starts_at:
+            self.add_error('ends_at', 'End time must be after start time.')
+        return data
+
 class InvoiceForm(TenantForm):
     class Meta:
         model = Invoice
@@ -345,10 +360,11 @@ class InstituteSettingsForm(forms.ModelForm):
         return self.cleaned_data['person_code_prefix'].upper()
 
 class EnquiryForm(TenantForm):
-    phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}))
+    phone = forms.RegexField(PHONE_REGEX, max_length=24, required=False, label='Phone / WhatsApp', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel', 'placeholder': '+91 98765 43210'}))
+    contact_unavailable = forms.BooleanField(required=False, label='Contact unavailable')
     class Meta:
         model = Enquiry
-        fields = ['student_name', 'guardian_name', 'phone', 'email', 'course_interest', 'preferred_batch', 'source', 'status', 'follow_up_date', 'notes']
+        fields = ['student_name', 'guardian_name', 'phone', 'contact_unavailable', 'email', 'course_interest', 'preferred_batch', 'source', 'status', 'follow_up_date', 'notes']
         widgets = {
             'follow_up_date': forms.DateInput(attrs={'type': 'date'}),
             'notes': forms.Textarea(attrs={'rows': 2}),
@@ -356,6 +372,15 @@ class EnquiryForm(TenantForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['preferred_batch'].empty_label = 'Select a batch (optional)'
+    def clean(self):
+        data = super().clean()
+        phone = (data.get('phone') or '').strip()
+        unavailable = data.get('contact_unavailable')
+        if phone:
+            validate_real_phone(phone)
+        elif not unavailable:
+            self.add_error('phone', 'Enter a valid 10-digit phone number or check Contact unavailable.')
+        return data
 
 class EnquiryUpdateForm(forms.ModelForm):
     class Meta:

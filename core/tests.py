@@ -2138,3 +2138,85 @@ class QaAuditRegressionTests(TestCase):
         self.assertIn(self.owner.username, inv_cash.waived_reason)
         inv_page = self.client.get(reverse('invoice', kwargs={'slug': self.t.slug, 'pk': inv_cash.pk}))
         self.assertContains(inv_page, f'By {self.owner.username}')
+
+
+class ReviewFixesRegressionTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user('rev_owner', 'rev@example.com', 'RevPass!2026')
+        self.t = Institute.objects.create(name='Review Academy', slug='review-academy', person_code_prefix='RA')
+        Membership.objects.create(institute=self.t, user=self.owner, role='owner')
+        Subscription.objects.create(institute=self.t, plan='growth', status='active', valid_until=timezone.localdate() + timedelta(days=30))
+        self.client.force_login(self.owner)
+        self.today = timezone.localdate()
+        self.b1 = Batch.objects.create(institute=self.t, name='Python Essentials', course='Python', active=True)
+        self.b2 = Batch.objects.create(institute=self.t, name='Web Dev', course='Web', active=True)
+        self.student = Person.objects.create(
+            institute=self.t, name='Test Student', kind='student', code='RA001',
+            guardian='Parent', phone='9876543210', joined_on=self.today, active=True,
+        )
+
+    def test_session_form_rejects_end_before_start_without_constraint_error(self):
+        start = timezone.localtime(timezone.now()).replace(minute=0, second=0, microsecond=0) + timedelta(hours=2)
+        end = start - timedelta(hours=1)
+        res = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'session'}), {
+            'batch': str(self.b1.pk),
+            'starts_at': start.strftime('%Y-%m-%dT%H:%M'),
+            'ends_at': end.strftime('%Y-%m-%dT%H:%M'),
+            'room': 'Room 1',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'End time must be after start time.')
+        self.assertNotContains(res, 'session_positive_duration')
+
+    def test_enquiry_rejects_repeated_dummy_phone_and_allows_contact_unavailable(self):
+        bad = self.client.post(reverse('enquiries', kwargs={'slug': self.t.slug}), {
+            'student_name': 'Dummy Lead',
+            'phone': '0000000000',
+            'status': 'new',
+        })
+        self.assertEqual(bad.status_code, 200)
+        self.assertContains(bad, 'avoid repeated digits')
+
+        ok = self.client.post(reverse('enquiries', kwargs={'slug': self.t.slug}), {
+            'student_name': 'Walk-in Lead',
+            'phone': '',
+            'contact_unavailable': 'on',
+            'source': 'Walk-in',
+            'status': 'new',
+        })
+        self.assertEqual(ok.status_code, 302)
+
+    def test_reports_no_batch_double_counting_and_respects_enrolled_on(self):
+        # Enroll student in b1 on day 1, mark attendance yesterday, then enroll in b2 today
+        yesterday = self.today - timedelta(days=1)
+        Enrollment.objects.create(institute=self.t, batch=self.b1, student=self.student, enrolled_on=yesterday)
+        Attendance.objects.create(institute=self.t, person=self.student, date=yesterday, status='present', recorded_by=self.owner)
+
+        inv = Invoice.objects.create(
+            institute=self.t, student=self.student, batch=self.b1,
+            description='Tuition', amount=Decimal('3000.00'), due_date=self.today,
+        )
+        Payment.objects.create(
+            institute=self.t, invoice=inv, amount=Decimal('1000.00'),
+            method='cash', status='confirmed', recorded_by=self.owner,
+        )
+        # Join second batch today
+        Enrollment.objects.create(institute=self.t, batch=self.b2, student=self.student, enrolled_on=self.today)
+
+        res = self.client.get(reverse('reports', kwargs={'slug': self.t.slug}), {'year': self.today.year, 'month': self.today.month})
+        self.assertEqual(res.status_code, 200)
+        summary = {r['batch'].pk: r for r in res.context['batches_summary']}
+        self.assertEqual(summary[self.b1.pk]['collected'], Decimal('1000.00'))
+        self.assertEqual(summary[self.b2.pk]['collected'], Decimal('0'))
+        self.assertEqual(summary[self.b1.pk]['attendance_pct'], 100)
+        self.assertIsNone(summary[self.b2.pk]['attendance_pct'])
+
+    def test_student_fees_defaults_starts_on_to_joined_on(self):
+        mid_month = self.today.replace(day=15)
+        s = Person.objects.create(
+            institute=self.t, name='Mid Month', kind='student', code='RA002',
+            guardian='Parent', phone='9876500009', joined_on=mid_month, standard_fee=Decimal('2500.00'), active=True,
+        )
+        res = self.client.get(reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': s.pk}))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.context['form'].initial['starts_on'], mid_month)

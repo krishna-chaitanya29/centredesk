@@ -36,13 +36,15 @@ def generate_due_invoices(tenant, user, schedule_id, *, through=None):
     if not schedule.active or not schedule.student.active: raise ValidationError('Activate the student and billing schedule first.')
     through = through or timezone.localdate()
     if through > timezone.localdate(): raise ValidationError('Future billing periods cannot be generated yet.')
+    student_batch_ids = list(Enrollment.objects.filter(institute=tenant, student=schedule.student, batch__active=True).values_list('batch_id', flat=True))
+    attributed_batch_id = student_batch_ids[0] if len(student_batch_ids) == 1 else None
     count = 0
     period = schedule.starts_on
     for _ in range(120):
         if period > through: return count
         next_period = add_months(period, schedule.interval_months)
         if not Invoice.objects.filter(institute=tenant, billing_schedule=schedule, period_start=period).exists():
-            obj = Invoice(institute=tenant, student=schedule.student, billing_schedule=schedule,
+            obj = Invoice(institute=tenant, student=schedule.student, batch_id=attributed_batch_id, billing_schedule=schedule,
                           period_start=period, period_end=next_period - timedelta(days=1),
                           description=f'Tuition · {period:%b %Y}' if schedule.interval_months == 1 else f'Tuition · {period:%b %Y}–{next_period - timedelta(days=1):%b %Y}',
                           amount=schedule.amount, due_date=period + timedelta(days=schedule.due_day - 1))

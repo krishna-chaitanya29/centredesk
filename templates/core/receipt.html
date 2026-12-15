@@ -51,7 +51,10 @@
     <div><dt>Transaction reference</dt><dd>{{ payment.reference|default:'—' }}</dd></div>
     <div><dt>Recorded by</dt><dd>{{ recorded_by_name|default:"Verified gateway" }}</dd></div>
     <div><dt>Confirmation</dt><dd>{{ payment.get_status_display }}{% if payment.confirmed_by %} · {{ payment.confirmed_by.username }}{% endif %}</dd></div>
-    <div class="total"><dt>Amount</dt><dd>₹{{ payment.amount|floatformat:2 }}</dd></div>
+    <div><dt>Invoice total</dt><dd>₹{{ payment.invoice.amount|floatformat:2 }}</dd></div>
+    <div><dt>Total paid on invoice</dt><dd>₹{{ payment.invoice.paid|floatformat:2 }}</dd></div>
+    <div><dt>Remaining balance</dt><dd>₹{{ payment.invoice.balance|floatformat:2 }}</dd></div>
+    <div class="total"><dt>This payment</dt><dd>₹{{ payment.amount|floatformat:2 }}</dd></div>
   </dl>
   <p class="muted">This confirms a recorded payment and is not a tax invoice. Thank you.</p>
 </article>

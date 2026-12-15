@@ -6,6 +6,8 @@
       <span class="fee-chip info">{{ person.code }}</span>
       <span class="fee-chip neutral">{{ person.get_kind_display }}</span>
       <span class="fee-chip {% if person.active %}success{% else %}neutral{% endif %}">{% if person.active %}Active{% else %}Inactive{% endif %}</span>
+      {% if person.kind == 'student' and not person.phone %}<span class="fee-chip warning">Phone missing (parent portal needs phone)</span>{% endif %}
+      {% if person.kind == 'student' and not has_billing_setup %}<span class="fee-chip warning">Fee setup incomplete</span>{% endif %}
     </div>
   </div>
   <div class="actions">
@@ -28,12 +30,19 @@
     </div>
   </div>
   <div class="fee-totals">
-    <div><span>Attendance</span><strong>{{ att_percent }}%</strong></div>
+    <div><span>Attendance</span><strong>{% if att_total %}{{ att_percent }}%{% else %}No data{% endif %}</strong></div>
     {% if person.kind == 'student' and 'finance' in permissions %}
-    <div><span>Fee pending</span><strong>₹{{ fee_pending|floatformat:0 }}</strong></div>
+    <div><span>Fee status</span><strong>{% if not has_billing_setup %}No bills{% elif fee_pending > 0 %}₹{{ fee_pending|floatformat:0 }} due{% else %}Paid{% endif %}</strong></div>
     {% endif %}
   </div>
 </section>
+
+{% if person.kind == 'student' and 'finance' in permissions and not has_billing_setup %}
+<div class="notice warning spaced" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+  <span><strong>Fee setup incomplete:</strong> {% if person.standard_fee %}Agreed fee ₹{{ person.standard_fee|floatformat:0 }} is saved as a reference, but no billing schedule or invoice has been created yet.{% else %}No billing schedule or invoice has been created for this student yet.{% endif %}</span>
+  <a class="button" href="{% url 'student_fees' tenant.slug person.pk %}">Set up billing &amp; collect →</a>
+</div>
+{% endif %}
 
 <div class="dashboard-grid spaced">
   <section class="panel">

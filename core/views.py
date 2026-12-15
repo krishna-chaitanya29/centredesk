@@ -635,11 +635,13 @@ def person_detail(request, pk):
     recent_attendance = list(att_qs.select_related('batch').order_by('-date')[:10])
     invoices = []
     fee_billed = fee_paid = fee_pending = Decimal('0')
+    has_billing_setup = False
     if person.kind == 'student' and 'finance' in request.permissions:
         invoices = list(Invoice.objects.filter(institute=request.tenant, student=person).prefetch_related('payments').order_by('-due_date', '-pk')[:10])
         fee_billed = sum((i.amount for i in invoices if not i.waived), Decimal('0'))
         fee_paid = sum((i.paid for i in invoices), Decimal('0'))
         fee_pending = sum((i.balance for i in invoices), Decimal('0'))
+        has_billing_setup = bool(invoices) or BillingSchedule.objects.filter(institute=request.tenant, student=person).exists()
     wa_url = None
     if person.phone:
         try:
@@ -658,7 +660,10 @@ def person_detail(request, pk):
         'fee_billed': fee_billed,
         'fee_paid': fee_paid,
         'fee_pending': fee_pending,
+        'has_billing_setup': has_billing_setup,
         'wa_url': wa_url,
+        'back_url': reverse('people', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to people',
     })
 
 FORM_CONFIG = {
@@ -687,6 +692,9 @@ def record_form(request, kind, pk=None):
                     sync_batch_students(obj, list(form.cleaned_data['students']), request.tenant, request.user)
         except ValidationError as e: form.add_error(None, '; '.join(e.messages))
         else:
+            if kind == 'person' and not pk and obj.kind == 'student':
+                messages.success(request, f'Admitted {obj.name} ({obj.code}). Confirm billing terms or collect payment below.')
+                return redirect('person_detail', slug=request.tenant.slug, pk=obj.pk)
             messages.success(request, f'{label} saved.')
             if kind == 'invoice': return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
             if kind == 'session': return redirect(f"{reverse('schedule', kwargs={'slug': request.tenant.slug})}?when=upcoming")
@@ -1505,6 +1513,8 @@ def batch_fees(request, pk):
         'batch_collected': batch_collected,
         'batch_pending': batch_pending,
         'collection_pct': collection_pct,
+        'back_url': reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug}),
+        'back_label': 'Back to batch',
     })
 
 @require_POST
@@ -1571,7 +1581,7 @@ def student_fees(request, pk):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
     schedule = BillingSchedule.objects.filter(institute=request.tenant, student=student).first()
     action = request.POST.get('action') if request.method == 'POST' else None
-    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': student.joined_on.replace(day=1)})
+    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': student.joined_on})
     waiver = BillingWaiver.objects.filter(institute=request.tenant, schedule=schedule).first() if schedule else None
     waiver_form = BillingWaiverForm(request.POST if action == 'record_waiver' else None, prefix='waiver', initial={'starts_on': student.joined_on, 'ends_on': schedule.starts_on - timedelta(days=1) if schedule else None})
     if request.method == 'POST':
@@ -1655,6 +1665,8 @@ def student_fees(request, pk):
         'is_owner': is_owner, 'require_admin_conf': require_admin_conf,
         'outstanding': outstanding, 'paid': sum((item.paid for item in invoices), Decimal('0')),
         'whatsapp_reminder_url': _fee_reminder_url(request, student, outstanding),
+        'back_url': reverse('fees', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to fees',
     })
 
 @never_cache
@@ -2181,6 +2193,8 @@ def invoice(request, pk):
         'is_owner': is_owner,
         'require_admin_conf': require_admin_conf,
         'whatsapp_reminder_url': _fee_reminder_url(request, obj.student, obj.balance, label=f'{obj.number} ({obj.description})'),
+        'back_url': reverse('student_fees', kwargs={'slug': request.tenant.slug, 'pk': obj.student.pk}),
+        'back_label': 'Back to student fees',
     })
 
 @require_POST
@@ -2212,7 +2226,14 @@ def receipt(request, pk):
     recorded_by_name = ''
     if p.recorded_by:
         recorded_by_name = p.recorded_by.get_full_name().strip() or p.recorded_by.username
-    return render(request, 'core/receipt.html', {'title': p.number, 'payment': p, 'whatsapp_link': whatsapp_link, 'recorded_by_name': recorded_by_name})
+    return render(request, 'core/receipt.html', {
+        'title': p.number,
+        'payment': p,
+        'whatsapp_link': whatsapp_link,
+        'recorded_by_name': recorded_by_name,
+        'back_url': reverse('invoice', kwargs={'slug': request.tenant.slug, 'pk': p.invoice.pk}),
+        'back_label': 'Back to invoice',
+    })
 
 @tenant_view('messaging')
 def whatsapp_center(request):
@@ -2772,20 +2793,51 @@ def reports_view(request):
     pending = sum((i.balance for i in invoices), Decimal('0'))
 
     att_qs = Attendance.objects.filter(institute=request.tenant, date__range=(start_date, end_date))
-    att_total = att_qs.count()
-    att_present = att_qs.filter(status__in=('present', 'late')).count()
-    att_absent = att_qs.filter(status='absent').count()
+    att_records = list(att_qs)
+    att_total = len(att_records)
+    att_present = sum(1 for a in att_records if a.status in ('present', 'late'))
+    att_absent = sum(1 for a in att_records if a.status == 'absent')
     att_pct = round(att_present * 100 / att_total) if att_total else 0
 
+    active_batches = list(Batch.objects.filter(institute=request.tenant, active=True).prefetch_related('enrollments'))
+    active_batch_ids = {b.pk for b in active_batches}
+    student_active_batches = {}
+    enrollment_dates = {}
+    for b in active_batches:
+        for e in b.enrollments.all():
+            student_active_batches.setdefault(e.student_id, []).append(b.pk)
+            enrollment_dates[(b.pk, e.student_id)] = e.enrolled_on
+
+    batch_collected_map = {b.pk: Decimal('0') for b in active_batches}
+    unallocated_collected = Decimal('0')
+    for p in payments:
+        inv_batch_id = p.invoice.batch_id
+        if inv_batch_id and inv_batch_id in active_batch_ids:
+            batch_collected_map[inv_batch_id] += p.amount
+        else:
+            s_batches = student_active_batches.get(p.invoice.student_id, [])
+            if len(s_batches) == 1:
+                batch_collected_map[s_batches[0]] += p.amount
+            else:
+                unallocated_collected += p.amount
+
     batches_summary = []
-    for b in Batch.objects.filter(institute=request.tenant, active=True).prefetch_related('enrollments'):
-        s_ids = [e.student_id for e in b.enrollments.all()]
-        b_att = att_qs.filter(person_id__in=s_ids)
-        b_tot = b_att.count()
-        b_pres = b_att.filter(status__in=('present', 'late')).count()
-        b_pct = round(b_pres * 100 / b_tot) if b_tot else 0
-        b_col = sum((p.amount for p in payments if p.invoice.student_id in s_ids), Decimal('0'))
-        batches_summary.append({'batch': b, 'students': len(s_ids), 'collected': b_col, 'attendance_pct': b_pct})
+    for b in active_batches:
+        s_ids = {e.student_id for e in b.enrollments.all()}
+        b_att = [
+            a for a in att_records
+            if a.batch_id == b.pk or (a.batch_id is None and a.person_id in s_ids and a.date >= enrollment_dates[(b.pk, a.person_id)])
+        ]
+        b_tot = len(b_att)
+        b_pres = sum(1 for a in b_att if a.status in ('present', 'late'))
+        b_pct = round(b_pres * 100 / b_tot) if b_tot else None
+        batches_summary.append({
+            'batch': b,
+            'students': len(s_ids),
+            'collected': batch_collected_map[b.pk],
+            'attendance_pct': b_pct,
+            'marked_count': b_tot,
+        })
 
     if request.GET.get('export') == 'csv':
         response = HttpResponse(content_type='text/csv; charset=utf-8')
@@ -2798,7 +2850,10 @@ def reports_view(request):
         w.writerow([])
         w.writerow(['Batch', 'Students', 'Collected (INR)', 'Attendance %'])
         for row in batches_summary:
-            w.writerow([row['batch'].name, row['students'], f'{row["collected"]:.2f}', f'{row["attendance_pct"]}%'])
+            att_label = f'{row["attendance_pct"]}%' if row['attendance_pct'] is not None else 'No data'
+            w.writerow([row['batch'].name, row['students'], f'{row["collected"]:.2f}', att_label])
+        if unallocated_collected > 0:
+            w.writerow(['Shared / Unallocated', '—', f'{unallocated_collected:.2f}', '—'])
         return response
 
     return render(request, 'core/reports.html', {
@@ -2817,4 +2872,5 @@ def reports_view(request):
         'att_absent': att_absent,
         'att_pct': att_pct,
         'batches_summary': batches_summary,
+        'unallocated_collected': unallocated_collected,
     })

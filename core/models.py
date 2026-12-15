@@ -276,6 +276,7 @@ class Batch(TenantModel):
 class Enrollment(TenantModel):
     batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='enrollments')
     student = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='enrollments')
+    enrolled_on = models.DateField(default=timezone.localdate)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['batch', 'student'], name='unique_enrollment')]
     def clean(self):
@@ -375,6 +376,7 @@ class PaymentGatewayConnection(TenantModel):
 class Invoice(TenantModel):
     reference = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     student = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='invoices')
+    batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='invoices')
     description = models.CharField(max_length=180)
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     due_date = models.DateField()
@@ -476,7 +478,7 @@ class Enquiry(TenantModel):
     STATUSES = [('new', 'New'), ('contacted', 'Contacted'), ('follow_up', 'Follow-up'), ('converted', 'Converted'), ('lost', 'Closed / Lost')]
     student_name = models.CharField(max_length=120)
     guardian_name = models.CharField(max_length=120, blank=True)
-    phone = models.CharField(max_length=24)
+    phone = models.CharField(max_length=24, blank=True)
     email = models.EmailField(blank=True)
     course_interest = models.CharField(max_length=120, blank=True)
     preferred_batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='enquiries')
