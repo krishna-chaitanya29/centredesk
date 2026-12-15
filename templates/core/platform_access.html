@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Reset user password (no email)</h1>
+    <p class="muted">Set a new password directly when an institute owner or staff member requests a reset.</p>
+  </div>
+  <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
+</div>
+
+<section class="panel form-panel">
+  <form method="post" class="stack-form">
+    {% csrf_token %}
+    {% include 'core/form_fields.html' %}
+    <button class="button full">Update password</button>
+  </form>
+</section>
+{% endblock %}

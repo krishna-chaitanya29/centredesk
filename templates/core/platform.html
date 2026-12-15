@@ -6,6 +6,7 @@
     <p class="muted">Monitor coaching institutes, approve UTR upgrades, manage site content, and provision workspaces.</p>
   </div>
   <div class="actions">
+    <a class="button" href="{% url 'platform_provision' %}">+ Provision institute</a>
     <a class="button secondary" href="{% url 'platform_alerts' %}">Broadcast alerts</a>
     <a class="button secondary" href="{% url 'home' %}">Your workspaces</a>
   </div>
@@ -55,7 +56,7 @@
     <strong>Public pages</strong>
     <small>Terms, privacy, contact</small>
   </a>
-  <a href="#platform-provision">
+  <a href="{% url 'platform_provision' %}">
     <span class="app-tile-icon tone-emerald" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg></span>
     <strong>Provision</strong>
     <small>New centre or branch</small>
@@ -65,7 +66,7 @@
     <strong>Alerts</strong>
     <small>Broadcast to users</small>
   </a>
-  <a href="#platform-reset">
+  <a href="{% url 'platform_access' %}">
     <span class="app-tile-icon tone-teal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
     <strong>Access</strong>
     <small>Reset a login</small>
@@ -147,31 +148,8 @@
       {% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}
       <div class="actions"><a class="button secondary" href="{% url 'platform_institute_detail' inst.pk %}">View institute</a><details><summary>Extend plan</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="extend_sub"><input type="hidden" name="institute_id" value="{{ inst.pk }}"><label for="mobile-plan-{{ inst.pk }}">Plan</label><select id="mobile-plan-{{ inst.pk }}" name="plan">{% for code, label in plans %}<option value="{{ code }}" {% if sub.plan == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="button secondary">Extend 30 days</button></form></details></div>
     </article>
-    {% endwith %}{% empty %}<div class="empty"><p>No institutes provisioned yet.</p><a href="#platform-provision">Provision the first institute</a></div>{% endfor %}
+    {% endwith %}{% empty %}<div class="empty"><p>No institutes provisioned yet.</p><a href="{% url 'platform_provision' %}">Provision the first institute</a></div>{% endfor %}
   </div>
 </section>
-
-<div class="dashboard-grid platform-operator-forms" id="platform-actions">
-  <section class="panel platform-provision-panel" id="platform-provision">
-    <h2>Provision institute or branch</h2>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="provision">
-      {% with form=provision_form %}{% include 'core/form_fields.html' %}{% endwith %}
-      <button class="button full">Create institute &amp; owner</button>
-    </form>
-  </section>
-
-  <section class="panel platform-password-panel" id="platform-reset">
-    <h2>Reset user password (no email)</h2>
-    <p class="muted">Set a new password directly when an institute owner or staff member requests a reset. Existing passwords are stored as one-way hashes.</p>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="reset_password">
-      {% with form=reset_form %}{% include 'core/form_fields.html' %}{% endwith %}
-      <button class="button secondary full">Update password</button>
-    </form>
-  </section>
-</div>
 
 {% endblock %}

@@ -11,12 +11,11 @@
   <span class="badge {% if is_official_api %}success{% elif connection and connection.enabled %}info{% else %}neutral{% endif %}">{% if is_official_api %}Official Cloud API · {{ connection.phone }}{% elif connection and connection.enabled %}Manual Links · {{ connection.phone }}{% else %}Not configured{% endif %}</span>
 </div>
 
-{% if connection and connection.enabled and not connection_form.errors %}
 <section class="panel wa-api-status-strip">
   <div class="wa-status-meta">
     <div>
       <small class="muted">Sending method</small>
-      <strong>{% if is_official_api %}Official Meta Cloud API (v21.0){% else %}Manual WhatsApp Web links{% endif %}</strong>
+      <strong>{% if is_official_api %}Official Meta Cloud API (v21.0){% elif connection and connection.enabled %}Manual WhatsApp Web links{% else %}Not configured yet{% endif %}</strong>
     </div>
     {% if is_official_api %}
     <div>
@@ -34,50 +33,9 @@
     </div>
   </div>
   {% if 'messaging_settings' in permissions %}
-  <details class="wa-setup-drawer">
-    <summary class="button secondary">Configure API</summary>
-    <div class="wa-setup-body spaced">
-      {% if connection.access_token_encrypted %}<div class="notice success">Meta Cloud API token saved securely (encrypted).</div>{% endif %}
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="settings">
-        {% include 'core/whatsapp_connection_fields.html' %}
-        <button class="button wa-btn-green">Save WhatsApp settings</button>
-      </form>
-    </div>
-  </details>
+  <a class="button {% if not connection or not connection.enabled %}wa-btn-green{% else %}secondary{% endif %}" href="{% url 'whatsapp_setup' tenant.slug %}">{% if connection and connection.enabled %}Configure API →{% else %}Connect WhatsApp API →{% endif %}</a>
   {% endif %}
 </section>
-{% else %}
-<div class="dashboard-grid">
-  <section class="panel whatsapp-connection-panel">
-    <h2>Connect Official WhatsApp Cloud API</h2>
-    {% if 'messaging_settings' in permissions %}
-      <p class="muted">Connect your Meta Business Phone Number ID and permanent access token for instant, direct API delivery via <code>graph.facebook.com</code>.</p>
-      {% if connection and connection.access_token_encrypted %}<div class="notice success">Meta Cloud API token saved securely (encrypted).</div>{% endif %}
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="settings">
-        {% include 'core/whatsapp_connection_fields.html' %}
-        <button class="button wa-btn-green">Save WhatsApp settings</button>
-      </form>
-    {% else %}
-      <p>{% if connection and connection.enabled %}WhatsApp messaging is enabled for this centre.{% else %}Ask the owner to enable WhatsApp in settings.{% endif %}</p>
-    {% endif %}
-  </section>
-
-  <section class="panel whatsapp-safety-panel">
-    <h2>How Official Cloud API works</h2>
-    <p class="muted">Direct integration with Meta's official WhatsApp Business Platform:</p>
-    <ul class="wa-safety-list">
-      <li><strong>Instant Graph API delivery:</strong> Messages are dispatched directly through <code>graph.facebook.com/v21.0</code>—no browser tabs or manual timers needed.</li>
-      <li><strong>Approved templates &amp; 24h window:</strong> Use a Meta-approved template name for outbound announcements, or leave blank inside an active 24h customer-care window.</li>
-      <li><strong>Per-message tracking:</strong> Every recipient returns a Meta Message ID (<code>wamid</code>) or exact API error feedback.</li>
-      <li><strong>Automatic recipient directory:</strong> All active students, teachers, and staff with valid phone numbers are ready to message.</li>
-    </ul>
-  </section>
-</div>
-{% endif %}
 
 <section class="panel spaced whatsapp-campaign-panel" id="wa-campaign-builder" data-institute-name="{{ tenant.name }}">
   <div class="panel-heading">

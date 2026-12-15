@@ -402,6 +402,56 @@ def platform(request):
     })
 
 @login_required(login_url='/platform/login/')
+def platform_provision(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    provision_form = PlatformProvisionForm(request.POST or None)
+    if request.method == 'POST' and provision_form.is_valid():
+        cd = provision_form.cleaned_data
+        try:
+            tenant, owner_user = provision_institute_for_owner(
+                institute_name=cd['institute_name'],
+                owner_username=cd['owner_username'],
+                owner_email=cd['owner_email'],
+                password=cd['password'],
+                code_prefix=cd['code_prefix'],
+                plan=cd['plan'],
+                days=cd['days'],
+                add_branch=cd['add_branch'],
+                custom_student_limit=cd.get('custom_student_limit'),
+                offered_note=cd.get('offered_note') or '',
+            )
+            messages.success(request, f'Provisioned {tenant.name} (/i/{tenant.slug}/) for {owner_user.username}. Share the new password through a secure channel.')
+            return redirect('platform_institute_detail', pk=tenant.pk)
+        except ValidationError as error:
+            provision_form.add_error(None, '; '.join(error.messages))
+    return render(request, 'core/platform_provision.html', {
+        'title': 'Provision institute',
+        'form': provision_form,
+    })
+
+@login_required(login_url='/platform/login/')
+def platform_access(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    reset_form = PlatformPasswordResetForm(request.POST or None)
+    if request.method == 'POST' and reset_form.is_valid():
+        target = User.objects.filter(username=reset_form.cleaned_data['username'].strip()).first()
+        if not target:
+            reset_form.add_error('username', 'No user found with that username.')
+        else:
+            target.set_password(reset_form.cleaned_data['new_password'])
+            target.save(update_fields=['password'])
+            messages.success(request, f'Password updated for {target.username}. Share it through a secure channel.')
+            return redirect('platform')
+    return render(request, 'core/platform_access.html', {
+        'title': 'Reset user password',
+        'form': reset_form,
+    })
+
+@login_required(login_url='/platform/login/')
 def platform_institute_detail(request, pk):
     if not request.user.is_superuser:
         raise PermissionDenied
@@ -1094,6 +1144,32 @@ def schedule(request):
     batches_list = Batch.objects.filter(institute=request.tenant).order_by('name')
     return render(request, 'core/schedule.html', {'title': 'Class schedule', 'rows': rows, 'page_obj': page_obj, 'requested': requested, 'when': when, 'batch_id': batch_id, 'batches_list': batches_list, 'upcoming_count': upcoming_count, 'past_count': past_count, 'weekly_form': weekly_form})
 
+@tenant_view('records')
+def schedule_recurring(request):
+    weekly_form = WeeklyScheduleForm(request.POST or None, tenant=request.tenant, initial={'start_date': timezone.localdate()})
+    if request.method == 'POST' and weekly_form.is_valid():
+        cd = weekly_form.cleaned_data
+        try:
+            created, skipped = generate_weekly_sessions(
+                request.tenant, request.user,
+                batch=cd['batch'], room=cd['room'],
+                weekdays=cd['weekdays'], start_time=cd['start_time'],
+                end_time=cd['end_time'], start_date=cd['start_date'], weeks=cd['weeks'],
+            )
+            msg = f'Created {created} recurring class session(s).'
+            if skipped:
+                msg += f' Skipped {skipped} existing slot(s).'
+            messages.success(request, msg)
+            return redirect(f"{reverse('schedule', kwargs={'slug': request.tenant.slug})}?when=upcoming")
+        except ValidationError as error:
+            weekly_form.add_error(None, '; '.join(error.messages))
+    return render(request, 'core/schedule_recurring.html', {
+        'title': 'Recurring timetable',
+        'form': weekly_form,
+        'back_url': reverse('schedule', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to schedule',
+    })
+
 @require_POST
 @tenant_view('records')
 def remove_record(request, kind, pk):
@@ -1305,6 +1381,9 @@ def attendance_history(request):
 
 @tenant_view('finance')
 def fees(request):
+    return _fees_impl(request, 'core/fees.html', 'Fees & payments')
+
+def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=None):
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'generate_due_all':
@@ -1397,7 +1476,7 @@ def fees(request):
 
     student_totals = {}
     for inv in all_invoices:
-        st = student_totals.setdefault(inv.student_id, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None})
+        st = student_totals.setdefault(inv.student_id, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None, 'next_unpaid_number': ''})
         if not inv.waived:
             st['billed'] += inv.amount
         st['paid'] += inv.paid
@@ -1406,6 +1485,7 @@ def fees(request):
             st['overdue'] += 1
         if inv.available_balance > 0:
             st['next_unpaid_id'] = inv.pk
+            st['next_unpaid_number'] = inv.number
 
     batch_overview = []
     batches_list = list(
@@ -1488,6 +1568,7 @@ def fees(request):
                 'months': [],
                 'batch_names': inv.batch_names,
                 'next_unpaid_id': None,
+                'next_unpaid_number': '',
                 'bill_count': 0,
             }
             student_due_map[inv.student_id] = entry
@@ -1500,6 +1581,7 @@ def fees(request):
             entry['months'].append(inv.period_label)
         if inv.available_balance > 0 and entry['next_unpaid_id'] is None:
             entry['next_unpaid_id'] = inv.pk
+            entry['next_unpaid_number'] = inv.number
     student_due_queue = sorted(
         student_due_map.values(),
         key=lambda e: (0 if e['overdue_count'] else 1, e['earliest_due'], e['student'].name),
@@ -1537,11 +1619,12 @@ def fees(request):
         students = list(Person.objects.filter(institute=request.tenant, kind='student').filter(Q(name__icontains=student_query) | Q(code__iexact=student_query) | Q(school_roll_number__iexact=student_query) | Q(guardian__icontains=student_query) | Q(father_name__icontains=student_query) | Q(phone__icontains=student_query)).prefetch_related('enrollments__batch').defer('photo_jpeg').annotate(has_photo_flag=_person_has_photo_annotation()).order_by('name')[:30])
         for person in students:
             person.batch_names = [e.batch.name for e in person.enrollments.all()]
-            st = student_totals.get(person.pk, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None})
+            st = student_totals.get(person.pk, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None, 'next_unpaid_number': ''})
             person.fee_billed = st['billed']
             person.fee_paid = st['paid']
             person.fee_pending = st['pending']
             person.next_unpaid_id = st['next_unpaid_id']
+            person.next_unpaid_number = st.get('next_unpaid_number', '')
             person.pending_months = student_pending_months.get(person.pk, [])[:3]
             person.whatsapp_url = _fee_wa_link(person, st['pending']) if st['pending'] > 0 else ''
             if st['billed'] == 0:
@@ -1559,8 +1642,8 @@ def fees(request):
         active_tab = 'ledger'
     elif active_tab not in ('due', 'batches', 'ledger', 'controls'):
         active_tab = 'due' if due_total_count else 'batches'
-    return render(request, 'core/fees.html', {
-        'title': 'Fees & payments',
+    return render(request, template_name, {
+        'title': page_title,
         'rows': invoices, 'q': q, 'state': state, 'batch_id': batch_id, 'batches_list': batches_list,
         'states': ['Open', 'Part paid', 'Pending confirmation', 'Overdue', 'Paid', 'Waived'],
         'student_query': student_query, 'students': students,
@@ -1574,7 +1657,26 @@ def fees(request):
         'pending_confirmations': pending_confirmations, 'pending_conf_total': pending_conf_total,
         'active_schedule_count': active_schedule_count,
         'is_owner': request.membership.role == 'owner',
+        'is_fees_hub': template_name == 'core/fees.html' and not (q or state or batch_id or request.GET.get('page') or request.GET.get('tab')),
+        'back_url': back_url,
+        'back_label': back_label,
     })
+
+@tenant_view('finance')
+def fees_due(request):
+    return _fees_impl(request, 'core/fees_due.html', 'Due & overdue queue', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
+
+@tenant_view('finance')
+def fees_batches(request):
+    return _fees_impl(request, 'core/fees_batches.html', 'Batch-wise fees', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
+
+@tenant_view('finance')
+def fees_ledger(request):
+    return _fees_impl(request, 'core/fees_ledger.html', 'All invoices', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
+
+@tenant_view('finance')
+def fees_controls(request):
+    return _fees_impl(request, 'core/fees_controls.html', 'Billing & fee controls', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
 
 @tenant_view('finance')
 def batch_fees(request, pk):
@@ -1698,6 +1800,13 @@ def _fee_reminder_url(request, student, amount, label='pending fees'):
 
 @tenant_view('finance')
 def student_fees(request, pk):
+    return _student_fees_impl(request, pk, 'core/student_fees.html', is_plan_page=False)
+
+@tenant_view('finance')
+def student_fee_plan(request, pk):
+    return _student_fees_impl(request, pk, 'core/student_fee_plan.html', is_plan_page=True)
+
+def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
     schedule = BillingSchedule.objects.filter(institute=request.tenant, student=student).first()
     action = request.POST.get('action') if request.method == 'POST' else None
@@ -1811,8 +1920,9 @@ def student_fees(request, pk):
     available_total = sum((item.available_balance for item in collectible_invoices), Decimal('0'))
     is_owner = request.membership.role == 'owner'
     require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
-    return render(request, 'core/student_fees.html', {
-        'title': f'Fees for {student.name}', 'student': student, 'schedule': schedule, 'waiver': waiver,
+    return render(request, template_name, {
+        'title': f'Fee plan · {student.name}' if is_plan_page else f'Fees for {student.name}',
+        'student': student, 'schedule': schedule, 'waiver': waiver,
         'waiver_form': waiver_form, 'batches': batches, 'form': form, 'invoices': invoices,
         'collectible_invoices': collectible_invoices,
         'offline_methods': [('cash', 'Cash'), ('upi', 'UPI · manually verified'), ('bank', 'Bank transfer'), ('cheque', 'Cheque · cleared')],
@@ -1820,8 +1930,8 @@ def student_fees(request, pk):
         'is_owner': is_owner, 'require_admin_conf': require_admin_conf,
         'outstanding': outstanding, 'available_total': available_total, 'paid': sum((item.paid for item in invoices), Decimal('0')),
         'whatsapp_reminder_url': _fee_reminder_url(request, student, outstanding),
-        'back_url': reverse('fees', kwargs={'slug': request.tenant.slug}),
-        'back_label': 'Back to fees',
+        'back_url': reverse('student_fees', kwargs={'slug': request.tenant.slug, 'pk': student.pk}) if is_plan_page else reverse('fees', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to fee account' if is_plan_page else 'Back to fees',
     })
 
 @never_cache
@@ -2570,6 +2680,38 @@ def whatsapp_center(request):
         'can_draft': bool(eligible_count and request.tenant.subscription.writable),
     })
 
+@tenant_view('messaging')
+def whatsapp_setup(request):
+    if 'messaging_settings' not in request.permissions:
+        raise PermissionDenied
+    connection = WhatsAppConnection.objects.filter(institute=request.tenant).first()
+    connection_form = WhatsAppConnectionForm(request.POST or None, instance=connection)
+    if request.method == 'POST' and connection_form.is_valid():
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                obj = connection_form.save(commit=False)
+                obj.institute = request.tenant
+                token = (connection_form.cleaned_data.get('access_token') or '').strip()
+                if token:
+                    obj.access_token_encrypted = encrypt_secret(token)
+                obj.full_clean()
+                obj.save()
+                audit(request.tenant, request.user, 'WhatsApp settings updated', obj)
+        except ValidationError as e:
+            connection_form.add_error(None, '; '.join(e.messages))
+        else:
+            messages.success(request, 'WhatsApp configuration saved.')
+            return redirect('whatsapp_center', slug=request.tenant.slug)
+    return render(request, 'core/whatsapp_setup.html', {
+        'title': 'WhatsApp API setup',
+        'connection': connection,
+        'connection_form': connection_form,
+        'is_official_api': bool(connection and connection.has_official_api),
+        'back_url': reverse('whatsapp_center', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to WhatsApp',
+    })
+
 @tenant_view('finance')
 def export_ledger(request):
     response = HttpResponse(content_type='text/csv')
@@ -2840,6 +2982,53 @@ def enquiries(request):
         'status': status,
         'follow_up': follow_up,
         'statuses': Enquiry.STATUSES,
+    })
+
+@tenant_view('records')
+def enquiry_create(request):
+    form = EnquiryForm(request.POST or None, tenant=request.tenant)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                obj = form.save(commit=False)
+                obj.institute = request.tenant
+                obj.full_clean()
+                obj.save()
+                audit(request.tenant, request.user, 'enquiry recorded', obj)
+            messages.success(request, 'Enquiry saved.')
+            return redirect('enquiries', slug=request.tenant.slug)
+        except ValidationError as error:
+            form.add_error(None, '; '.join(error.messages))
+    return render(request, 'core/enquiry_form.html', {
+        'title': 'New enquiry',
+        'form': form,
+        'editing': False,
+        'back_url': reverse('enquiries', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to enquiries',
+    })
+
+@tenant_view('records')
+def enquiry_edit(request, pk):
+    enq = get_object_or_404(Enquiry, institute=request.tenant, pk=pk)
+    up_form = EnquiryUpdateForm(request.POST or None, instance=enq)
+    if request.method == 'POST' and up_form.is_valid():
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                up_form.save()
+                audit(request.tenant, request.user, f'enquiry updated ({enq.get_status_display()})', enq)
+            messages.success(request, f'Updated {enq.student_name} to {enq.get_status_display()}.')
+            return redirect('enquiries', slug=request.tenant.slug)
+        except ValidationError as error:
+            up_form.add_error(None, '; '.join(error.messages))
+    return render(request, 'core/enquiry_form.html', {
+        'title': f'Update · {enq.student_name}',
+        'form': up_form,
+        'enquiry': enq,
+        'editing': True,
+        'back_url': reverse('enquiries', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to enquiries',
     })
 
 @require_POST

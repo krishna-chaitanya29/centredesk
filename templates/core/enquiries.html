@@ -4,41 +4,43 @@
     <h1>Admissions &amp; enquiries</h1>
     <p class="muted">Track prospective student enquiries, follow-up dates, and convert leads into enrolled students in one click.</p>
   </div>
+  <div class="actions">
+    <a class="button" href="{% url 'enquiry_create' tenant.slug %}">+ New enquiry</a>
+  </div>
 </div>
 
-<div class="dashboard-grid">
-  <section class="panel">
-    <div class="panel-heading">
-      <h2>Enquiry pipeline</h2>
-      <form method="get" class="actions">
-        <a class="button {% if not follow_up and not status %}primary{% else %}secondary{% endif %}" href="{% url 'enquiries' tenant.slug %}">All</a>
-        <a class="button {% if follow_up == 'today' %}primary{% else %}secondary{% endif %}" href="?follow_up=today">Follow-up today</a>
-        <a class="button {% if follow_up == 'overdue' %}primary{% else %}secondary{% endif %}" href="?follow_up=overdue">Overdue</a>
-        <select name="status" aria-label="Filter by status" onchange="this.form.submit()">
-          <option value="">All statuses</option>
-          {% for value, label in statuses %}
-            <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-      </form>
-    </div>
+<section class="panel">
+  <div class="panel-heading">
+    <h2>Enquiry pipeline ({{ rows|length }})</h2>
+    <form method="get" class="actions">
+      <a class="button {% if not follow_up and not status %}primary{% else %}secondary{% endif %}" href="{% url 'enquiries' tenant.slug %}">All</a>
+      <a class="button {% if follow_up == 'today' %}primary{% else %}secondary{% endif %}" href="?follow_up=today">Follow-up today</a>
+      <a class="button {% if follow_up == 'overdue' %}primary{% else %}secondary{% endif %}" href="?follow_up=overdue">Overdue</a>
+      <select name="status" aria-label="Filter by status" onchange="this.form.submit()">
+        <option value="">All statuses</option>
+        {% for value, label in statuses %}
+          <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
 
+  <div class="compact-records" style="display:grid;gap:12px;">
     {% for row in rows %}
-      <article class="compact-record">
-        <div class="compact-record-heading">
-          <div>
-            <strong>{{ row.student_name }}</strong>
-            <div class="fee-chip-row" style="margin-top:6px;">
-              <span class="fee-chip {% if row.status == 'converted' %}success{% elif row.status == 'follow_up' %}warning{% else %}neutral{% endif %}">{{ row.get_status_display }}</span>
-              {% if row.phone %}<span class="fee-chip neutral">{{ row.phone }}</span>{% else %}<span class="fee-chip warning">Contact unavailable</span>{% endif %}
-              {% if row.guardian_name %}<span class="fee-chip neutral">{{ row.guardian_name }}</span>{% endif %}
-              {% if row.preferred_batch %}<span class="fee-chip info">{{ row.preferred_batch.name }}</span>{% elif row.course_interest %}<span class="fee-chip info">{{ row.course_interest }}</span>{% endif %}
-              {% if row.follow_up_date %}<span class="fee-chip warning">Follow-up {{ row.follow_up_date|date:'d M Y' }}</span>{% endif %}
-            </div>
-            {% if row.notes %}<small class="muted" style="display:block;margin-top:6px;">{{ row.notes }}</small>{% endif %}
+    <article class="compact-record">
+      <div class="compact-record-heading">
+        <div>
+          <strong>{{ row.student_name }}</strong>
+          <div class="fee-chip-row" style="margin-top:6px;">
+            <span class="fee-chip {% if row.status == 'converted' %}success{% elif row.status == 'follow_up' %}warning{% else %}neutral{% endif %}">{{ row.get_status_display }}</span>
+            {% if row.phone %}<span class="fee-chip neutral">{{ row.phone }}</span>{% else %}<span class="fee-chip warning">Contact unavailable</span>{% endif %}
+            {% if row.guardian_name %}<span class="fee-chip neutral">{{ row.guardian_name }}</span>{% endif %}
+            {% if row.preferred_batch %}<span class="fee-chip info">{{ row.preferred_batch.name }}</span>{% elif row.course_interest %}<span class="fee-chip info">{{ row.course_interest }}</span>{% endif %}
+            {% if row.follow_up_date %}<span class="fee-chip warning">Follow-up {{ row.follow_up_date|date:'d M Y' }}</span>{% endif %}
           </div>
+          {% if row.notes %}<small class="muted" style="display:block;margin-top:6px;">{{ row.notes }}</small>{% endif %}
         </div>
-        <div class="actions spaced">
+        <div class="actions">
           {% if row.converted_person %}
             <a class="button secondary" href="{% url 'student_fees' tenant.slug row.converted_person.pk %}">Open student ({{ row.converted_person.code }})</a>
           {% else %}
@@ -46,53 +48,18 @@
               {% csrf_token %}
               <button class="button">Convert to student</button>
             </form>
+            <a class="button secondary" href="{% url 'enquiry_edit' tenant.slug row.pk %}">Update</a>
           {% endif %}
         </div>
-        {% if not row.converted_person %}
-        <details class="spaced">
-          <summary class="subtle-link">Update stage &amp; call notes</summary>
-          <form method="post" class="enquiry-update-form spaced">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="update_enquiry">
-            <input type="hidden" name="enquiry_id" value="{{ row.pk }}">
-            <div class="field">
-              <label for="enq-status-{{ row.pk }}">Stage</label>
-              <select id="enq-status-{{ row.pk }}" name="status">
-                {% for value, label in statuses %}
-                  {% if value != 'converted' %}
-                  <option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ label }}</option>
-                  {% endif %}
-                {% endfor %}
-              </select>
-            </div>
-            <div class="field">
-              <label for="enq-date-{{ row.pk }}">Follow-up date</label>
-              <input id="enq-date-{{ row.pk }}" type="date" name="follow_up_date" value="{{ row.follow_up_date|date:'Y-m-d' }}">
-            </div>
-            <div class="field">
-              <label for="enq-notes-{{ row.pk }}">Notes</label>
-              <input id="enq-notes-{{ row.pk }}" type="text" name="notes" value="{{ row.notes }}" placeholder="Call outcome or next step">
-            </div>
-            <button class="button secondary">Save update</button>
-          </form>
-        </details>
-        {% endif %}
-      </article>
+      </div>
+    </article>
     {% empty %}
-      <div class="empty"><p>No enquiries recorded yet. Add your first walk-in or phone enquiry.</p></div>
-    {% endfor %}
-  </section>
-
-  <section class="panel">
-    <div class="panel-heading">
-      <h2>New enquiry</h2>
-      <span class="fee-chip info">Lead capture</span>
+    <div class="empty">
+      <h3>No enquiries recorded yet</h3>
+      <p>Capture your first walk-in or phone admission lead.</p>
+      <a class="button" href="{% url 'enquiry_create' tenant.slug %}">+ New enquiry</a>
     </div>
-    <form method="post" class="stack-form">
-      {% csrf_token %}
-      {% include 'core/form_fields.html' %}
-      <button class="button full">Save enquiry</button>
-    </form>
-  </section>
-</div>
+    {% endfor %}
+  </div>
+</section>
 {% endblock %}

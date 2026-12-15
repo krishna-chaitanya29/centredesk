@@ -142,45 +142,20 @@
   {% endfor %}
 </section>
 
-<details class="panel spaced" {% if not schedule %}open{% endif %}>
-  <summary class="wa-queue-summary">
-    Fee plan &amp; billing terms {% if schedule %}· ₹{{ schedule.amount|floatformat:0 }} / {{ schedule.get_interval_months_display }} (Due day {{ schedule.due_day }}){% else %}· Not configured yet{% endif %}
-  </summary>
-  <div class="dashboard-grid spaced">
-    <section class="billing-terms-panel">
-      <h3>Billing terms</h3>
-      {% if schedule %}
-        <p><strong>{{ schedule.get_interval_months_display }}</strong> · ₹{{ schedule.amount|floatformat:2 }} per period, starting {{ schedule.starts_on|date:'d M Y' }}. Due on day {{ schedule.due_day }} of each billing period (from batch).</p>
-      {% else %}
-        <p class="muted">No repeating fee plan yet. Saving below activates automatic billing.</p>
-      {% endif %}
-      <form method="post" class="stack-form">
-        {% csrf_token %}
-        {% include 'core/form_fields.html' %}
-        <div class="actions">
-          <button class="button" name="action" value="save_schedule">Save billing terms</button>
-          {% if schedule %}<button class="button secondary" name="action" value="generate_due">Generate periods through today</button>{% endif %}
-        </div>
-      </form>
-    </section>
-
-    <section class="joining-concession-panel">
-      <h3>Joining concession / free starting months</h3>
-      {% if waiver %}
-        <p><strong>Tuition waived from {{ waiver.starts_on|date:'d M Y' }} through {{ waiver.ends_on|date:'d M Y' }}.</strong></p>
-        <p>Reason: {{ waiver.reason }}</p>
-        <p class="muted">Recorded {{ waiver.recorded_at|date:'d M Y' }} by {{ waiver.recorded_by.username }}.</p>
-      {% elif schedule and schedule.starts_on > student.joined_on %}
-        <p class="muted">Joined {{ student.joined_on|date:'d M Y' }}; billing starts {{ schedule.starts_on|date:'d M Y' }}. Record why the joining months are free:</p>
-        <form method="post" class="stack-form">
-          {% csrf_token %}
-          {% with form=waiver_form %}{% include 'core/form_fields.html' %}{% endwith %}
-          <button class="button secondary" name="action" value="record_waiver">Record tuition waiver</button>
-        </form>
-      {% else %}
-        <p class="muted">If a student's first billing month starts after their joining date, you can record their fee-free joining months here.</p>
-      {% endif %}
-    </section>
+<section class="panel spaced fee-control-bar">
+  <div>
+    <strong>Billing terms &amp; Fee plan:</strong>
+    {% if schedule %}
+      <span class="fee-chip success">₹{{ schedule.amount|floatformat:2 }} / {{ schedule.get_interval_months_display }} · Due day {{ schedule.due_day }}</span>
+    {% else %}
+      <span class="fee-chip warning">Not configured yet</span>
+    {% endif %}
+    {% if waiver %}
+      <span class="fee-chip info">Joining concession: {{ waiver.reason }}</span>
+    {% elif schedule and schedule.starts_on > student.joined_on %}
+      <span class="fee-chip neutral">Joining concession eligible</span>
+    {% endif %}
   </div>
-</details>
+  <a class="button secondary" href="{% url 'student_fee_plan' tenant.slug student.pk %}">{% if schedule %}Edit fee plan →{% else %}Set up fee plan →{% endif %}</a>
+</section>
 {% endblock %}

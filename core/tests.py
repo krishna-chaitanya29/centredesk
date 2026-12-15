@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from cryptography.fernet import Fernet
-from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage
+from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, Enquiry, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage
 from .services import save_record, record_payment, generate_due_invoices, add_months, create_online_attempt, close_inactive_online_attempt
 from .online_gateway import encrypt_secret
 from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
@@ -895,8 +895,10 @@ class AppTests(TestCase):
         Enrollment.objects.create(institute=self.t, batch=self.batch, student=self.student)
         self.client.force_login(self.users['accountant'])
         fees_resp = self.client.get(self.url('fees'))
-        self.assertContains(fees_resp, self.batch.name)
-        self.assertContains(fees_resp, self.url('batch_fees', pk=self.batch.pk))
+        self.assertContains(fees_resp, self.url('fees_batches'))
+        batches_resp = self.client.get(self.url('fees_batches'))
+        self.assertContains(batches_resp, self.batch.name)
+        self.assertContains(batches_resp, self.url('batch_fees', pk=self.batch.pk))
         batch_resp = self.client.get(self.url('batch_fees', pk=self.batch.pk))
         self.assertContains(batch_resp, self.student.name)
         self.assertContains(batch_resp, self.invoice.number)
@@ -1405,7 +1407,7 @@ class QaAuditRegressionTests(TestCase):
     def test_billing_terms_form_prefills_saved_schedule(self):
         BillingSchedule.objects.create(institute=self.t, student=self.student, amount=Decimal('3000.00'), interval_months=1, starts_on=timezone.localdate().replace(year=2027, month=1, day=1))
         self.client.force_login(self.owner)
-        res = self.client.get(reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+        res = self.client.get(reverse('student_fee_plan', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
         self.assertEqual(res.context['form'].initial['amount'], Decimal('3000.00'))
         self.assertContains(res, '3000.00')
         self.assertContains(res, '2027-01-01')
@@ -2169,15 +2171,16 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertNotContains(res, 'session_positive_duration')
 
     def test_enquiry_rejects_repeated_dummy_phone_and_allows_contact_unavailable(self):
-        bad = self.client.post(reverse('enquiries', kwargs={'slug': self.t.slug}), {
+        bad = self.client.post(reverse('enquiry_create', kwargs={'slug': self.t.slug}), {
             'student_name': 'Dummy Lead',
             'phone': '0000000000',
+            'source': 'Walk-in',
             'status': 'new',
         })
         self.assertEqual(bad.status_code, 200)
         self.assertContains(bad, 'avoid repeated digits')
 
-        ok = self.client.post(reverse('enquiries', kwargs={'slug': self.t.slug}), {
+        ok = self.client.post(reverse('enquiry_create', kwargs={'slug': self.t.slug}), {
             'student_name': 'Walk-in Lead',
             'phone': '',
             'contact_unavailable': 'on',
@@ -2313,3 +2316,32 @@ class ReviewFixesRegressionTests(TestCase):
         inv1.refresh_from_db(); inv2.refresh_from_db()
         self.assertEqual(inv1.balance, Decimal('0'))
         self.assertEqual(inv2.balance, Decimal('1000.00'))
+
+    def test_hub_and_spoke_routes_and_back_navigation(self):
+        # Fees spoke routes
+        for route_name in ('fees_due', 'fees_batches', 'fees_ledger', 'fees_controls'):
+            res = self.client.get(reverse(route_name, kwargs={'slug': self.t.slug}))
+            self.assertEqual(res.status_code, 200)
+            self.assertContains(res, reverse('fees', kwargs={'slug': self.t.slug}))
+        plan_res = self.client.get(reverse('student_fee_plan', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+        self.assertEqual(plan_res.status_code, 200)
+        self.assertContains(plan_res, reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': self.student.pk}))
+
+        # Enquiries & Schedule & WhatsApp spokes
+        enq_new = self.client.get(reverse('enquiry_create', kwargs={'slug': self.t.slug}))
+        self.assertEqual(enq_new.status_code, 200)
+        enq = Enquiry.objects.create(institute=self.t, student_name='Spoke Lead', phone='+919876500011', source='Walk-in')
+        enq_edit = self.client.get(reverse('enquiry_edit', kwargs={'slug': self.t.slug, 'pk': enq.pk}))
+        self.assertEqual(enq_edit.status_code, 200)
+        sched_rec = self.client.get(reverse('schedule_recurring', kwargs={'slug': self.t.slug}))
+        self.assertEqual(sched_rec.status_code, 200)
+        wa_setup = self.client.get(reverse('whatsapp_setup', kwargs={'slug': self.t.slug}))
+        self.assertEqual(wa_setup.status_code, 200)
+
+        # Platform Console spokes (superuser)
+        su = User.objects.create_superuser('hub_su', 'hub@example.com', 'HubPass!2026')
+        self.client.force_login(su)
+        for route_name in ('platform_provision', 'platform_access'):
+            res = self.client.get(reverse(route_name))
+            self.assertEqual(res.status_code, 200)
+            self.assertContains(res, reverse('platform'))

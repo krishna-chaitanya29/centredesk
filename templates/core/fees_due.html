@@ -1,0 +1,47 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Due &amp; overdue queue ({{ student_due_queue|length }})</h1>
+    <p class="muted">Grouped per student · Overdue first · Partial or full payments auto-apply oldest dues first</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fees_batches' tenant.slug %}">Batch-wise</a>
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Fees hub</a>
+  </div>
+</div>
+
+<section class="panel">
+  {% if student_due_queue %}
+  <div class="due-queue-list">
+    {% for entry in student_due_queue %}
+    <div class="due-queue-row">
+      <div>
+        <a href="{% url 'student_fees' tenant.slug entry.student.pk %}"><strong>{{ entry.student.name }}</strong></a>
+        <div class="fee-chip-row">
+          <span class="fee-chip tone-muted">{{ entry.student.code }}</span>
+          {% for bname in entry.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+          {% for m in entry.months_preview %}<span class="fee-chip tone-period">{{ m }}</span>{% endfor %}
+          {% if entry.extra_months %}<span class="fee-chip neutral">+{{ entry.extra_months }} more</span>{% endif %}
+          <span class="fee-chip {% if entry.overdue_count %}danger{% else %}warning{% endif %}">{% if entry.overdue_count %}{{ entry.overdue_count }} overdue · Due {{ entry.earliest_due|date:'d M' }}{% else %}Due {{ entry.earliest_due|date:'d M Y' }}{% endif %}</span>
+        </div>
+      </div>
+      <div class="actions">
+        <strong>₹{{ entry.pending_total|floatformat:0 }}</strong>
+        {% if entry.available_total > 0 %}
+        <button type="button" class="button" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
+        {% endif %}
+        {% if entry.whatsapp_url %}
+        <a class="button wa-btn-green" href="{{ entry.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        {% endif %}
+        <a class="button secondary" href="{% url 'student_fees' tenant.slug entry.student.pk %}">Account</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><h3>All caught up!</h3><p>No students have pending dues right now.</p></div>
+  {% endif %}
+</section>
+
+{% include 'core/partials/fees_modals.html' %}
+{% endblock %}

@@ -6,14 +6,7 @@
   </div>
   <div class="actions">
     <a class="button" href="{% url 'add' tenant.slug 'invoice' %}">+ Extra charge</a>
-    <details class="fee-settings-menu">
-      <summary class="button secondary">Fee settings ▾</summary>
-      <div class="fee-settings-panel">
-        {% if is_owner %}<a href="{% url 'gateway_settings' tenant.slug %}">Payment gateway</a>{% endif %}
-        <a href="{% url 'payment_share' tenant.slug %}">Share payment link</a>
-        <a href="{% url 'export_ledger' tenant.slug %}">Export CSV</a>
-      </div>
-    </details>
+    <a class="button secondary" href="{% url 'fees_controls' tenant.slug %}">Fee settings &amp; controls</a>
   </div>
 </div>
 
@@ -54,7 +47,7 @@
             <span>
               <strong>{{ person.name }}</strong>
               <span class="fee-chip-row">
-                <span class="fee-chip tone-muted">{{ person.code }}</span>
+                <span class="fee-chip tone-muted">{{ person.code }}{% if person.next_unpaid_number %} · {{ person.next_unpaid_number }}{% endif %}</span>
                 {% for bname in person.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
                 {% for pm in person.pending_months %}<span class="fee-chip tone-period">{{ pm }}</span>{% endfor %}
                 <span class="fee-chip tone-paid">Paid ₹{{ person.fee_paid|floatformat:0 }}</span>
@@ -65,7 +58,7 @@
           </a>
           <div class="actions student-result-actions">
             {% if person.fee_pending > 0 %}
-              <button type="button" class="button" data-student-collect data-student-id="{{ person.pk }}" data-student-name="{{ person.name }}" data-months-summary="Auto-applied oldest dues first" data-balance="{{ person.fee_pending|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug person.pk %}">Collect ₹{{ person.fee_pending|floatformat:0 }}</button>
+              <button type="button" class="button" data-student-collect data-student-id="{{ person.pk }}" data-student-name="{{ person.name }}" data-months-summary="Auto-applied oldest dues first" data-balance="{{ person.fee_pending|floatformat:2 }}" data-full-url="{% if person.next_unpaid_id %}{% url 'invoice' tenant.slug person.next_unpaid_id %}{% else %}{% url 'student_fees' tenant.slug person.pk %}{% endif %}">Collect ₹{{ person.fee_pending|floatformat:0 }}</button>
             {% endif %}
             {% if person.whatsapp_url %}
               <a class="button wa-btn-green" href="{{ person.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
@@ -135,179 +128,92 @@
 </section>
 {% endif %}
 
-<div class="fee-tabs-shell spaced" data-fee-tabs data-active-tab="{{ active_tab }}">
-  <div class="fee-tab-bar" role="tablist" aria-label="Fee sections">
-    <button type="button" role="tab" class="fee-tab-btn {% if active_tab == 'due' %}is-active{% endif %}" data-fee-tab="due" aria-selected="{% if active_tab == 'due' %}true{% else %}false{% endif %}">Students due <span class="fee-tab-count">{{ student_due_queue|length }}</span></button>
-    <button type="button" role="tab" class="fee-tab-btn {% if active_tab == 'batches' %}is-active{% endif %}" data-fee-tab="batches" aria-selected="{% if active_tab == 'batches' %}true{% else %}false{% endif %}">Batch-wise <span class="fee-tab-count">{{ batch_overview|length }}</span></button>
-    <button type="button" role="tab" class="fee-tab-btn {% if active_tab == 'ledger' %}is-active{% endif %}" data-fee-tab="ledger" aria-selected="{% if active_tab == 'ledger' %}true{% else %}false{% endif %}">All bills <span class="fee-tab-count">{{ total_invoice_count }}</span></button>
-    {% if is_owner or active_schedule_count %}
-    <button type="button" role="tab" class="fee-tab-btn {% if active_tab == 'controls' %}is-active{% endif %}" data-fee-tab="controls" aria-selected="{% if active_tab == 'controls' %}true{% else %}false{% endif %}">Controls</button>
-    {% endif %}
+{% if not is_fees_hub %}
+<section class="panel spaced">
+  <div class="section-heading">
+    <div><h2>Filtered invoices ({{ ledger_page.paginator.count }})</h2><span class="muted">Showing matching ledger entries</span></div>
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Back to Fee Hub</a>
   </div>
+  <form class="filters" method="get">
+    <div><label for="q">Search invoices</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="Student, code or invoice number..."></div>
+    <div><label for="state">Status</label><select id="state" name="state"><option value="">All statuses</option>{% for s in states %}<option {% if state == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label for="batch">Batch</label><select id="batch" name="batch"><option value="">All batches</option>{% for b in batches_list %}<option value="{{ b.pk }}" {% if batch_id == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.name }}</option>{% endfor %}</select></div>
+    <button class="button secondary">Filter</button>
+  </form>
+  {% include "core/invoice_ledger_results.html" %}
+</section>
+{% else %}
+<nav class="platform-quick-nav platform-icon-nav spaced" aria-label="Fee sections">
+  <a href="{% url 'fees_due' tenant.slug %}">
+    <span class="app-tile-icon tone-rose" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+    <strong>Students due ({{ student_due_queue|length }})</strong>
+    <small>Collect &amp; remind</small>
+  </a>
+  <a href="{% url 'fees_batches' tenant.slug %}">
+    <span class="app-tile-icon tone-indigo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+    <strong>Batch-wise ({{ batch_overview|length }})</strong>
+    <small>Collection progress</small>
+  </a>
+  <a href="{% url 'fees_ledger' tenant.slug %}">
+    <span class="app-tile-icon tone-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+    <strong>All bills ({{ total_invoice_count }})</strong>
+    <small>Search &amp; filter ledger</small>
+  </a>
+  <a href="{% url 'fees_controls' tenant.slug %}">
+    <span class="app-tile-icon tone-teal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+    <strong>Controls &amp; gateway</strong>
+    <small>UPI, links, CSV &amp; auto-bills</small>
+  </a>
+</nav>
 
-  <section class="panel fee-tab-panel" data-fee-panel="due" {% if active_tab != 'due' %}hidden{% endif %}>
-    <div class="section-heading">
-      <div><h2>Due &amp; overdue queue ({{ student_due_queue|length }})</h2><span class="muted">Grouped by student · Overdue first · Partial or full payments auto-apply oldest dues first</span></div>
-    </div>
-    {% if student_due_queue %}
-    <div class="due-queue-list">
-      {% for entry in student_due_queue %}
-      <div class="due-queue-row">
-        <div>
-          <a href="{% url 'student_fees' tenant.slug entry.student.pk %}"><strong>{{ entry.student.name }}</strong></a>
-          <div class="fee-chip-row">
-            <span class="fee-chip tone-muted">{{ entry.student.code }}</span>
-            {% for bname in entry.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
-            {% for m in entry.months_preview %}<span class="fee-chip tone-period">{{ m }}</span>{% endfor %}
-            {% if entry.extra_months %}<span class="fee-chip neutral">+{{ entry.extra_months }} more</span>{% endif %}
-            <span class="fee-chip {% if entry.overdue_count %}danger{% else %}warning{% endif %}">{% if entry.overdue_count %}{{ entry.overdue_count }} overdue · Due {{ entry.earliest_due|date:'d M' }}{% else %}Due {{ entry.earliest_due|date:'d M Y' }}{% endif %}</span>
-          </div>
-        </div>
-        <div class="actions">
-          <strong>₹{{ entry.pending_total|floatformat:0 }}</strong>
-          {% if entry.available_total > 0 %}
-          <button type="button" class="button" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
-          {% endif %}
-          {% if entry.whatsapp_url %}
-          <a class="button wa-btn-green" href="{{ entry.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
-          {% endif %}
-          <a class="button secondary" href="{% url 'student_fees' tenant.slug entry.student.pk %}">Account</a>
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-    {% else %}
-    <div class="empty"><h3>All caught up!</h3><p>No students have pending dues right now.</p></div>
-    {% endif %}
-  </section>
-
-  <section class="panel fee-tab-panel" data-fee-panel="batches" {% if active_tab != 'batches' %}hidden{% endif %}>
-    <div class="section-heading">
-      <div><h2>Batch-wise progress</h2><span class="muted">Tap any batch for student-by-student fee breakdown</span></div>
-    </div>
-    <div class="fee-batch-strip">
-      {% for entry in batch_overview %}
-      <a class="batch-strip-card" href="{% url 'batch_fees' tenant.slug entry.batch.pk %}">
-        <div class="batch-strip-top">
-          <strong>{{ entry.batch.name }}</strong>
-          <span class="badge {% if entry.pending > 0 %}warning{% elif entry.billed > 0 %}success{% else %}neutral{% endif %}">{{ entry.collection_pct }}%</span>
-        </div>
-        <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:{{ entry.collection_pct }}%"></div></div>
-        <div class="batch-strip-meta">
-          <span>Collected <strong>₹{{ entry.collected|floatformat:0 }}</strong> / ₹{{ entry.billed|floatformat:0 }}</span>
-          <span>{{ entry.enrolled_count }} students · Pending <strong>₹{{ entry.pending|floatformat:0 }}</strong></span>
-        </div>
-      </a>
-      {% empty %}
-      <div class="empty"><h3>No batches yet</h3><p>Create a batch and enroll students to track batch-wise fee collection.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'batch' %}">Create first batch</a>{% endif %}</div>
-      {% endfor %}
-    </div>
-  </section>
-
-  <section class="panel fee-tab-panel" data-fee-panel="ledger" {% if active_tab != 'ledger' %}hidden{% endif %}>
-    <div class="section-heading"><h2>All invoices</h2><span class="muted">Search or filter across all {{ total_invoice_count }} invoice(s)</span></div>
-    <form class="filters" method="get" data-live-get="invoice-live-results">
-      <input type="hidden" name="tab" value="ledger">
-      <div><label for="q">Search invoices</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="Student, code or invoice number..."></div>
-      <div><label for="state">Status</label><select id="state" name="state"><option value="">All statuses</option>{% for s in states %}<option {% if state == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
-      <div><label for="batch">Batch</label><select id="batch" name="batch"><option value="">All batches</option>{% for b in batches_list %}<option value="{{ b.pk }}" {% if batch_id == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.name }}</option>{% endfor %}</select></div>
-      <button class="button secondary">Filter</button>
-    </form>
-    {% include "core/invoice_ledger_results.html" %}
-  </section>
-
-  {% if is_owner or active_schedule_count %}
-  <section class="panel fee-tab-panel" data-fee-panel="controls" {% if active_tab != 'controls' %}hidden{% endif %}>
-    <div class="section-heading"><h2>Billing &amp; collection controls</h2><span class="muted">Recurring fee generation and owner approval mode</span></div>
-    <div class="fee-settings-body">
-      {% if active_schedule_count %}
-      <div class="fee-control-bar">
-        <div>
-          <strong>Recurring billing:</strong>
-          <span class="badge">{{ active_schedule_count }} active schedule(s)</span>
-          <span class="muted">Generate all monthly or quarterly tuition invoices due up to today in one step.</span>
-        </div>
-        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="generate_due_all"><button class="button secondary">Generate due fees</button></form>
-      </div>
-      {% endif %}
-      {% if is_owner %}
-      <div class="fee-control-bar">
-        <div>
-          <strong>Controlled collection mode:</strong>
-          {% if tenant.require_admin_payment_confirmation %}
-            <span class="badge warning">Admin confirmation required</span>
-            <span class="muted">Offline collections recorded by staff require owner confirmation before issuing an official receipt.</span>
-          {% else %}
-            <span class="badge">Direct receipt</span>
-            <span class="muted">Finance staff can issue receipts directly.</span>
-          {% endif %}
-        </div>
-        <form method="post" action="{% url 'toggle_admin_confirmation' tenant.slug %}">{% csrf_token %}<button class="button secondary">{% if tenant.require_admin_payment_confirmation %}Switch to direct receipts{% else %}Require admin confirmation{% endif %}</button></form>
-      </div>
-      {% endif %}
-    </div>
-  </section>
-  {% endif %}
+{% if active_schedule_count %}
+<div class="panel spaced fee-control-bar">
+  <div>
+    <strong>Recurring billing ready:</strong>
+    <span class="fee-chip info">{{ active_schedule_count }} active schedule(s)</span>
+    <span class="muted">Create newly due monthly/quarterly invoices up to today.</span>
+  </div>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="generate_due_all"><button class="button secondary">Generate due fees</button></form>
 </div>
+{% endif %}
 
-<dialog id="quick-collect-modal" class="quick-collect-dialog" aria-labelledby="qc-title">
-  <form method="post" class="quick-collect-form">
-    {% csrf_token %}
-    <input type="hidden" name="action" id="qc-action" value="quick_collect">
-    <input type="hidden" name="invoice_id" id="qc-invoice-id" value="">
-    <input type="hidden" name="student_id" id="qc-student-id" value="">
-    <input type="hidden" name="idempotency_key" id="qc-idem-key" value="">
-    <div class="qc-head">
+<section class="panel spaced">
+  <div class="section-heading">
+    <div><h2>Due &amp; overdue queue ({{ student_due_queue|length }})</h2><span class="muted">Top students needing attention · Tap Collect or open full queue</span></div>
+    {% if student_due_queue|length > 5 %}<a class="button secondary" href="{% url 'fees_due' tenant.slug %}">View all {{ student_due_queue|length }} →</a>{% endif %}
+  </div>
+  {% if student_due_queue %}
+  <div class="due-queue-list">
+    {% for entry in student_due_queue|slice:":5" %}
+    <div class="due-queue-row">
       <div>
-        <h2 id="qc-title">Collect payment</h2>
-        <p class="muted" id="qc-subtitle">Student · Auto-applied oldest dues first</p>
+        <a href="{% url 'student_fees' tenant.slug entry.student.pk %}"><strong>{{ entry.student.name }}</strong></a>
+        <div class="fee-chip-row">
+          <span class="fee-chip tone-muted">{{ entry.student.code }}{% if entry.next_unpaid_number %} · {{ entry.next_unpaid_number }}{% endif %}</span>
+          {% for bname in entry.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+          {% for m in entry.months_preview %}<span class="fee-chip tone-period">{{ m }}</span>{% endfor %}
+          {% if entry.extra_months %}<span class="fee-chip neutral">+{{ entry.extra_months }} more</span>{% endif %}
+          <span class="fee-chip {% if entry.overdue_count %}danger{% else %}warning{% endif %}">{% if entry.overdue_count %}{{ entry.overdue_count }} overdue · Due {{ entry.earliest_due|date:'d M' }}{% else %}Due {{ entry.earliest_due|date:'d M Y' }}{% endif %}</span>
+        </div>
       </div>
-      <button type="button" class="button secondary" id="qc-close-btn" aria-label="Close">✕</button>
+      <div class="actions">
+        <strong>₹{{ entry.pending_total|floatformat:0 }}</strong>
+        {% if entry.available_total > 0 %}
+        <button type="button" class="button" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
+        {% endif %}
+        {% if entry.whatsapp_url %}
+        <a class="button wa-btn-green" href="{{ entry.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        {% endif %}
+        <a class="button secondary" href="{% url 'student_fees' tenant.slug entry.student.pk %}">Account</a>
+      </div>
     </div>
-    <div class="field">
-      <label for="qc-amount">Amount received (₹)</label>
-      <input id="qc-amount" name="amount" type="number" step="0.01" min="1" required>
-    </div>
-    <div class="field">
-      <label for="qc-method">Payment method</label>
-      <select id="qc-method" name="method">
-        <option value="cash">Cash</option>
-        <option value="upi">UPI · manually verified</option>
-        <option value="bank">Bank transfer</option>
-        <option value="cheque">Cheque · cleared</option>
-      </select>
-    </div>
-    <div class="field" id="qc-ref-wrap" hidden>
-      <label for="qc-ref">Transaction / UTR reference</label>
-      <input id="qc-ref" name="reference" type="text" maxlength="120" placeholder="Enter UPI UTR, bank ref, or cheque no.">
-    </div>
-    <div class="actions">
-      <button type="submit" class="button">Confirm &amp; get receipt</button>
-      <a class="button secondary" id="qc-full-link" href="#">Full account →</a>
-    </div>
-  </form>
-</dialog>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><h3>All caught up!</h3><p>No students have pending dues right now.</p></div>
+  {% endif %}
+</section>
+{% endif %}
 
-<dialog id="waive-fee-modal" class="quick-collect-dialog" aria-labelledby="wf-title">
-  <form method="post" class="quick-collect-form">
-    {% csrf_token %}
-    <input type="hidden" name="action" value="waive_invoice">
-    <input type="hidden" name="invoice_id" id="wf-invoice-id" value="">
-    <div class="qc-head">
-      <div>
-        <h2 id="wf-title">Waive off fee</h2>
-        <p class="muted" id="wf-subtitle">Student · Month</p>
-      </div>
-      <button type="button" class="button secondary" id="wf-close-btn" aria-label="Close">✕</button>
-    </div>
-    <div class="field">
-      <label for="wf-reason">Reason (optional)</label>
-      <input id="wf-reason" name="reason" type="text" maxlength="240" placeholder="e.g. Did not attend, scholarship, discount">
-    </div>
-    <p class="muted">Waiving sets the remaining balance (<strong id="wf-balance">₹0</strong>) to ₹0 and records your name ({{ user.get_full_name|default:user.username }}).</p>
-    <div class="actions">
-      <button type="submit" class="button">Confirm waive</button>
-    </div>
-  </form>
-</dialog>
+{% include 'core/partials/fees_modals.html' %}
 {% endblock %}

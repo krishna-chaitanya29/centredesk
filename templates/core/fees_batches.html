@@ -1,0 +1,32 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Batch-wise fees</h1>
+    <p class="muted">Tap any batch for student-by-student fee breakdown</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fees_due' tenant.slug %}">Students due</a>
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Fees hub</a>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="fee-batch-strip">
+    {% for entry in batch_overview %}
+    <a class="batch-strip-card" href="{% url 'batch_fees' tenant.slug entry.batch.pk %}">
+      <div class="batch-strip-top">
+        <strong>{{ entry.batch.name }}</strong>
+        <span class="badge {% if entry.pending > 0 %}warning{% elif entry.billed > 0 %}success{% else %}neutral{% endif %}">{{ entry.collection_pct }}%</span>
+      </div>
+      <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:{{ entry.collection_pct }}%"></div></div>
+      <div class="batch-strip-meta">
+        <span>Collected <strong>₹{{ entry.collected|floatformat:0 }}</strong> / ₹{{ entry.billed|floatformat:0 }}</span>
+        <span>{{ entry.enrolled_count }} students · Pending <strong>₹{{ entry.pending|floatformat:0 }}</strong></span>
+      </div>
+    </a>
+    {% empty %}
+    <div class="empty"><h3>No batches yet</h3><p>Create a batch and enroll students to track batch-wise fee collection.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'batch' %}">Create first batch</a>{% endif %}</div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

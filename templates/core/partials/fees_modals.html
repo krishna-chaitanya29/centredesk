@@ -1,0 +1,60 @@
+<dialog id="quick-collect-modal" class="quick-collect-dialog" aria-labelledby="qc-title">
+  <form method="post" class="quick-collect-form">
+    {% csrf_token %}
+    <input type="hidden" name="action" id="qc-action" value="quick_collect">
+    <input type="hidden" name="invoice_id" id="qc-invoice-id" value="">
+    <input type="hidden" name="student_id" id="qc-student-id" value="">
+    <input type="hidden" name="idempotency_key" id="qc-idem-key" value="">
+    <div class="qc-head">
+      <div>
+        <h2 id="qc-title">Collect payment</h2>
+        <p class="muted" id="qc-subtitle">Student · Auto-applied oldest dues first</p>
+      </div>
+      <button type="button" class="button secondary" id="qc-close-btn" aria-label="Close">✕</button>
+    </div>
+    <div class="field">
+      <label for="qc-amount">Amount received (₹)</label>
+      <input id="qc-amount" name="amount" type="number" step="0.01" min="1" required>
+    </div>
+    <div class="field">
+      <label for="qc-method">Payment method</label>
+      <select id="qc-method" name="method">
+        <option value="cash">Cash</option>
+        <option value="upi">UPI · manually verified</option>
+        <option value="bank">Bank transfer</option>
+        <option value="cheque">Cheque · cleared</option>
+      </select>
+    </div>
+    <div class="field" id="qc-ref-wrap" hidden>
+      <label for="qc-ref">Transaction / UTR reference</label>
+      <input id="qc-ref" name="reference" type="text" maxlength="120" placeholder="Enter UPI UTR, bank ref, or cheque no.">
+    </div>
+    <div class="actions">
+      <button type="submit" class="button">Confirm &amp; get receipt</button>
+      <a class="button secondary" id="qc-full-link" href="#">Full account →</a>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="waive-fee-modal" class="quick-collect-dialog" aria-labelledby="wf-title">
+  <form method="post" class="quick-collect-form">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="waive_invoice">
+    <input type="hidden" name="invoice_id" id="wf-invoice-id" value="">
+    <div class="qc-head">
+      <div>
+        <h2 id="wf-title">Waive off fee</h2>
+        <p class="muted" id="wf-subtitle">Student · Month</p>
+      </div>
+      <button type="button" class="button secondary" id="wf-close-btn" aria-label="Close">✕</button>
+    </div>
+    <div class="field">
+      <label for="wf-reason">Reason (optional)</label>
+      <input id="wf-reason" name="reason" type="text" maxlength="240" placeholder="e.g. Did not attend, scholarship, discount">
+    </div>
+    <p class="muted">Waiving sets the remaining balance (<strong id="wf-balance">₹0</strong>) to ₹0 and records your name ({{ user.get_full_name|default:user.username }}).</p>
+    <div class="actions">
+      <button type="submit" class="button">Confirm waive</button>
+    </div>
+  </form>
+</dialog>

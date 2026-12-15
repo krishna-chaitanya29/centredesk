@@ -1,0 +1,62 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Billing &amp; fee controls</h1>
+    <p class="muted">Recurring invoice generation, payment gateway, parent link, and exports</p>
+  </div>
+  <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Fees hub</a>
+</div>
+
+<div class="dashboard-grid">
+  <section class="panel">
+    <h2>Automation &amp; approvals</h2>
+    <div class="fee-settings-body spaced">
+      <div class="fee-control-bar">
+        <div>
+          <strong>Recurring billing:</strong>
+          <span class="fee-chip info">{{ active_schedule_count }} active schedule(s)</span>
+          <p class="muted">Generate all monthly or quarterly tuition invoices due up to today in one step.</p>
+        </div>
+        {% if active_schedule_count %}
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="generate_due_all"><button class="button">Generate due fees</button></form>
+        {% endif %}
+      </div>
+      {% if is_owner %}
+      <div class="fee-control-bar">
+        <div>
+          <strong>Controlled collection mode:</strong>
+          {% if tenant.require_admin_payment_confirmation %}
+            <span class="fee-chip warning">Admin confirmation required</span>
+            <p class="muted">Offline collections recorded by staff require owner confirmation before issuing an official receipt.</p>
+          {% else %}
+            <span class="fee-chip success">Direct receipt</span>
+            <p class="muted">Finance staff can issue receipts directly.</p>
+          {% endif %}
+        </div>
+        <form method="post" action="{% url 'toggle_admin_confirmation' tenant.slug %}">{% csrf_token %}<button class="button secondary">{% if tenant.require_admin_payment_confirmation %}Switch to direct receipts{% else %}Require admin confirmation{% endif %}</button></form>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Gateways, portals &amp; exports</h2>
+    <div class="compact-records spaced" style="display:grid;gap:10px;">
+      {% if is_owner %}
+      <a class="compact-record" href="{% url 'gateway_settings' tenant.slug %}">
+        <strong>Payment gateway setup</strong>
+        <small class="muted">Connect Razorpay, Cashfree, PhonePe, or Direct UPI QR</small>
+      </a>
+      {% endif %}
+      <a class="compact-record" href="{% url 'payment_share' tenant.slug %}">
+        <strong>Share parent payment link &amp; QR</strong>
+        <small class="muted">Printable QR code &amp; self-serve parent fee lookup portal</small>
+      </a>
+      <a class="compact-record" href="{% url 'export_ledger' tenant.slug %}">
+        <strong>Export fee ledger (CSV)</strong>
+        <small class="muted">Download complete invoice, payment, and balance statement</small>
+      </a>
+    </div>
+  </section>
+</div>
+{% endblock %}

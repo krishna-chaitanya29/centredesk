@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Provision institute or branch</h1>
+    <p class="muted">Create a new CentreDesk institute workspace and its initial owner login.</p>
+  </div>
+  <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
+</div>
+
+<section class="panel form-panel">
+  <form method="post" class="stack-form">
+    {% csrf_token %}
+    {% include 'core/form_fields.html' %}
+    <button class="button full">Create institute &amp; owner</button>
+  </form>
+</section>
+{% endblock %}
