@@ -1274,7 +1274,23 @@ def attendance_history(request):
         active_lookup = batch_lookup if selected else lookup
         cells = [{'day': day, 'status': active_lookup.get((person.pk, day), '')} for day in days]
         detail.append({'person': person, 'cells': cells, 'marked': sum(bool(cell['status']) for cell in cells)})
-    return render(request, 'core/attendance_history.html', {'title': 'Attendance history', 'form': form, 'requested': requested, 'start': start, 'end': end, 'days': days, 'overall': counts(people_ids), 'batches': batches, 'selected': selected, 'detail': detail, 'period': period})
+    student_detail = [row for row in detail if row['person'].kind == 'student']
+    staff_detail = [row for row in detail if row['person'].kind != 'student']
+    return render(request, 'core/attendance_history.html', {
+        'title': 'Attendance history',
+        'form': form,
+        'requested': requested,
+        'start': start,
+        'end': end,
+        'days': days,
+        'overall': counts(people_ids),
+        'batches': batches,
+        'selected': selected,
+        'detail': detail,
+        'student_detail': student_detail,
+        'staff_detail': staff_detail,
+        'period': period,
+    })
 
 @tenant_view('finance')
 def fees(request):
