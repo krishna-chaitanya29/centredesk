@@ -1,0 +1,88 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Collect payment</h1>
+    <p class="muted">Find a student by name, code, guardian or phone to record a payment</p>
+  </div>
+  <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Fees hub</a>
+</div>
+
+<section class="panel spaced fee-quick-collect" aria-labelledby="collect-search-heading">
+  <div class="section-heading">
+    <h2 id="collect-search-heading">Find a student</h2>
+    <span class="muted">Instant search across enrolled students</span>
+  </div>
+  <form class="filters" method="get" data-live-get="student-live-results">
+    <div><label for="student">Search student</label><input id="student" type="search" name="student" value="{{ student_query }}" autocomplete="off" autofocus placeholder="Name, roll code, guardian or phone..."></div>
+    <button class="button">Find student</button>
+  </form>
+  <div id="student-live-results" aria-live="polite">
+    {% if student_query %}
+      <div class="student-result-list">
+        {% for person in students %}
+        <div class="student-result student-result-card">
+          <a class="student-result-main" href="{% url 'student_fees' tenant.slug person.pk %}">
+            {% if person.has_photo %}<img class="student-result-photo" src="{% url 'finance_student_photo' tenant.slug person.pk %}" alt="" loading="lazy">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ person.name|first|upper }}</span>{% endif %}
+            <span>
+              <strong>{{ person.name }}</strong>
+              <span class="fee-chip-row">
+                <span class="fee-chip tone-muted">{{ person.code }}{% if person.next_unpaid_number %} · {{ person.next_unpaid_number }}{% endif %}</span>
+                {% for bname in person.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+                {% for pm in person.pending_months %}<span class="fee-chip tone-period">{{ pm }}</span>{% endfor %}
+                <span class="fee-chip tone-paid">Paid ₹{{ person.fee_paid|floatformat:0 }}</span>
+                {% if person.fee_pending > 0 %}<span class="fee-chip tone-warning">Due ₹{{ person.fee_pending|floatformat:0 }}</span>{% endif %}
+              </span>
+            </span>
+            <span class="badge {% if person.fee_status == 'Overdue' or person.fee_status == 'Pending' or person.fee_status == 'Part paid' %}warning{% elif person.fee_status == 'Paid' %}success{% else %}neutral{% endif %}">{% if person.fee_pending > 0 %}₹{{ person.fee_pending|floatformat:0 }} due{% else %}{{ person.fee_status }}{% endif %}</span>
+          </a>
+          <div class="actions student-result-actions">
+            {% if person.fee_pending > 0 %}
+              <button type="button" class="button" data-student-collect data-student-id="{{ person.pk }}" data-student-name="{{ person.name }}" data-months-summary="Auto-applied oldest dues first" data-balance="{{ person.fee_pending|floatformat:2 }}" data-full-url="{% if person.next_unpaid_id %}{% url 'invoice' tenant.slug person.next_unpaid_id %}{% else %}{% url 'student_fees' tenant.slug person.pk %}{% endif %}">Collect ₹{{ person.fee_pending|floatformat:0 }}</button>
+            {% endif %}
+            {% if person.whatsapp_url %}
+              <a class="button wa-btn-green" href="{{ person.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+            {% endif %}
+            <a class="button secondary" href="{% url 'student_fees' tenant.slug person.pk %}">Account</a>
+          </div>
+        </div>
+        {% empty %}
+        <p class="muted">No students matched. Try a different name, code, guardian or phone.</p>
+        {% endfor %}
+      </div>
+    {% elif student_due_queue %}
+      <div class="spaced">
+        <div class="section-heading">
+          <h3>Ready to collect ({{ student_due_queue|length }})</h3>
+          {% if student_due_queue|length > 8 %}<a class="button secondary" href="{% url 'fees_due' tenant.slug %}">View full due queue →</a>{% endif %}
+        </div>
+        <div class="due-queue-list">
+          {% for entry in student_due_queue|slice:":8" %}
+          <div class="due-queue-row">
+            <div>
+              <a href="{% url 'student_fees' tenant.slug entry.student.pk %}"><strong>{{ entry.student.name }}</strong></a>
+              <div class="fee-chip-row">
+                <span class="fee-chip tone-muted">{{ entry.student.code }}{% if entry.next_unpaid_number %} · {{ entry.next_unpaid_number }}{% endif %}</span>
+                {% for bname in entry.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
+                {% for m in entry.months_preview %}<span class="fee-chip tone-period">{{ m }}</span>{% endfor %}
+                <span class="fee-chip {% if entry.overdue_count %}danger{% else %}warning{% endif %}">{% if entry.overdue_count %}{{ entry.overdue_count }} overdue · Due {{ entry.earliest_due|date:'d M' }}{% else %}Due {{ entry.earliest_due|date:'d M Y' }}{% endif %}</span>
+              </div>
+            </div>
+            <div class="actions">
+              <strong>₹{{ entry.pending_total|floatformat:0 }}</strong>
+              {% if entry.available_total > 0 %}
+              <button type="button" class="button" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
+              {% endif %}
+              <a class="button secondary" href="{% url 'student_fees' tenant.slug entry.student.pk %}">Account</a>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% else %}
+      <p class="muted spaced">Type a student's name, roll code, guardian, or phone number above to open their fee account.</p>
+    {% endif %}
+  </div>
+</section>
+
+{% include 'core/partials/fees_modals.html' %}
+{% endblock %}

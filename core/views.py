@@ -1383,6 +1383,22 @@ def attendance_history(request):
 def fees(request):
     return _fees_impl(request, 'core/fees.html', 'Fees & payments')
 
+def _fmt_inr(val):
+    """Format an INR integer amount with Indian thousands separators (e.g. 1,25,000)."""
+    n = int(round(val or 0))
+    neg = '-' if n < 0 else ''
+    s = str(abs(n))
+    if len(s) <= 3:
+        return f'{neg}{s}'
+    last3, rest = s[-3:], s[:-3]
+    groups = []
+    while len(rest) > 2:
+        groups.append(rest[-2:])
+        rest = rest[:-2]
+    if rest:
+        groups.append(rest)
+    return f'{neg}{",".join(reversed(groups))},{last3}'
+
 def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=None):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -1651,16 +1667,21 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
         'active_tab': active_tab,
         'show_ledger': show_ledger, 'ledger_page': ledger_page, 'total_invoice_count': len(all_invoices),
         'total_billed': total_billed, 'total_collected': total_collected, 'total_pending': total_pending,
+        'total_collected_display': _fmt_inr(total_collected), 'total_pending_display': _fmt_inr(total_pending),
         'overdue_count': len(overdue_invoices), 'overdue_amount': overdue_amount,
         'cash_collected': cash_collected, 'online_collected': online_collected, 'other_collected': other_collected,
         'batch_overview': batch_overview,
         'pending_confirmations': pending_confirmations, 'pending_conf_total': pending_conf_total,
         'active_schedule_count': active_schedule_count,
         'is_owner': request.membership.role == 'owner',
-        'is_fees_hub': template_name == 'core/fees.html' and not (q or state or batch_id or request.GET.get('page') or request.GET.get('tab')),
+        'is_fees_hub': template_name == 'core/fees.html' and not (q or state or batch_id or student_query or request.GET.get('page') or request.GET.get('tab')),
         'back_url': back_url,
         'back_label': back_label,
     })
+
+@tenant_view('finance')
+def fees_collect(request):
+    return _fees_impl(request, 'core/fees_collect.html', 'Collect payment', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
 
 @tenant_view('finance')
 def fees_due(request):
@@ -1673,6 +1694,10 @@ def fees_batches(request):
 @tenant_view('finance')
 def fees_ledger(request):
     return _fees_impl(request, 'core/fees_ledger.html', 'All invoices', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
+
+@tenant_view('finance')
+def fees_approvals(request):
+    return _fees_impl(request, 'core/fees_approvals.html', 'Approvals', back_url=reverse('fees', kwargs={'slug': request.tenant.slug}), back_label='Back to fees')
 
 @tenant_view('finance')
 def fees_controls(request):

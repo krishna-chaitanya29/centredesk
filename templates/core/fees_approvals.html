@@ -1,0 +1,74 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Approvals</h1>
+    <p class="muted">{% if pending_confirmations %}{{ pending_confirmations|length }} offline payment{{ pending_confirmations|length|pluralize }} awaiting owner confirmation (₹{{ pending_conf_total|floatformat:2 }}){% else %}No offline entries awaiting confirmation{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fees_controls' tenant.slug %}">Approval mode</a>
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Fees hub</a>
+  </div>
+</div>
+
+{% if pending_confirmations %}
+<section class="panel spaced" aria-labelledby="approvals-queue-heading">
+  <div class="panel-heading">
+    <h2 id="approvals-queue-heading">Pending admin confirmation ({{ pending_confirmations|length }})</h2>
+    <span class="muted">Approve offline collections before official receipts are finalized</span>
+  </div>
+  <div class="table-wrap pending-conf-table">
+    <table>
+      <thead><tr><th>Receipt</th><th>Student / Invoice</th><th>Method</th><th class="num">Amount</th><th>Submitted by</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for p in pending_confirmations %}
+        <tr>
+          <td><a href="{% url 'receipt' tenant.slug p.pk %}"><strong>{{ p.number }}</strong></a><small>{{ p.created_at|date:'d M Y, H:i' }}</small></td>
+          <td><a href="{% url 'student_fees' tenant.slug p.invoice.student.pk %}">{{ p.invoice.student.name }}</a><small><a href="{% url 'invoice' tenant.slug p.invoice.pk %}">{{ p.invoice.number }}</a> · {{ p.invoice.description }}</small></td>
+          <td>{{ p.get_method_display }}{% if p.reference %}<small>Ref: {{ p.reference }}</small>{% endif %}</td>
+          <td class="num"><strong>₹{{ p.amount|floatformat:2 }}</strong></td>
+          <td>{{ p.recorded_by.get_full_name|default:p.recorded_by.username|default:'Staff' }}</td>
+          <td>
+            {% if is_owner %}
+            <div class="actions">
+              <form method="post" action="{% url 'confirm_payment' tenant.slug p.pk %}">{% csrf_token %}<button class="button">Confirm</button></form>
+              <form method="post" action="{% url 'reject_payment' tenant.slug p.pk %}" data-confirm="Reject this pending entry and release the invoice balance?">{% csrf_token %}<button class="button secondary">Reject</button></form>
+            </div>
+            {% else %}
+            <span class="badge warning">Awaiting owner</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="compact-records pending-conf-mobile" aria-label="Pending admin confirmations">
+    {% for p in pending_confirmations %}
+    <article class="compact-record">
+      <div class="compact-record-heading">
+        <div><strong><a href="{% url 'student_fees' tenant.slug p.invoice.student.pk %}">{{ p.invoice.student.name }}</a></strong><small><a href="{% url 'receipt' tenant.slug p.pk %}">{{ p.number }}</a> · {{ p.get_method_display }} · {{ p.recorded_by.username|default:'Staff' }}</small></div>
+        <strong>₹{{ p.amount|floatformat:2 }}</strong>
+      </div>
+      <p class="compact-record-meta"><a href="{% url 'invoice' tenant.slug p.invoice.pk %}">{{ p.invoice.number }}</a> · {{ p.invoice.description }}{% if p.reference %} · Ref: {{ p.reference }}{% endif %}</p>
+      {% if is_owner %}
+      <div class="actions">
+        <form method="post" action="{% url 'confirm_payment' tenant.slug p.pk %}">{% csrf_token %}<button class="button">Confirm</button></form>
+        <form method="post" action="{% url 'reject_payment' tenant.slug p.pk %}" data-confirm="Reject this pending entry and release the invoice balance?">{% csrf_token %}<button class="button secondary">Reject</button></form>
+      </div>
+      {% else %}
+      <span class="badge warning">Awaiting owner</span>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+<section class="panel spaced">
+  <div class="empty">
+    <h3>All caught up</h3>
+    <p>0 offline entries are waiting for owner approval right now.</p>
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Back to Fees &amp; payments</a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

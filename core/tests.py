@@ -1094,7 +1094,7 @@ class AppTests(TestCase):
         BillingSchedule.objects.create(institute=self.t, student=self.student, amount=Decimal('1200'), interval_months=1, starts_on=start, due_day=5)
         BillingSchedule.objects.create(institute=self.t, student=s2, amount=Decimal('1500'), interval_months=1, starts_on=start, due_day=5)
         self.client.force_login(self.users['accountant'])
-        page = self.client.get(self.url('fees'))
+        page = self.client.get(reverse('fees_controls', kwargs={'slug': self.t.slug}))
         self.assertContains(page, '2 active schedule(s)')
         self.assertContains(page, 'Generate due fees')
         res = self.client.post(self.url('fees'), {'action': 'generate_due_all'})
@@ -1124,7 +1124,7 @@ class AppTests(TestCase):
         search_resp = self.client.get(self.url('fees'), {'student': 'Alice'})
         self.assertContains(search_resp, self.url('invoice', pk=self.invoice.pk))
         self.assertContains(search_resp, self.invoice.number)
-        due_resp = self.client.get(self.url('fees'))
+        due_resp = self.client.get(reverse('fees_due', kwargs={'slug': self.t.slug}))
         self.assertContains(due_resp, 'Due &amp; overdue queue (2)')
         self.assertContains(due_resp, 'https://wa.me/919876543210?text=')
         qc_res = self.client.post(self.url('fees'), {
@@ -1187,7 +1187,10 @@ class AppTests(TestCase):
         self.assertContains(s_default, 'Schedule class')
         self.assertContains(s_default, 'Past / history')
         f_default = self.client.get(self.url('fees'))
-        self.assertContains(f_default, self.invoice.number)
+        self.assertContains(f_default, 'Collect payment')
+        self.assertContains(f_default, 'Pending dues')
+        f_ledger = self.client.get(reverse('fees_ledger', kwargs={'slug': self.t.slug}))
+        self.assertContains(f_ledger, self.invoice.number)
         h_default = self.client.get(self.url('attendance_history'))
         self.assertContains(h_default, 'Load attendance report on demand')
         self.assertNotContains(h_default, 'Centre overview')
@@ -2122,7 +2125,7 @@ class QaAuditRegressionTests(TestCase):
         })
         p_cash = Payment.objects.filter(invoice=inv_cash).first()
         self.assertIn(self.owner.username, p_cash.reference)
-        fees_page = self.client.get(reverse('fees', kwargs={'slug': self.t.slug}))
+        fees_page = self.client.get(reverse('fees_due', kwargs={'slug': self.t.slug}))
         self.assertContains(fees_page, 'fee-chip-row')
         self.assertContains(fees_page, 'tone-batch')
 
@@ -2319,7 +2322,7 @@ class ReviewFixesRegressionTests(TestCase):
 
     def test_hub_and_spoke_routes_and_back_navigation(self):
         # Fees spoke routes
-        for route_name in ('fees_due', 'fees_batches', 'fees_ledger', 'fees_controls'):
+        for route_name in ('fees_collect', 'fees_due', 'fees_batches', 'fees_ledger', 'fees_approvals', 'fees_controls'):
             res = self.client.get(reverse(route_name, kwargs={'slug': self.t.slug}))
             self.assertEqual(res.status_code, 200)
             self.assertContains(res, reverse('fees', kwargs={'slug': self.t.slug}))
