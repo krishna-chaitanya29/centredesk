@@ -2270,3 +2270,46 @@ class ReviewFixesRegressionTests(TestCase):
         detail = self.client.get(reverse('person_detail', kwargs={'slug': self.t.slug, 'pk': teacher.pk}))
         self.assertContains(detail, 'M.Sc Physics, B.Ed')
         self.assertContains(detail, '42 MG Road, Bengaluru')
+
+    def test_admission_auto_fee_plan_and_unified_partial_collection(self):
+        # 1. Admit student with Monthly fee cycle -> automatically creates BillingSchedule and 1st invoice
+        adm_res = self.client.post(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'person'}), {
+            'name': 'Rohan Mehta',
+            'kind': 'student',
+            'code_prefix': 'RA',
+            'guardian': 'Mehta Ji',
+            'standard_fee': '1500.00',
+            'admission_fee_cycle': '1',
+            'admission_start_billing': 'this_month',
+            'joined_on': self.today.isoformat(),
+            'active': 'on',
+        })
+        self.assertEqual(adm_res.status_code, 302)
+        rohan = Person.objects.get(institute=self.t, name='Rohan Mehta')
+        self.assertTrue(BillingSchedule.objects.filter(institute=self.t, student=rohan, amount=Decimal('1500.00')).exists())
+        inv1 = Invoice.objects.get(institute=self.t, student=rohan)
+
+        # 2. Add a 2nd month due bill and verify /fees/ groups both into 1 student due entry
+        inv2 = Invoice.objects.create(
+            institute=self.t, student=rohan,
+            description='Tuition · Next', amount=Decimal('1500.00'),
+            due_date=self.today + timedelta(days=5),
+        )
+        fees_page = self.client.get(reverse('fees', kwargs={'slug': self.t.slug}))
+        queue = fees_page.context['student_due_queue']
+        rohan_entry = next((e for e in queue if e['student'].pk == rohan.pk), None)
+        self.assertIsNotNone(rohan_entry)
+        self.assertEqual(rohan_entry['pending_total'], Decimal('3000.00'))
+
+        # 3. Collect partial combined ₹2,000 via unified flow -> pays inv1 in full (₹1,500) + inv2 partial (₹500)
+        col_res = self.client.post(reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': rohan.pk}), {
+            'action': 'collect_unified',
+            'amount': '2000.00',
+            'method': 'cash',
+            'reference': '',
+            'idempotency_key': str(uuid.uuid4()),
+        })
+        self.assertRedirects(col_res, reverse('student_fees', kwargs={'slug': self.t.slug, 'pk': rohan.pk}))
+        inv1.refresh_from_db(); inv2.refresh_from_db()
+        self.assertEqual(inv1.balance, Decimal('0'))
+        self.assertEqual(inv2.balance, Decimal('1000.00'))

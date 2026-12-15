@@ -660,25 +660,58 @@ if (feeTabsShell) {
 
 const qcModal = document.getElementById('quick-collect-modal');
 if (qcModal) {
+  const qcAction = document.getElementById('qc-action');
   const qcInvoiceId = document.getElementById('qc-invoice-id');
+  const qcStudentId = document.getElementById('qc-student-id');
   const qcIdemKey = document.getElementById('qc-idem-key');
   const qcSubtitle = document.getElementById('qc-subtitle');
+  const qcMethod = document.getElementById('qc-method');
   const qcAmount = document.getElementById('qc-amount');
   const qcRef = document.getElementById('qc-ref');
+  const qcRefWrap = document.getElementById('qc-ref-wrap');
   const qcFullLink = document.getElementById('qc-full-link');
   const qcClose = document.getElementById('qc-close-btn');
 
+  const syncQcRefVisibility = () => {
+    if (!qcRefWrap || !qcMethod) return;
+    const isCash = qcMethod.value === 'cash';
+    qcRefWrap.hidden = isCash;
+  };
+  qcMethod?.addEventListener('change', syncQcRefVisibility);
+
   document.addEventListener('click', e => {
+    const stuBtn = e.target.closest('[data-student-collect]');
+    if (stuBtn) {
+      if (qcAction) qcAction.value = 'collect_student';
+      if (qcStudentId) qcStudentId.value = stuBtn.dataset.studentId || '';
+      if (qcInvoiceId) qcInvoiceId.value = '';
+      if (qcIdemKey) qcIdemKey.value = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+      if (qcSubtitle) qcSubtitle.textContent = `${stuBtn.dataset.studentName || ''} · ${stuBtn.dataset.monthsSummary || 'Auto-applied oldest dues first'}`;
+      if (qcAmount) {
+        qcAmount.value = stuBtn.dataset.balance || '';
+        qcAmount.max = stuBtn.dataset.balance || '';
+      }
+      if (qcMethod) qcMethod.value = 'cash';
+      if (qcRef) qcRef.value = '';
+      syncQcRefVisibility();
+      if (qcFullLink) qcFullLink.href = stuBtn.dataset.fullUrl || '#';
+      if (typeof qcModal.showModal === 'function') qcModal.showModal();
+      return;
+    }
     const trigger = e.target.closest('[data-quick-collect]');
     if (!trigger) return;
+    if (qcAction) qcAction.value = 'quick_collect';
     if (qcInvoiceId) qcInvoiceId.value = trigger.dataset.invoiceId || '';
+    if (qcStudentId) qcStudentId.value = '';
     if (qcIdemKey) qcIdemKey.value = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
     if (qcSubtitle) qcSubtitle.textContent = `${trigger.dataset.studentName || ''} · ${trigger.dataset.invoiceNumber || ''}`;
     if (qcAmount) {
       qcAmount.value = trigger.dataset.balance || '';
       qcAmount.max = trigger.dataset.balance || '';
     }
+    if (qcMethod) qcMethod.value = 'cash';
     if (qcRef) qcRef.value = '';
+    syncQcRefVisibility();
     if (qcFullLink) qcFullLink.href = trigger.dataset.fullUrl || '#';
     if (typeof qcModal.showModal === 'function') qcModal.showModal();
   });
@@ -686,6 +719,35 @@ if (qcModal) {
   qcModal.addEventListener('click', e => {
     if (e.target === qcModal) qcModal.close();
   });
+}
+
+const unifiedForm = document.getElementById('unified-collect-form');
+if (unifiedForm) {
+  const methodEl = document.getElementById('unified-method');
+  const refWrap = document.getElementById('unified-ref-wrap');
+  const syncUnifiedRef = () => {
+    if (!refWrap || !methodEl) return;
+    refWrap.hidden = methodEl.value === 'cash';
+  };
+  methodEl?.addEventListener('change', syncUnifiedRef);
+  syncUnifiedRef();
+
+  const uChecks = [...unifiedForm.querySelectorAll('.multi-collect-check')];
+  const uAmount = document.getElementById('unified-amount');
+  const uHint = document.getElementById('unified-alloc-hint');
+  const fullTotal = unifiedForm.dataset.fullTotal || '0';
+  const syncSelectedAmount = () => {
+    const picked = uChecks.filter(c => c.checked);
+    if (picked.length > 0) {
+      const sum = picked.reduce((acc, c) => acc + (parseFloat(c.dataset.amount || '0') || 0), 0);
+      if (uAmount) uAmount.value = sum.toFixed(2);
+      if (uHint) uHint.textContent = `Applying to ${picked.length} selected bill(s) (₹${sum.toFixed(2)}).`;
+    } else {
+      if (uAmount) uAmount.value = fullTotal;
+      if (uHint) uHint.textContent = 'Automatically applied to oldest unpaid bills first.';
+    }
+  };
+  uChecks.forEach(c => c.addEventListener('change', syncSelectedAmount));
 }
 
 const wfModal = document.getElementById('waive-fee-modal');

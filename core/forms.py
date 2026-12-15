@@ -68,11 +68,20 @@ class PersonForm(TenantForm):
     photo_upload = forms.FileField(required=False, label='Upload photo', widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/webp'}), help_text='JPEG, PNG or WebP, up to 12 MB. Stored photos are resized and compressed.')
     remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
     loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
+    admission_fee_cycle = forms.ChoiceField(
+        choices=[('', 'Inherit from batch / set later'), ('1', 'Monthly fee plan'), ('3', 'Term / Quarterly fee plan'), ('0', 'Reference only (no auto-bills)')],
+        required=False, label='Fee billing cycle',
+        help_text='Automatically sets up the student fee plan and first due bill on save.',
+    )
+    admission_start_billing = forms.ChoiceField(
+        choices=[('this_month', 'Start charging this month'), ('next_month', 'Start charging next month')],
+        required=False, initial='this_month', label='First bill timing',
+    )
     class Meta:
         model = Person
         fields = ['name', 'kind', 'email', 'phone', 'guardian', 'standard_fee', 'joined_on', 'active']
-        labels = {'guardian': 'Father / mother / guardian', 'standard_fee': 'Agreed fee (INR)'}
-        help_texts = {'standard_fee': 'Reference amount for this student; create invoices separately.'}
+        labels = {'guardian': 'Father / mother / guardian', 'standard_fee': 'Monthly / cycle fee (INR)'}
+        help_texts = {'standard_fee': 'Leave blank to use the selected batch default fee.'}
         widgets = {
             'kind': forms.HiddenInput(),
             'joined_on': forms.DateInput(attrs={'type': 'date'}),
@@ -91,6 +100,8 @@ class PersonForm(TenantForm):
         self.fields['batches'].queryset = Batch.objects.filter(institute=tenant, active=True)
         if self.instance.pk:
             self.fields.pop('code_prefix')
+            self.fields.pop('admission_fee_cycle')
+            self.fields.pop('admission_start_billing')
             if self.instance.updated_at:
                 self.fields['loaded_updated_at'].initial = self.instance.updated_at.isoformat()
             student_ids = Enrollment.objects.filter(student=self.instance).values_list('batch_id', flat=True)
@@ -101,11 +112,15 @@ class PersonForm(TenantForm):
             self.fields['batches'].initial = selected
         else:
             self.fields['code_prefix'].initial = tenant.person_code_prefix
+            if not self.is_bound:
+                self.fields['admission_fee_cycle'].initial = '1'
         if not self.instance.has_photo: self.fields.pop('remove_photo')
-        self.order_fields(['name', 'kind', 'code_prefix', 'guardian', 'standard_fee', 'batches', 'email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
+        field_order = ['name', 'kind', 'code_prefix', 'guardian', 'batches', 'standard_fee']
+        if 'admission_fee_cycle' in self.fields:
+            field_order += ['admission_fee_cycle', 'admission_start_billing']
+        field_order += ['email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at']
+        self.order_fields(field_order)
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
-    def clean_kind(self):
-        return self.cleaned_data.get('kind') or 'teacher'
     def clean_kind(self):
         return self.cleaned_data.get('kind') or (self.instance.kind if self.instance and self.instance.pk else 'student')
     def clean_phone(self):

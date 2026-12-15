@@ -1,57 +1,93 @@
 {% extends 'base.html' %}{% block content %}
-<div class="page-heading"><div><h1>{{ student.name }} · fee account</h1><p class="muted">{{ student.code }} · {{ student.guardian|default:student.father_name|default:'Guardian not recorded' }}</p></div><div class="actions">{% if whatsapp_reminder_url %}<a class="button secondary" href="{{ whatsapp_reminder_url }}" target="_blank" rel="noopener">Remind on WhatsApp</a>{% endif %}<a class="button secondary" href="{% url 'fees' tenant.slug %}">Back to fees</a></div></div>
-<section class="panel student-profile"><div class="student-identity">{% if student.has_photo %}<img src="{% url 'finance_student_photo' tenant.slug student.pk %}" alt="Photo of {{ student.name }}" width="88" height="88">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ student.name|first|upper }}</span>{% endif %}<div><h2>{{ student.name }}</h2><p>Centre code: {{ student.code }}{% if student.school_roll_number %} · School roll: {{ student.school_roll_number }}{% endif %}</p><p>Joined: {{ student.joined_on|date:'d M Y' }}</p><p>Father / mother / guardian: {{ student.guardian|default:student.father_name|default:'Not recorded' }}</p>{% if student.phone %}<p>Phone: {{ student.phone }}</p>{% endif %}<p>Batch{% if batches|length != 1 %}es{% endif %}: {% for batch in batches %}{{ batch.name }}{% if not forloop.last %}, {% endif %}{% empty %}Not enrolled in a batch{% endfor %}</p></div></div><div class="fee-totals"><div><span>Pending</span><strong>₹{{ outstanding|floatformat:2 }}</strong></div><div><span>Paid</span><strong>₹{{ paid|floatformat:2 }}</strong></div></div></section>
-<div class="dashboard-grid spaced"><section class="panel billing-terms-panel"><h2>Billing terms</h2>{% if schedule %}<p><strong>{{ schedule.get_interval_months_display }}</strong> · ₹{{ schedule.amount|floatformat:2 }} per period, starting {{ schedule.starts_on|date:'d M Y' }}. Due on day {{ schedule.due_day }} of each billing period (from batch).</p>{% else %}<p class="muted">No repeating fee schedule yet. The agreed fee on the person record is only a reference.</p>{% endif %}<p class="muted">Changing the amount affects future bills; older bills keep their original amount.</p><form method="post">{% csrf_token %}{% include 'core/form_fields.html' %}<button class="button" name="action" value="save_schedule">Save billing terms</button></form>{% if schedule %}<form method="post" class="spaced">{% csrf_token %}<button class="button secondary" name="action" value="generate_due">Generate periods through today</button></form><p class="muted">Generating a period creates a bill. It does not collect money.</p>{% endif %}</section>
-<section class="panel joining-concession-panel"><h2>Joining concession</h2>{% if waiver %}<p><strong>Scheduled tuition waived from {{ waiver.starts_on|date:'d M Y' }} through {{ waiver.ends_on|date:'d M Y' }}.</strong></p><p>Reason: {{ waiver.reason }}</p><p class="muted">Recorded {{ waiver.recorded_at|date:'d M Y' }} by {{ waiver.recorded_by.username }}. One-off bills remain separate.</p>{% elif schedule and schedule.starts_on > student.joined_on %}<p class="muted">Joined {{ student.joined_on|date:'d M Y' }}; billing starts {{ schedule.starts_on|date:'d M Y' }}. Record the agreed tuition-free joining dates and reason. One-off charges remain separate.</p><form method="post">{% csrf_token %}{% with form=waiver_form %}{% include 'core/form_fields.html' %}{% endwith %}<button class="button secondary" name="action" value="record_waiver">Record tuition waiver</button></form>{% else %}<p class="muted">After saving a first billing date later than the joining date, you can record a tuition-free joining period here.</p>{% endif %}<h2 class="spaced">Collect at the centre</h2><p>Choose an unpaid bill below and select <strong>Collect fee</strong>. Enter the full cash amount or a smaller cash amount already received. For the balance, create a Razorpay test link after connecting this centre’s test account. A QR is a request, not proof of payment.</p><a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">Create one-off invoice</a></section></div>
-{% if collectible_invoices %}
-<section class="panel spaced" aria-labelledby="multi-collect-heading">
-  <div class="panel-heading">
-    <div><h2 id="multi-collect-heading">Collect selected months / bills</h2><p class="muted">Tick the months or bills the parent is paying today. Skip months they did not attend or waive them below.</p></div>
-    <div class="actions">
-      <button type="button" class="button secondary" id="multi-collect-all">Select all</button>
-      <button type="button" class="text-button" id="multi-collect-none">Clear</button>
+<div class="page-heading">
+  <div>
+    <h1>{{ student.name }} · fee account</h1>
+    <p class="muted">{{ student.code }} · {{ student.guardian|default:student.father_name|default:'Guardian not recorded' }}</p>
+  </div>
+  <div class="actions">
+    {% if whatsapp_reminder_url %}<a class="button wa-btn-green" href="{{ whatsapp_reminder_url }}" target="_blank" rel="noopener">WhatsApp remind</a>{% endif %}
+    <a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Extra charge</a>
+    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Back to fees</a>
+  </div>
+</div>
+
+<section class="panel student-profile">
+  <div class="student-identity">
+    {% if student.has_photo %}<img src="{% url 'finance_student_photo' tenant.slug student.pk %}" alt="Photo of {{ student.name }}" width="88" height="88">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ student.name|first|upper }}</span>{% endif %}
+    <div>
+      <h2>{{ student.name }}</h2>
+      <div class="fee-chip-row" style="margin:6px 0;">
+        <span class="fee-chip info">{{ student.code }}</span>
+        {% for batch in batches %}<span class="fee-chip tone-batch">{{ batch.name }}</span>{% empty %}<span class="fee-chip warning">Not enrolled in a batch</span>{% endfor %}
+        {% if student.phone %}<span class="fee-chip neutral">{{ student.phone }}</span>{% else %}<span class="fee-chip warning">No phone</span>{% endif %}
+      </div>
+      <p class="muted">Guardian: {{ student.guardian|default:student.father_name|default:'Not recorded' }} · Joined {{ student.joined_on|date:'d M Y' }}</p>
     </div>
   </div>
-  <form method="post" id="multi-collect-form">
+  <div class="fee-totals">
+    <div><span>Pending</span><strong>₹{{ outstanding|floatformat:2 }}</strong></div>
+    <div><span>Paid</span><strong>₹{{ paid|floatformat:2 }}</strong></div>
+  </div>
+</section>
+
+{% if collectible_invoices %}
+<section class="panel spaced" aria-labelledby="unified-collect-heading">
+  <div class="panel-heading">
+    <div>
+      <h2 id="unified-collect-heading">Collect payment</h2>
+      <p class="muted" id="unified-alloc-hint">Automatically applied to oldest unpaid bills first.</p>
+    </div>
+    <span class="fee-chip warning">Due ₹{{ available_total|floatformat:2 }}</span>
+  </div>
+  <form method="post" id="unified-collect-form" data-full-total="{{ available_total|floatformat:2 }}" class="stack-form">
     {% csrf_token %}
     <input type="hidden" name="idempotency_key" value="{{ collect_key }}">
-    <div class="multi-collect-list">
-      {% for item in collectible_invoices %}
-      <label class="multi-collect-row">
-        <input type="checkbox" class="multi-collect-check" name="invoice_ids" value="{{ item.pk }}" data-amount="{{ item.available_balance }}">
-        <span class="multi-collect-info"><strong>{{ item.description }}</strong><small>{{ item.number }} · Due {{ item.due_date|date:'d M Y' }}</small></span>
-        <span class="badge {% if item.state == 'Overdue' %}warning{% endif %}">{{ item.state }}</span>
-        <strong class="multi-collect-amount">₹{{ item.available_balance|floatformat:2 }}</strong>
-      </label>
-      {% endfor %}
-    </div>
-    <div class="multi-collect-controls spaced">
-      <div>
-        <label for="multi-method">Payment method</label>
-        <select id="multi-method" name="method">
+    <div class="dashboard-grid">
+      <div class="field">
+        <label for="unified-amount">Amount received (INR)</label>
+        <input id="unified-amount" name="amount" type="number" step="0.01" min="0.01" max="{{ available_total|floatformat:2 }}" value="{{ available_total|floatformat:2 }}" required>
+      </div>
+      <div class="field">
+        <label for="unified-method">Payment method</label>
+        <select id="unified-method" name="method">
           {% for value, label in offline_methods %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
         </select>
       </div>
-      <div>
-        <label for="multi-ref">Reference (required for UPI / Bank / Cheque)</label>
-        <input id="multi-ref" type="text" name="reference" placeholder="Transaction or cheque ref">
-      </div>
-      {% if not require_admin_conf %}
-      <label class="multi-collect-hold"><input type="checkbox" name="hold_for_confirmation" value="1"> Hold for admin confirmation</label>
-      {% else %}
-      <p class="muted">Admin confirmation is enabled: this entry will be held for owner approval.</p>
-      {% endif %}
     </div>
+    <div class="field" id="unified-ref-wrap" hidden>
+      <label for="unified-ref">Transaction / UTR reference</label>
+      <input id="unified-ref" type="text" name="reference" placeholder="Enter UPI UTR, bank ref, or cheque no.">
+    </div>
+    {% if not require_admin_conf %}
+    <label class="multi-collect-hold"><input type="checkbox" name="hold_for_confirmation" value="1"> Hold for owner confirmation</label>
+    {% else %}
+    <p class="muted">Staff payments need owner approval before official receipts are issued.</p>
+    {% endif %}
+
+    <details class="spaced">
+      <summary class="subtle-link">Choose specific months / bills ({{ collectible_invoices|length }} pending)</summary>
+      <div class="multi-collect-list spaced">
+        {% for item in collectible_invoices %}
+        <label class="multi-collect-row">
+          <input type="checkbox" class="multi-collect-check" name="invoice_ids" value="{{ item.pk }}" data-amount="{{ item.available_balance }}">
+          <span class="multi-collect-info"><strong>{{ item.description }}</strong><small>{{ item.number }} · Due {{ item.due_date|date:'d M Y' }}</small></span>
+          <span class="fee-chip {% if item.state == 'Overdue' %}danger{% else %}warning{% endif %}">{{ item.state }}</span>
+          <strong class="multi-collect-amount">₹{{ item.available_balance|floatformat:2 }}</strong>
+        </label>
+        {% endfor %}
+      </div>
+    </details>
+
     <div class="form-footer spaced">
-      <strong id="multi-collect-summary" aria-live="polite">Selected: 0 bill(s) · ₹0.00</strong>
-      <button type="submit" class="button" name="action" value="collect_selected" id="multi-collect-submit">Collect selected</button>
+      <span class="muted">Partial payments automatically settle oldest dues first.</span>
+      <button type="submit" class="button" name="action" value="collect_unified">Confirm &amp; issue receipt</button>
     </div>
   </form>
 </section>
 {% endif %}
 
 <section class="spaced" aria-labelledby="fee-periods">
-  <h2 id="fee-periods">Bills and payment history</h2>
+  <h2 id="fee-periods">Bills &amp; payment history</h2>
   {% for item in invoices %}
   <article class="fee-history-item">
     <div class="fee-history-head">
@@ -59,7 +95,7 @@
         <strong><a href="{% url 'invoice' tenant.slug item.pk %}">{{ item.description }}</a></strong>
         <div class="fee-chip-row">
           <span class="fee-chip tone-muted">{{ item.number }}</span>
-          {% if item.period_start %}<span class="fee-chip tone-period">{{ item.period_start|date:'d M Y' }}–{{ item.period_end|date:'d M Y' }}</span>{% else %}<span class="fee-chip tone-muted">One-off bill</span>{% endif %}
+          {% if item.period_start %}<span class="fee-chip tone-period">{{ item.period_start|date:'d M Y' }}–{{ item.period_end|date:'d M Y' }}</span>{% else %}<span class="fee-chip tone-muted">Extra charge</span>{% endif %}
           <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">Due {{ item.due_date|date:'d M Y' }}</span>
         </div>
       </div>
@@ -74,11 +110,11 @@
         <strong>Pending ₹{{ item.balance|floatformat:2 }}</strong>
       </div>
       {% if item.balance > 0 %}
-        <div class="actions"><a class="button" href="{% url 'invoice' tenant.slug item.pk %}">Collect fee for this bill</a></div>
+        <div class="actions"><a class="button secondary" href="{% url 'invoice' tenant.slug item.pk %}">Collect fee for this bill</a></div>
       {% endif %}
       {% if item.balance > 0 and item.pending_confirmation_amount == 0 %}
       <details class="waive-bill-details spaced">
-        <summary>Waive / skip this month</summary>
+        <summary>Skip / waive this month</summary>
         <form method="post" class="waive-bill-form">
           {% csrf_token %}
           <input type="hidden" name="invoice_id" value="{{ item.pk }}">
@@ -100,9 +136,51 @@
   {% empty %}
   <div class="empty">
     <h3>No bills yet</h3>
-    <p>Save billing terms and generate periods through today, or create a one-off invoice.</p>
-    <a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">Create one-off invoice</a>
+    <p>Configure the fee plan below or add an extra charge.</p>
+    <a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Extra charge</a>
   </div>
   {% endfor %}
 </section>
+
+<details class="panel spaced" {% if not schedule %}open{% endif %}>
+  <summary class="wa-queue-summary">
+    Fee plan &amp; billing terms {% if schedule %}· ₹{{ schedule.amount|floatformat:0 }} / {{ schedule.get_interval_months_display }} (Due day {{ schedule.due_day }}){% else %}· Not configured yet{% endif %}
+  </summary>
+  <div class="dashboard-grid spaced">
+    <section class="billing-terms-panel">
+      <h3>Billing terms</h3>
+      {% if schedule %}
+        <p><strong>{{ schedule.get_interval_months_display }}</strong> · ₹{{ schedule.amount|floatformat:2 }} per period, starting {{ schedule.starts_on|date:'d M Y' }}. Due on day {{ schedule.due_day }} of each billing period (from batch).</p>
+      {% else %}
+        <p class="muted">No repeating fee plan yet. Saving below activates automatic billing.</p>
+      {% endif %}
+      <form method="post" class="stack-form">
+        {% csrf_token %}
+        {% include 'core/form_fields.html' %}
+        <div class="actions">
+          <button class="button" name="action" value="save_schedule">Save billing terms</button>
+          {% if schedule %}<button class="button secondary" name="action" value="generate_due">Generate periods through today</button>{% endif %}
+        </div>
+      </form>
+    </section>
+
+    <section class="joining-concession-panel">
+      <h3>Joining concession / free starting months</h3>
+      {% if waiver %}
+        <p><strong>Tuition waived from {{ waiver.starts_on|date:'d M Y' }} through {{ waiver.ends_on|date:'d M Y' }}.</strong></p>
+        <p>Reason: {{ waiver.reason }}</p>
+        <p class="muted">Recorded {{ waiver.recorded_at|date:'d M Y' }} by {{ waiver.recorded_by.username }}.</p>
+      {% elif schedule and schedule.starts_on > student.joined_on %}
+        <p class="muted">Joined {{ student.joined_on|date:'d M Y' }}; billing starts {{ schedule.starts_on|date:'d M Y' }}. Record why the joining months are free:</p>
+        <form method="post" class="stack-form">
+          {% csrf_token %}
+          {% with form=waiver_form %}{% include 'core/form_fields.html' %}{% endwith %}
+          <button class="button secondary" name="action" value="record_waiver">Record tuition waiver</button>
+        </form>
+      {% else %}
+        <p class="muted">If a student's first billing month starts after their joining date, you can record their fee-free joining months here.</p>
+      {% endif %}
+    </section>
+  </div>
+</details>
 {% endblock %}

@@ -173,6 +173,36 @@ def sync_person_batches(person, batches, tenant, user):
             batch.staff_members.add(person)
         for batch in Batch.objects.filter(institute=tenant, pk__in=current - selected): batch.staff_members.remove(person)
 
+@transaction.atomic
+def setup_admission_billing(tenant, user, student, amount, interval_months, start_mode='this_month'):
+    """Create or update an active BillingSchedule at student admission and generate due bill if starting now."""
+    lock_writable(tenant)
+    if not amount or amount <= 0 or interval_months not in (1, 2, 3):
+        return None
+    batches = list(Batch.objects.filter(institute=tenant, enrollments__student=student).order_by('pk'))
+    due_day = min(max(int(batches[0].due_day if batches else 1), 1), 28)
+    anchor = student.joined_on or timezone.localdate()
+    starts_on = add_months(anchor.replace(day=1), 1) if start_mode == 'next_month' else anchor.replace(day=1)
+    sched, created = BillingSchedule.objects.get_or_create(
+        institute=tenant,
+        student=student,
+        defaults={'amount': amount, 'interval_months': interval_months, 'starts_on': starts_on, 'due_day': due_day, 'active': True},
+    )
+    if not created:
+        sched.amount = amount
+        sched.interval_months = interval_months
+        sched.due_day = due_day
+        sched.active = True
+        sched.full_clean()
+        sched.save()
+    else:
+        sched.full_clean()
+        audit(tenant, user, 'fee plan created at admission', sched)
+    if start_mode != 'next_month' and starts_on <= timezone.localdate():
+        generate_due_invoices(tenant, user, sched.pk)
+    return sched
+
+
 def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False):
     interval = batch.fee_interval_months
     if not interval or not batch.default_fee:
@@ -334,6 +364,54 @@ def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, ref
                 require_confirmation=require_confirmation,
             )
         )
+    return payments
+
+
+@transaction.atomic
+def collect_student_payment(tenant, user, student_id, amount, method, reference, key, *, invoice_ids=None, require_confirmation=False):
+    """Collect any positive amount from a student and allocate oldest dues first."""
+    lock_writable(tenant)
+    try:
+        remaining = Decimal(str(amount))
+    except Exception:
+        raise ValidationError('Enter a valid collection amount.')
+    if remaining <= 0:
+        raise ValidationError('Enter an amount greater than ₹0.')
+    try:
+        base_key = uuid.UUID(str(key))
+    except (ValueError, TypeError):
+        raise ValidationError('Invalid payment submission key.')
+    qs = Invoice.objects.select_for_update().filter(institute=tenant, student_id=student_id, waived=False).order_by('due_date', 'pk')
+    if invoice_ids:
+        valid_ids = []
+        for raw_id in invoice_ids:
+            try:
+                valid_ids.append(int(raw_id))
+            except (TypeError, ValueError):
+                raise ValidationError('Choose valid bills to collect.')
+        qs = qs.filter(pk__in=valid_ids)
+    candidates = [inv for inv in qs if inv.available_balance > 0]
+    if not candidates:
+        raise ValidationError('This student has no pending balance to collect.')
+    total_available = sum((inv.available_balance for inv in candidates), Decimal('0'))
+    if remaining > total_available:
+        raise ValidationError(f'Entered ₹{remaining:.2f} exceeds pending balance ₹{total_available:.2f}.')
+    payments = []
+    for inv in candidates:
+        if remaining <= 0:
+            break
+        take = min(remaining, inv.available_balance)
+        if take <= 0:
+            continue
+        item_key = uuid.uuid5(base_key, f'inv:{inv.pk}')
+        payments.append(
+            record_payment(
+                tenant, user, inv.pk, take,
+                method, reference, item_key,
+                require_confirmation=require_confirmation,
+            )
+        )
+        remaining -= take
     return payments
 
 @transaction.atomic

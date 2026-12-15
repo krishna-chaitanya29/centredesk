@@ -4013,3 +4013,35 @@ body {
   display: grid;
   gap: 6px;
 }
+
+.fee-settings-menu { position: relative; }
+.fee-settings-menu > summary { list-style: none; cursor: pointer; }
+.fee-settings-menu > summary::-webkit-details-marker { display: none; }
+.fee-settings-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 210px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  display: grid;
+  gap: 2px;
+}
+.fee-settings-panel a {
+  display: flex;
+  align-items: center;
+  padding: 9px 12px;
+  border-radius: 7px;
+  color: var(--ink);
+  font-size: .875rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+.fee-settings-panel a:hover {
+  background: var(--surface-subtle);
+  color: var(--teal);
+}

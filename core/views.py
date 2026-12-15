@@ -30,7 +30,7 @@ from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
 from .forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from .access import tenant_view
-from .services import add_months, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from .services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from .online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from .gateways import SandboxGateway
 from .whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
@@ -697,7 +697,18 @@ def record_form(request, kind, pk=None):
                 if kind == 'teacher' and draft.kind not in ('teacher', 'staff'):
                     draft.kind = 'teacher'
                 obj = save_record(draft, request.tenant, request.user, code_prefix=form.cleaned_data.get('code_prefix') if is_person_like and not pk else None)
-                if is_person_like: sync_person_batches(obj, list(form.cleaned_data['batches']), request.tenant, request.user)
+                if is_person_like:
+                    batches_picked = list(form.cleaned_data['batches'])
+                    sync_person_batches(obj, batches_picked, request.tenant, request.user)
+                    if not pk and obj.kind == 'student':
+                        adm_cycle = form.cleaned_data.get('admission_fee_cycle', '')
+                        adm_start = form.cleaned_data.get('admission_start_billing') or 'this_month'
+                        eff_fee = obj.standard_fee
+                        if not eff_fee and batches_picked:
+                            first_priced = next((b.default_fee for b in batches_picked if b.fee_cycle != 'none' and b.default_fee), None)
+                            eff_fee = first_priced
+                        if adm_cycle in ('1', '3') and eff_fee and eff_fee > 0:
+                            setup_admission_billing(request.tenant, request.user, obj, eff_fee, int(adm_cycle), start_mode=adm_start)
                 if kind == 'batch':
                     form.save_m2m()
                     sync_batch_students(obj, list(form.cleaned_data['students']), request.tenant, request.user)
@@ -1333,6 +1344,38 @@ def fees(request):
             except ValidationError as error:
                 messages.error(request, '; '.join(error.messages))
             return redirect('fees', slug=request.tenant.slug)
+        if action == 'collect_student':
+            sid = request.POST.get('student_id')
+            method = request.POST.get('method', 'cash')
+            reference = request.POST.get('reference', '').strip()
+            idem_key = request.POST.get('idempotency_key') or str(uuid.uuid4())
+            if method not in ('cash', 'upi', 'bank', 'cheque'):
+                messages.error(request, 'Select a valid offline collection method.')
+                return redirect('fees', slug=request.tenant.slug)
+            try:
+                amount_dec = Decimal(request.POST.get('amount', '0'))
+                is_owner = request.membership.role == 'owner'
+                require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
+                payments = collect_student_payment(
+                    request.tenant, request.user, sid, amount_dec, method,
+                    reference[:120], idem_key,
+                    require_confirmation=require_admin_conf,
+                )
+                total = sum((p.amount for p in payments), Decimal('0'))
+                student_obj = payments[0].invoice.student
+                if payments[0].status == 'confirmed':
+                    if len(payments) == 1:
+                        messages.success(request, f'Collected ₹{total:.2f} from {student_obj.name}. Receipt is ready.')
+                        return redirect('receipt', slug=request.tenant.slug, pk=payments[0].pk)
+                    receipt_nums = ', '.join(p.number for p in payments)
+                    messages.success(request, f'Collected ₹{total:.2f} from {student_obj.name} across {len(payments)} bills ({receipt_nums}).')
+                else:
+                    messages.info(request, f'Recorded ₹{total:.2f} for {student_obj.name} — awaiting owner confirmation.')
+            except (InvalidOperation, ValueError):
+                messages.error(request, 'Enter a valid payment amount.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+            return redirect('fees', slug=request.tenant.slug)
         if action == 'waive_invoice':
             try:
                 inv = waive_invoice(request.tenant, request.user, request.POST.get('invoice_id'), request.POST.get('reason', ''))
@@ -1431,6 +1474,41 @@ def fees(request):
     for inv in due_invoices:
         inv.whatsapp_url = _fee_wa_link(inv.student, inv.balance, inv.due_date)
 
+    # Group due bills by student so each student appears once with combined pending total
+    student_due_map = {}
+    for inv in sorted(all_due, key=lambda i: (i.due_date, i.pk)):
+        entry = student_due_map.get(inv.student_id)
+        if not entry:
+            entry = {
+                'student': inv.student,
+                'pending_total': Decimal('0'),
+                'available_total': Decimal('0'),
+                'overdue_count': 0,
+                'earliest_due': inv.due_date,
+                'months': [],
+                'batch_names': inv.batch_names,
+                'next_unpaid_id': None,
+                'bill_count': 0,
+            }
+            student_due_map[inv.student_id] = entry
+        entry['pending_total'] += inv.balance
+        entry['available_total'] += inv.available_balance
+        entry['bill_count'] += 1
+        if inv.state == 'Overdue':
+            entry['overdue_count'] += 1
+        if inv.period_label not in entry['months']:
+            entry['months'].append(inv.period_label)
+        if inv.available_balance > 0 and entry['next_unpaid_id'] is None:
+            entry['next_unpaid_id'] = inv.pk
+    student_due_queue = sorted(
+        student_due_map.values(),
+        key=lambda e: (0 if e['overdue_count'] else 1, e['earliest_due'], e['student'].name),
+    )[:30]
+    for entry in student_due_queue:
+        entry['whatsapp_url'] = _fee_wa_link(entry['student'], entry['pending_total'], entry['earliest_due'])
+        entry['months_preview'] = entry['months'][:3]
+        entry['extra_months'] = max(0, len(entry['months']) - 3)
+
     state = request.GET.get('state', '')
     batch_id = request.GET.get('batch', '')
     q = request.GET.get('q', '').strip().lower()
@@ -1486,7 +1564,7 @@ def fees(request):
         'rows': invoices, 'q': q, 'state': state, 'batch_id': batch_id, 'batches_list': batches_list,
         'states': ['Open', 'Part paid', 'Pending confirmation', 'Overdue', 'Paid', 'Waived'],
         'student_query': student_query, 'students': students,
-        'due_invoices': due_invoices, 'due_total_count': due_total_count, 'show_due': True,
+        'due_invoices': due_invoices, 'due_total_count': due_total_count, 'student_due_queue': student_due_queue, 'show_due': True,
         'active_tab': active_tab,
         'show_ledger': show_ledger, 'ledger_page': ledger_page, 'total_invoice_count': len(all_invoices),
         'total_billed': total_billed, 'total_collected': total_collected, 'total_pending': total_pending,
@@ -1668,6 +1746,33 @@ def student_fees(request, pk):
                 messages.success(request, 'The agreed tuition waiver was recorded. No scheduled invoice or payment was created for it.')
                 return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
             except ValidationError as error: waiver_form.add_error(None, '; '.join(error.messages))
+        elif action == 'collect_unified':
+            is_owner = request.membership.role == 'owner'
+            require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
+            hold = bool(request.POST.get('hold_for_confirmation')) or require_admin_conf
+            selected_ids = request.POST.getlist('invoice_ids') or None
+            try:
+                payments = collect_student_payment(
+                    request.tenant, request.user, student.pk,
+                    request.POST.get('amount', '0'),
+                    request.POST.get('method', 'cash'),
+                    request.POST.get('reference', ''),
+                    request.POST.get('idempotency_key', ''),
+                    invoice_ids=selected_ids,
+                    require_confirmation=hold,
+                )
+                total = sum((p.amount for p in payments), Decimal('0'))
+                if payments and payments[0].status == 'pending_confirmation':
+                    messages.info(request, f'Submitted ₹{total:.2f} for owner approval.')
+                    return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
+                if len(payments) == 1:
+                    messages.success(request, f'Collected ₹{total:.2f}. Receipt is ready.')
+                    return redirect('receipt', slug=request.tenant.slug, pk=payments[0].pk)
+                receipt_nums = ', '.join(p.number for p in payments)
+                messages.success(request, f'Collected ₹{total:.2f} across {len(payments)} bills ({receipt_nums}).')
+                return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
         elif action == 'collect_selected':
             is_owner = request.membership.role == 'owner'
             require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
@@ -1697,12 +1802,13 @@ def student_fees(request, pk):
             except (ValidationError, Invoice.DoesNotExist, ValueError, TypeError) as error:
                 msg = '; '.join(error.messages) if isinstance(error, ValidationError) else 'Choose a valid bill to waive.'
                 messages.error(request, msg)
-        elif action not in ('save_schedule', 'generate_due', 'record_waiver', 'collect_selected', 'waive_invoice'):
+        elif action not in ('save_schedule', 'generate_due', 'record_waiver', 'collect_selected', 'collect_unified', 'waive_invoice'):
             raise Http404
     invoices = list(Invoice.objects.filter(institute=request.tenant, student=student).prefetch_related('payments'))
     batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=student).distinct().order_by('name'))
     outstanding = sum((item.balance for item in invoices), Decimal('0'))
     collectible_invoices = sorted([item for item in invoices if item.available_balance > 0], key=lambda i: (i.due_date, i.pk))
+    available_total = sum((item.available_balance for item in collectible_invoices), Decimal('0'))
     is_owner = request.membership.role == 'owner'
     require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
     return render(request, 'core/student_fees.html', {
@@ -1712,7 +1818,7 @@ def student_fees(request, pk):
         'offline_methods': [('cash', 'Cash'), ('upi', 'UPI · manually verified'), ('bank', 'Bank transfer'), ('cheque', 'Cheque · cleared')],
         'collect_key': uuid.uuid4(),
         'is_owner': is_owner, 'require_admin_conf': require_admin_conf,
-        'outstanding': outstanding, 'paid': sum((item.paid for item in invoices), Decimal('0')),
+        'outstanding': outstanding, 'available_total': available_total, 'paid': sum((item.paid for item in invoices), Decimal('0')),
         'whatsapp_reminder_url': _fee_reminder_url(request, student, outstanding),
         'back_url': reverse('fees', kwargs={'slug': request.tenant.slug}),
         'back_label': 'Back to fees',
