@@ -1,5 +1,20 @@
 # Architecture decisions
 
+## ADR-032 — Month-level due chips and cross-page UI/QR polish (accepted 2026-12-16)
+Due queues (`fees_collect`, `fees_due`, `fees` search, and `batch_detail` `?tab=fees`) extract explicit short month labels (`Nov due`, `Dec due`, `Jan 2027 due`) via `_invoice_due_month_tags` from `period_start`/`period_end`, description month tokens, or `due_date`, replacing generic invoice descriptions on quick-collect cards. QR endpoints (`subscription_upi_qr`, `payment_qr`, `office_upi_qr`, `public_upi_qr`) share `_qr_svg_response`, outputting XML-declared SVGs with an explicit white backdrop and `#0f172a` fill so `<img>` previews never render blank. Cross-page layout polish resolved desktop ledger column clipping, mobile enquiry card overflow, `.stats` corner pinching, desktop `.topbar-more-panel` icon parity, and `<select>` multi-line wrapping.
+
+## ADR-031 — Mobile-first Financial Overview fee hub (accepted 2026-12-16)
+Redesigned `/i/<slug>/fees/` into a calm Financial Overview hub featuring two high-contrast KPI cards (`Total collected` in emerald, `Outstanding fees` in crimson with Indian comma formatting via `_fmt_inr`), a primary `Collect payment` banner CTA linking to `/fees/collect/` (`fees_collect`), and a 6-card `Manage fees` grid (`Pending dues`, `Batch-wise fees`, `All invoices`, `Approvals` -> `/fees/approvals/` (`fees_approvals`), `Extra charges`, `Fee settings`). Direct query parameters (`?q=`, `?state=`, `?batch=`, `?student=`, `?page=`) continue rendering filtered results inline for backward compatibility.
+
+## ADR-030 — Hub-and-Spoke information architecture (accepted 2026-12-15)
+Refactored overloaded management pages (`/fees/`, `/fees/student/<pk>/`, `/enquiries/`, `/schedule/`, `/whatsapp/`, `/platform/`) into scannable action hubs backed by 11 dedicated spoke routes (`fees_due`, `fees_batches`, `fees_ledger`, `fees_controls`, `student_fee_plan`, `enquiry_create`, `enquiry_edit`, `schedule_recurring`, `whatsapp_setup`, `platform_provision`, `platform_access`) and shared modal partial `templates/core/partials/fees_modals.html`. Existing hub POST handlers remain active so APIs and legacy form submissions continue working cleanly.
+
+## ADR-029 — Official Meta WhatsApp Cloud API, batch-level fee terms, and separated staff forms (accepted 2026-12-14)
+Replaced client-side anti-ban timers with Official Meta WhatsApp Cloud API (`graph.facebook.com/v21.0`) delivery using per-institute encrypted credentials while keeping manual click-to-chat as fallback. Moved fee cycle (`fee_cycle`), default fee, and `due_day` configuration onto `Batch` creation/editing; added a dedicated Teacher/Staff form (`kind` restricted to `teacher`/`staff`); and separated Student vs. Teacher/Staff rosters in `attendance_history`.
+
+## ADR-028 — OCI MySQL OLTP and Object Storage photo offload (accepted 2026-12-10)
+Migrated production relational storage to OCI MySQL and offloaded resized JPEG person photos out of SQL rows into private OCI Object Storage (`photos/inst-<id>/...`) with `migrate_photos_to_object_storage` management command support.
+
 ## ADR-027 — Public profile gate and read-only release check (2026-12-01)
 
 Public student URLs are predictable, so a name/code search alone cannot authorize fee, photo or payment-status disclosure. A successful registered-phone match now grants a 15-minute, student-and-centre-scoped session check; all related public routes enforce it, and attempts are throttled. Search results omit guardian details. This is an interim MVP control; a known phone is not a verified OTP. We added a read-only pre-production command and separate database readiness endpoint to make deployment blockers visible without treating a local demo as production-ready. Photos remain in database rows pending a private object-storage migration.

@@ -1,5 +1,18 @@
 # Implementation plan
 
+## Month-level due chips & cross-page UI polish — 2026-12-16
+
+- [x] Highlight due months (`Dec due`, `Nov due`) on `fees_collect`, `fees_due`, `fees` live search, and `batch_detail` Fee status tab via `_invoice_due_month_tags`.
+- [x] Fix blank UPI/portal QR SVGs using shared XML-declared `_qr_svg_response` with explicit white backdrop and `#0f172a` fill.
+- [x] Polish `batch_detail` heading hierarchy, `+ Add member` toggle, and scannable member/fee rows; fix desktop ledger clipping, mobile enquiry card overflow, `.stats` corner pinching, desktop `.topbar-more-panel` icon parity, `<select>` single-line truncation, `team.html` cards, and `reports.html` spacing.
+- [x] Produce 1080×1920 Reels/Shorts motion-graphics showcase (`brag-output/brag.mp4`, `brag.jpg`, `share-copy.txt`) via `/brag`.
+
+## Mobile-first Financial Overview & Hub-and-Spoke IA — 2026-12-15 to 2026-12-16
+
+- [x] Split overloaded hubs into dedicated spoke routes (`fees_collect`, `fees_due`, `fees_batches`, `fees_ledger`, `fees_approvals`, `fees_controls`, `student_fee_plan`, `enquiry_create`, `enquiry_edit`, `schedule_recurring`, `whatsapp_setup`, `platform_provision`, `platform_access`).
+- [x] Redesign `/fees/` around `Total collected` / `Outstanding fees` KPIs, `Collect payment` CTA, and 6-card `Manage fees` grid.
+- [x] Keep full 132-test suite passing (`OK (skipped=2)` on SQLite) and deploy live to OCI (`centerdeskapp.duckdns.org`).
+
 ## Pre-production review — 2026-12-01
 
 - [x] Audit file storage, database, security, frontend, scaling, and reliability against current code and deployment docs.
