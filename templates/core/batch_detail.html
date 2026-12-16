@@ -212,6 +212,7 @@
           <div class="fee-chip-row">
             <span class="fee-chip neutral">{{ entry.person.code }}</span>
             <span class="fee-chip tone-paid">{{ entry.account.periods_paid }} paid</span>
+            {% for m in entry.account.months_preview %}<span class="fee-chip tone-period">{{ m }} due</span>{% endfor %}
             {% if entry.account.periods_pending %}
               <span class="fee-chip {% if entry.account.overdue_count %}danger{% else %}warning{% endif %}">{{ entry.account.periods_pending }} pending</span>
             {% endif %}

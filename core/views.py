@@ -1,5 +1,6 @@
 import csv
 import os
+import re
 import uuid
 import calendar
 import secrets
@@ -1018,24 +1019,29 @@ def batch_detail(request, batch_slug):
         fee_page = Paginator(enr_qs, 25).get_page(request.GET.get('page'))
         page_student_ids = [e.student_id for e in fee_page.object_list]
         fee_accounts = {}
+        today_year = timezone.localdate().year
         if page_student_ids:
             for item in Invoice.objects.filter(institute=request.tenant, student_id__in=page_student_ids).prefetch_related('payments').order_by('due_date', 'pk'):
-                account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None})
+                account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None, 'months': []})
                 account['paid'] += item.paid
                 account['pending'] += item.balance
                 if item.balance == 0:
                     account['periods_paid'] += 1
                 else:
                     account['periods_pending'] += 1
+                    for m_tag in _invoice_due_month_tags(item, today_year):
+                        if m_tag not in account['months']:
+                            account['months'].append(m_tag)
                     if account['next_unpaid_id'] is None:
                         account['next_unpaid_id'] = item.pk
                     if item.state == 'Overdue':
                         account['overdue_count'] += 1
         fee_rows = []
         for e in fee_page.object_list:
-            acct = fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None})
+            acct = fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None, 'months': []})
             acct['paid_display'] = _fmt_inr(acct['paid'])
             acct['pending_display'] = _fmt_inr(acct['pending'])
+            acct['months_preview'] = acct['months'][:3]
             fee_rows.append({'person': e.student, 'account': acct})
 
     return render(request, 'core/batch_detail.html', {
@@ -1408,6 +1414,25 @@ def _fmt_inr(val):
         groups.append(rest)
     return f'{neg}{",".join(reversed(groups))},{last3}'
 
+_MONTH_RE = re.compile(r'\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:\s+(20\d{2}))?\b', re.IGNORECASE)
+
+def _invoice_due_month_tags(inv, today_year):
+    """Return short human-readable due month labels like ['Dec'] or ['Nov', 'Dec'] or ['Jan 2027']."""
+    def _fmt_dt(dt):
+        return dt.strftime('%b') if dt.year == today_year else dt.strftime('%b %Y')
+    if inv.period_start and inv.period_end:
+        if inv.period_start.year == inv.period_end.year and inv.period_start.month == inv.period_end.month:
+            return [_fmt_dt(inv.period_start)]
+        if inv.period_start.year == inv.period_end.year == today_year:
+            return [f"{inv.period_start.strftime('%b')}–{inv.period_end.strftime('%b')}"]
+        return [f"{inv.period_start.strftime('%b %Y')}–{inv.period_end.strftime('%b %Y')}"]
+    m = _MONTH_RE.search(inv.description or '')
+    if m:
+        mon = m.group(1).title()
+        yr = int(m.group(2)) if m.group(2) else None
+        return [mon if (yr is None or yr == today_year) else f'{mon} {yr}']
+    return [_fmt_dt(inv.due_date)]
+
 def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=None):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -1562,6 +1587,7 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
             return ''
 
     today = timezone.localdate()
+    today_year = today.year
     student_pending_months = {}
     for inv in all_invoices:
         inv.batch_names = student_batch_names.get(inv.student_id, [])
@@ -1572,9 +1598,13 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
                 inv.period_label = f"{inv.period_start.strftime('%b %Y')}–{inv.period_end.strftime('%b %Y')}"
         else:
             inv.period_label = inv.description
+        inv.due_month_tags = _invoice_due_month_tags(inv, today_year)
         inv.due_tone = 'danger' if inv.state == 'Overdue' else ('warning' if inv.due_date <= today and inv.balance > 0 else 'neutral')
         if inv.balance > 0:
-            student_pending_months.setdefault(inv.student_id, []).append(inv.period_label)
+            plist = student_pending_months.setdefault(inv.student_id, [])
+            for tag in inv.due_month_tags:
+                if tag not in plist:
+                    plist.append(tag)
 
     for inv in due_invoices:
         inv.whatsapp_url = _fee_wa_link(inv.student, inv.balance, inv.due_date)
@@ -1602,8 +1632,9 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
         entry['bill_count'] += 1
         if inv.state == 'Overdue':
             entry['overdue_count'] += 1
-        if inv.period_label not in entry['months']:
-            entry['months'].append(inv.period_label)
+        for tag in inv.due_month_tags:
+            if tag not in entry['months']:
+                entry['months'].append(tag)
         if inv.available_balance > 0 and entry['next_unpaid_id'] is None:
             entry['next_unpaid_id'] = inv.pk
             entry['next_unpaid_number'] = inv.number
@@ -1613,6 +1644,7 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
     )[:30]
     for entry in student_due_queue:
         entry['whatsapp_url'] = _fee_wa_link(entry['student'], entry['pending_total'], entry['earliest_due'])
+        entry['pending_display'] = _fmt_inr(entry['pending_total'])
         entry['months_preview'] = entry['months'][:3]
         entry['extra_months'] = max(0, len(entry['months']) - 3)
 

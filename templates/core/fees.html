@@ -24,7 +24,7 @@
           <span class="fee-chip-row">
             <span class="fee-chip tone-muted">{{ person.code }}{% if person.next_unpaid_number %} · {{ person.next_unpaid_number }}{% endif %}</span>
             {% for bname in person.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
-            {% for pm in person.pending_months %}<span class="fee-chip tone-period">{{ pm }}</span>{% endfor %}
+            {% for pm in person.pending_months %}<span class="fee-chip tone-period">{{ pm }} due</span>{% endfor %}
             <span class="fee-chip tone-paid">Paid ₹{{ person.fee_paid|floatformat:0 }}</span>
             {% if person.fee_pending > 0 %}<span class="fee-chip tone-warning">Due ₹{{ person.fee_pending|floatformat:0 }}</span>{% endif %}
           </span>

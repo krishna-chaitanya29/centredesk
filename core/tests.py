@@ -2348,3 +2348,14 @@ class ReviewFixesRegressionTests(TestCase):
             res = self.client.get(reverse(route_name))
             self.assertEqual(res.status_code, 200)
             self.assertContains(res, reverse('platform'))
+
+    def test_due_month_chips_render_clearly_in_collect_and_due_views(self):
+        nov_due = self.today.replace(month=11, day=10)
+        dec_due = self.today.replace(month=12, day=10)
+        Invoice.objects.create(institute=self.t, student=self.student, description='Monthly tuition fee · demo', amount=Decimal('2500.00'), due_date=nov_due)
+        Invoice.objects.create(institute=self.t, student=self.student, description='Monthly tuition fee · demo', amount=Decimal('2500.00'), due_date=dec_due)
+        self.client.force_login(self.owner)
+        for route_name in ('fees_collect', 'fees_due'):
+            res = self.client.get(reverse(route_name, kwargs={'slug': self.t.slug}))
+            self.assertContains(res, 'Nov due')
+            self.assertContains(res, 'Dec due')
