@@ -2436,3 +2436,26 @@ class ReviewFixesRegressionTests(TestCase):
         })
         self.assertEqual(custom_res.status_code, 200)
         self.assertContains(custom_res, 'Analytics Batch')
+
+    def test_reports_hub_and_all_data_exports(self):
+        b = Batch.objects.create(institute=self.t, name='Export Batch', course='Physics')
+        self.client.force_login(self.owner)
+        rep_url = reverse('reports', kwargs={'slug': self.t.slug})
+        page_res = self.client.get(rep_url, {'batch': str(b.pk)})
+        self.assertEqual(page_res.status_code, 200)
+        self.assertContains(page_res, 'Download centre data')
+        self.assertContains(page_res, 'Export Batch')
+
+        for dataset in ('summary', 'attendance', 'fees', 'payments', 'people', 'batches', 'enquiries'):
+            csv_res = self.client.get(rep_url, {'export': dataset, 'format': 'csv'})
+            self.assertEqual(csv_res.status_code, 200)
+            self.assertIn('text/csv', csv_res['Content-Type'])
+            xlsx_res = self.client.get(rep_url, {'export': dataset, 'format': 'xlsx'})
+            self.assertEqual(xlsx_res.status_code, 200)
+            self.assertIn('spreadsheetml.sheet', xlsx_res['Content-Type'])
+            self.assertTrue(xlsx_res.content.startswith(b'PK'))
+
+        teacher_u = User.objects.create_user('rep_teacher', password='pw')
+        Membership.objects.create(institute=self.t, user=teacher_u, role='teacher')
+        self.client.force_login(teacher_u)
+        self.assertEqual(self.client.get(rep_url, {'export': 'attendance', 'format': 'csv'}).status_code, 403)

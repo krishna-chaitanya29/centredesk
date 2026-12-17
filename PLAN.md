@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Reports & Data Exports Hub — 2026-12-17
+
+- [x] Upgrade `reports_view` (`core/views.py`) with optional `batch` filtering, `collection_pct`, `waived_total`, `method_breakdown`, `status_breakdown`, and per-batch `billed`/`pending`.
+- [x] Add CSV and Excel (`.xlsx`) downloads for Monthly Summary, Attendance Register, Fee Invoices & Dues, Payments & Receipts, Students & Staff Directory, Batches Summary, and Enquiries & Leads.
+- [x] Redesign `templates/core/reports.html` with `.export-grid` dataset cards, method/status breakdowns, and upgraded batch breakdown table; verify with `test_reports_hub_and_all_data_exports`.
+
 ## Global SaaS UI modernization pass — 2026-12-17
 
 - [x] Upgrade global button, input, filter bar, table, card, and 3-line dropdown styles in `static/app.css` (with light/dark mode parity and `prefers-reduced-motion` support).

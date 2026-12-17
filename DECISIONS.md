@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-038 — Reports & Data Exports Hub (accepted 2026-12-17)
+Redesigned `/i/<slug>/reports/` (`reports_view` and `templates/core/reports.html`) from a single-table monthly summary into a full Reports & Data Exports Hub with optional `batch` filtering, 4 monthly KPIs (Collected, Billed & Pending, Collection Rate, Attendance Rate), Collections by Method progress bars, Invoice Status breakdown, Batch Performance table, and 6 one-click CSV + Excel (`.xlsx` via `build_xlsx_bytes`) dataset downloads: Monthly Summary, Attendance Register, Fee Invoices & Dues, Payments & Receipts, Students & Staff Directory, Batches Summary, and Enquiries & Leads.
+
 ## ADR-037 — Global SaaS UI modernization pass (accepted 2026-12-17)
 Applied a cohesive visual upgrade across `static/app.css` and legacy templates: tactile button states (`.button`, `.button.secondary`, `.button.sm`, pill `.text-button`), elevated `.filters` toolbars, rounded `.table-wrap` headers, dashed-gradient `.activity-prompt` cards, polished 3-line dropdown panels, high-contrast dark-mode `<select>` options, and modernized `.auth-card` layouts for all `registration/password_*.html` and `500.html` pages as well as `.button.secondary.sm` row actions in `schedule.html` and `attendance_history.html`.
 

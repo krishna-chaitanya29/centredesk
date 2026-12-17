@@ -3533,6 +3533,22 @@ def audit_log(request):
         'actor_filter': actor_filter,
     })
 
+def _export_table_response(filename_base, fmt, headers, rows, sheet_name='Report'):
+    if fmt == 'xlsx':
+        raw = build_xlsx_bytes(headers, rows, sheet_name=sheet_name)
+        resp = HttpResponse(raw, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        resp['Content-Disposition'] = f'attachment; filename="{filename_base}.xlsx"'
+        return resp
+    resp = HttpResponse(content_type='text/csv; charset=utf-8')
+    resp['Content-Disposition'] = f'attachment; filename="{filename_base}.csv"'
+    resp.write('\ufeff')
+    w = csv.writer(resp)
+    w.writerow(headers)
+    for r in rows:
+        w.writerow(r)
+    return resp
+
+
 @tenant_view('finance')
 def reports_view(request):
     today = timezone.localdate()
@@ -3549,22 +3565,38 @@ def reports_view(request):
     else:
         end_date = today.replace(year=year, month=month + 1, day=1) - timedelta(days=1)
 
-    invoices = list(Invoice.objects.filter(institute=request.tenant, due_date__range=(start_date, end_date)).prefetch_related('payments'))
+    active_batches = list(Batch.objects.filter(institute=request.tenant, active=True).select_related('teacher').prefetch_related('enrollments'))
+    batch_id_raw = request.GET.get('batch', '').strip()
+    selected_batch = next((b for b in active_batches if str(b.pk) == batch_id_raw), None)
+
+    invoices_qs = Invoice.objects.filter(institute=request.tenant, due_date__range=(start_date, end_date)).select_related('student', 'batch', 'waived_by').prefetch_related('payments')
+    payments_qs = Payment.objects.filter(institute=request.tenant, status='confirmed', created_at__date__range=(start_date, end_date)).select_related('invoice', 'invoice__student', 'invoice__batch', 'recorded_by')
+    att_qs = Attendance.objects.filter(institute=request.tenant, date__range=(start_date, end_date)).select_related('person', 'batch', 'recorded_by').order_by('-date', 'person__name')
+
+    if selected_batch:
+        enrolled_ids = {e.student_id for e in selected_batch.enrollments.all()}
+        invoices_qs = invoices_qs.filter(Q(batch=selected_batch) | Q(batch__isnull=True, student_id__in=enrolled_ids))
+        payments_qs = payments_qs.filter(Q(invoice__batch=selected_batch) | Q(invoice__batch__isnull=True, invoice__student_id__in=enrolled_ids))
+        att_qs = att_qs.filter(Q(batch=selected_batch) | Q(batch__isnull=True, person_id__in=enrolled_ids))
+
+    invoices = list(invoices_qs)
+    payments = list(payments_qs)
+    att_records = list(att_qs)
+
     billed = sum((i.amount for i in invoices if not i.waived), Decimal('0'))
-    payments = list(Payment.objects.filter(institute=request.tenant, status='confirmed', created_at__date__range=(start_date, end_date)))
+    waived_total = sum((i.amount for i in invoices if i.waived), Decimal('0'))
     collected = sum((p.amount for p in payments), Decimal('0'))
     cash_total = sum((p.amount for p in payments if p.method == 'cash'), Decimal('0'))
     online_total = collected - cash_total
     pending = sum((i.balance for i in invoices), Decimal('0'))
+    collection_pct = min(100, round(collected * 100 / billed)) if billed else 0
 
-    att_qs = Attendance.objects.filter(institute=request.tenant, date__range=(start_date, end_date))
-    att_records = list(att_qs)
     att_total = len(att_records)
     att_present = sum(1 for a in att_records if a.status in ('present', 'late'))
+    att_late = sum(1 for a in att_records if a.status == 'late')
     att_absent = sum(1 for a in att_records if a.status == 'absent')
     att_pct = round(att_present * 100 / att_total) if att_total else 0
 
-    active_batches = list(Batch.objects.filter(institute=request.tenant, active=True).prefetch_related('enrollments'))
     active_batch_ids = {b.pk for b in active_batches}
     student_active_batches = {}
     enrollment_dates = {}
@@ -3574,6 +3606,8 @@ def reports_view(request):
             enrollment_dates[(b.pk, e.student_id)] = e.enrolled_on
 
     batch_collected_map = {b.pk: Decimal('0') for b in active_batches}
+    batch_billed_map = {b.pk: Decimal('0') for b in active_batches}
+    batch_pending_map = {b.pk: Decimal('0') for b in active_batches}
     unallocated_collected = Decimal('0')
     for p in payments:
         inv_batch_id = p.invoice.batch_id
@@ -3586,8 +3620,24 @@ def reports_view(request):
             else:
                 unallocated_collected += p.amount
 
+    for inv in invoices:
+        inv_b = inv.batch_id
+        target_b = None
+        if inv_b and inv_b in active_batch_ids:
+            target_b = inv_b
+        else:
+            s_batches = student_active_batches.get(inv.student_id, [])
+            if len(s_batches) == 1:
+                target_b = s_batches[0]
+        if target_b:
+            if not inv.waived:
+                batch_billed_map[target_b] += inv.amount
+            batch_pending_map[target_b] += inv.balance
+
     batches_summary = []
     for b in active_batches:
+        if selected_batch and b.pk != selected_batch.pk:
+            continue
         s_ids = {e.student_id for e in b.enrollments.all()}
         b_att = [
             a for a in att_records
@@ -3599,27 +3649,194 @@ def reports_view(request):
         batches_summary.append({
             'batch': b,
             'students': len(s_ids),
+            'billed': batch_billed_map[b.pk],
             'collected': batch_collected_map[b.pk],
+            'pending': batch_pending_map[b.pk],
             'attendance_pct': b_pct,
             'marked_count': b_tot,
         })
 
-    if request.GET.get('export') == 'csv':
+    # Payment method breakdown
+    method_totals = {}
+    for p in payments:
+        label = p.get_method_display()
+        method_totals[label] = method_totals.get(label, Decimal('0')) + p.amount
+    method_breakdown = [
+        {'label': label, 'amount': amt, 'pct': round(amt * 100 / collected) if collected else 0}
+        for label, amt in sorted(method_totals.items(), key=lambda kv: -kv[1])
+    ]
+
+    # Invoice status breakdown
+    status_meta = {
+        'Paid': {'tone': 'success', 'count': 0, 'amount': Decimal('0')},
+        'Partial': {'tone': 'info', 'count': 0, 'amount': Decimal('0')},
+        'Due': {'tone': 'warning', 'count': 0, 'amount': Decimal('0')},
+        'Overdue': {'tone': 'danger', 'count': 0, 'amount': Decimal('0')},
+        'Waived': {'tone': 'neutral', 'count': 0, 'amount': Decimal('0')},
+    }
+    for inv in invoices:
+        st = inv.state
+        if st in status_meta:
+            status_meta[st]['count'] += 1
+            status_meta[st]['amount'] += inv.amount if st in ('Paid', 'Waived') else inv.balance
+    status_breakdown = [{'label': k, **v} for k, v in status_meta.items() if v['count'] > 0]
+
+    export_kind = request.GET.get('export', '').strip().lower()
+    export_fmt = request.GET.get('format', 'csv').strip().lower()
+    if export_fmt not in ('csv', 'xlsx'):
+        export_fmt = 'csv'
+    period_tag = f'{year}-{month:02d}'
+
+    if export_kind == 'csv':
         response = HttpResponse(content_type='text/csv; charset=utf-8')
-        response['Content-Disposition'] = f'attachment; filename="{request.tenant.slug}-report-{year}-{month:02d}.csv"'
+        response['Content-Disposition'] = f'attachment; filename="{request.tenant.slug}-report-{period_tag}.csv"'
         response.write('\ufeff')
         w = csv.writer(response)
         w.writerow(['Monthly Report', request.tenant.name, start_date.strftime('%B %Y')])
         w.writerow(['Billed (INR)', f'{billed:.2f}', 'Collected (INR)', f'{collected:.2f}', 'Pending (INR)', f'{pending:.2f}'])
         w.writerow(['Attendance %', f'{att_pct}%', 'Present/Late', att_present, 'Absent', att_absent])
         w.writerow([])
-        w.writerow(['Batch', 'Students', 'Collected (INR)', 'Attendance %'])
+        w.writerow(['Batch', 'Students', 'Billed (INR)', 'Collected (INR)', 'Pending (INR)', 'Attendance %'])
         for row in batches_summary:
             att_label = f'{row["attendance_pct"]}%' if row['attendance_pct'] is not None else 'No data'
-            w.writerow([row['batch'].name, row['students'], f'{row["collected"]:.2f}', att_label])
+            w.writerow([row['batch'].name, row['students'], f'{row["billed"]:.2f}', f'{row["collected"]:.2f}', f'{row["pending"]:.2f}', att_label])
         if unallocated_collected > 0:
-            w.writerow(['Shared / Unallocated', '—', f'{unallocated_collected:.2f}', '—'])
+            w.writerow(['Shared / Unallocated', '—', '—', f'{unallocated_collected:.2f}', '—', '—'])
         return response
+
+    if export_kind == 'summary':
+        headers = ['Batch', 'Students', 'Billed (INR)', 'Collected (INR)', 'Pending (INR)', 'Attendance %', 'Marked Records']
+        rows_out = [
+            [r['batch'].name, r['students'], f'{r["billed"]:.2f}', f'{r["collected"]:.2f}', f'{r["pending"]:.2f}', f'{r["attendance_pct"]}%' if r['attendance_pct'] is not None else 'No data', r['marked_count']]
+            for r in batches_summary
+        ]
+        return _export_table_response(f'{request.tenant.slug}-summary-{period_tag}', export_fmt, headers, rows_out, sheet_name='Monthly Summary')
+
+    if export_kind == 'attendance':
+        headers = ['Date', 'Person Code', 'Name', 'Role', 'Batch', 'Status', 'Recorded By']
+        rows_out = [
+            [
+                a.date.isoformat(),
+                a.person.code,
+                a.person.name,
+                a.person.get_kind_display(),
+                a.batch.name if a.batch else 'Centre-wide',
+                a.get_status_display(),
+                a.recorded_by.username if a.recorded_by else 'System',
+            ]
+            for a in att_records
+        ]
+        return _export_table_response(f'{request.tenant.slug}-attendance-{period_tag}', export_fmt, headers, rows_out, sheet_name='Attendance')
+
+    if export_kind == 'fees':
+        headers = ['Invoice #', 'Student Code', 'Student Name', 'Guardian', 'Phone', 'Batch', 'Description', 'Due Date', 'Total (INR)', 'Paid (INR)', 'Balance (INR)', 'Status', 'Waived By']
+        rows_out = [
+            [
+                inv.reference or f'INV-{inv.pk:05d}',
+                inv.student.code,
+                inv.student.name,
+                inv.student.guardian or inv.student.father_name or '',
+                inv.student.phone or '',
+                inv.batch.name if inv.batch else '—',
+                inv.description,
+                inv.due_date.isoformat(),
+                f'{inv.amount:.2f}',
+                f'{inv.paid:.2f}',
+                f'{inv.balance:.2f}',
+                inv.state,
+                inv.waived_by.username if inv.waived_by else '',
+            ]
+            for inv in invoices
+        ]
+        return _export_table_response(f'{request.tenant.slug}-fees-{period_tag}', export_fmt, headers, rows_out, sheet_name='Fee Invoices')
+
+    if export_kind == 'payments':
+        headers = ['Payment #', 'Date', 'Student Code', 'Student Name', 'Invoice #', 'Amount (INR)', 'Method', 'Status', 'Reference', 'Recorded By']
+        rows_out = [
+            [
+                f'PAY-{p.pk:05d}',
+                timezone.localtime(p.created_at).strftime('%Y-%m-%d %H:%M'),
+                p.invoice.student.code,
+                p.invoice.student.name,
+                p.invoice.reference or f'INV-{p.invoice_id:05d}',
+                f'{p.amount:.2f}',
+                p.get_method_display(),
+                p.get_status_display(),
+                p.reference or '',
+                p.recorded_by.username if p.recorded_by else 'Online',
+            ]
+            for p in payments
+        ]
+        return _export_table_response(f'{request.tenant.slug}-payments-{period_tag}', export_fmt, headers, rows_out, sheet_name='Payments')
+
+    if export_kind == 'people':
+        people_qs = Person.objects.filter(institute=request.tenant).prefetch_related('enrollments__batch').order_by('kind', 'name')
+        if selected_batch:
+            people_qs = people_qs.filter(enrollments__batch=selected_batch).distinct()
+        headers = ['Code', 'School / College Roll', 'Name', 'Role', 'Guardian', 'Phone', 'Email', 'Batches', 'Agreed Fee (INR)', 'Status', 'Joined']
+        rows_out = [
+            [
+                person.code,
+                person.school_roll_number or '',
+                person.name,
+                person.get_kind_display(),
+                person.guardian or person.father_name or '',
+                person.phone or '',
+                person.email or '',
+                ', '.join(e.batch.name for e in person.enrollments.all()),
+                f'{person.standard_fee:.2f}' if person.standard_fee else '',
+                'Active' if person.active else 'Inactive',
+                person.joined_on.isoformat() if person.joined_on else '',
+            ]
+            for person in people_qs
+        ]
+        return _export_table_response(f'{request.tenant.slug}-people', export_fmt, headers, rows_out, sheet_name='People Directory')
+
+    if export_kind == 'batches':
+        headers = ['Batch', 'Course', 'Fee Cycle', 'Default Fee (INR)', 'Due Day', 'Lead Teacher', 'Students', 'Billed (INR)', 'Collected (INR)', 'Pending (INR)', 'Attendance %']
+        rows_out = [
+            [
+                r['batch'].name,
+                r['batch'].course or '',
+                r['batch'].get_fee_cycle_display(),
+                f'{r["batch"].default_fee:.2f}' if r['batch'].default_fee else '0.00',
+                r['batch'].due_day,
+                r['batch'].teacher.name if r['batch'].teacher else 'Unassigned',
+                r['students'],
+                f'{r["billed"]:.2f}',
+                f'{r["collected"]:.2f}',
+                f'{r["pending"]:.2f}',
+                f'{r["attendance_pct"]}%' if r['attendance_pct'] is not None else 'No data',
+            ]
+            for r in batches_summary
+        ]
+        return _export_table_response(f'{request.tenant.slug}-batches-{period_tag}', export_fmt, headers, rows_out, sheet_name='Batches')
+
+    if export_kind == 'enquiries':
+        enq_qs = Enquiry.objects.filter(institute=request.tenant).select_related('preferred_batch').order_by('-created_at')
+        if selected_batch:
+            enq_qs = enq_qs.filter(preferred_batch=selected_batch)
+        headers = ['Student Name', 'Guardian', 'Phone', 'Email', 'Course Interest', 'Preferred Batch', 'Source', 'Status', 'Follow-up Date', 'Notes', 'Created']
+        rows_out = [
+            [
+                eq.student_name,
+                eq.guardian_name or '',
+                eq.phone,
+                eq.email or '',
+                eq.course_interest or '',
+                eq.preferred_batch.name if eq.preferred_batch else '',
+                eq.source or '',
+                eq.get_status_display(),
+                eq.follow_up_date.isoformat() if eq.follow_up_date else '',
+                eq.notes or '',
+                timezone.localtime(eq.created_at).strftime('%Y-%m-%d'),
+            ]
+            for eq in enq_qs
+        ]
+        return _export_table_response(f'{request.tenant.slug}-enquiries', export_fmt, headers, rows_out, sheet_name='Enquiries')
+
+    people_count = Person.objects.filter(institute=request.tenant, active=True).count()
+    enquiries_count = Enquiry.objects.filter(institute=request.tenant).count()
 
     return render(request, 'core/reports.html', {
         'title': 'Monthly reports',
@@ -3627,15 +3844,30 @@ def reports_view(request):
         'year': year,
         'month': month,
         'months': [(m, today.replace(month=m, day=1).strftime('%B')) for m in range(1, 13)],
+        'active_batches': active_batches,
+        'selected_batch': selected_batch,
         'billed': billed,
+        'waived_total': waived_total,
         'collected': collected,
         'cash_total': cash_total,
         'online_total': online_total,
         'pending': pending,
+        'collection_pct': collection_pct,
         'att_total': att_total,
         'att_present': att_present,
+        'att_late': att_late,
         'att_absent': att_absent,
         'att_pct': att_pct,
         'batches_summary': batches_summary,
         'unallocated_collected': unallocated_collected,
+        'method_breakdown': method_breakdown,
+        'status_breakdown': status_breakdown,
+        'export_counts': {
+            'attendance': att_total,
+            'fees': len(invoices),
+            'payments': len(payments),
+            'people': people_count,
+            'batches': len(batches_summary),
+            'enquiries': enquiries_count,
+        },
     })
