@@ -2410,3 +2410,20 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertContains(people_res, 'people-desktop-list')
         self.assertContains(people_res, 'people-compact')
         self.assertContains(people_res, 'S-501')
+
+    def test_overview_historic_analytics_ranges_and_batch_filter(self):
+        b = Batch.objects.create(institute=self.t, name='Analytics Batch', course='Math')
+        self.client.force_login(self.owner)
+        for rk in ('today', '7d', '30d', 'month', '3m', '1y'):
+            res = self.client.get(reverse('dashboard', kwargs={'slug': self.t.slug}), {'range': rk})
+            self.assertEqual(res.status_code, 200)
+            self.assertContains(res, 'overview-analytics-data')
+            self.assertContains(res, 'Collections vs. billed trend')
+        custom_res = self.client.get(reverse('dashboard', kwargs={'slug': self.t.slug}), {
+            'range': 'custom',
+            'start': (self.today - timedelta(days=10)).isoformat(),
+            'end': self.today.isoformat(),
+            'batch': str(b.pk),
+        })
+        self.assertEqual(custom_res.status_code, 200)
+        self.assertContains(custom_res, 'Analytics Batch')

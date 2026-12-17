@@ -1,21 +1,196 @@
 {% extends 'base.html' %}{% block content %}
+{{ analytics_payload|json_script:"overview-analytics-data" }}
+
 <div class="page-heading dashboard-hero">
   <div>
-    <span class="dashboard-eyebrow">Centre workspace</span>
+    <span class="dashboard-eyebrow">Analytics &amp; operations · {{ range_label }}</span>
     <h1>{{ tenant.name }}</h1>
-    <p class="muted">{{ today|date:'l, d F Y' }} · Daily overview</p>
+    <p class="muted">{{ start_date|date:'d M Y' }} – {{ end_date|date:'d M Y' }} ({{ span_days }} day{{ span_days|pluralize }}){% if selected_batch %} · {{ selected_batch.name }}{% endif %}</p>
   </div>
-  {% if 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}
+  <div class="actions">
+    {% if 'attendance' in permissions %}<a class="button secondary" href="{% url 'attendance' tenant.slug %}">Take attendance</a>{% endif %}
+    {% if 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}
+  </div>
 </div>
 
-<div class="stats">
-  <article class="stat"><span>Active students</span><strong>{{ students }}</strong><small>Enrolled in your institute</small></article>
+<section class="panel analytics-toolbar spaced" aria-label="Historic analytics filters">
+  <div class="analytics-range-pills" role="navigation" aria-label="Time range">
+    <a class="analytics-pill {% if range_key == 'today' %}active{% endif %}" href="?range=today{% if selected_batch %}&amp;batch={{ selected_batch.pk }}{% endif %}">Today</a>
+    <a class="analytics-pill {% if range_key == '7d' %}active{% endif %}" href="?range=7d{% if selected_batch %}&amp;batch={{ selected_batch.pk }}{% endif %}">7D</a>
+    <a class="analytics-pill {% if range_key == '30d' %}active{% endif %}" href="?range=30d{% if selected_batch %}&amp;batch={{ selected_batch.pk }}{% endif %}">30D</a>
+    <a class="analytics-pill {% if range_key == 'month' %}active{% endif %}" href="?range=month{% if selected_batch %}&amp;batch={{ selected_batch.pk }}{% endif %}">This month</a>
+    <a class="analytics-pill {% if range_key == '3m' %}active{% endif %}" href="?range=3m{% if selected_batch %}&amp;batch={{ selected_batch.pk }}{% endif %}">3M</a>
+    <a class="analytics-pill {% if range_key == '1y' %}active{% endif %}" href="?range=1y{% if selected_batch %}&amp;batch={{ selected_batch.pk }}{% endif %}">1Y</a>
+    <button type="button" class="analytics-pill {% if range_key == 'custom' %}active{% endif %}" id="analytics-custom-toggle">Custom</button>
+  </div>
+
+  <form method="get" class="analytics-filter-form" id="analytics-filter-form">
+    <input type="hidden" name="range" id="analytics-range-input" value="{{ range_key }}">
+    <div class="analytics-batch-wrap">
+      <label for="analytics-batch" class="sr-only">Filter by batch</label>
+      <select id="analytics-batch" name="batch" onchange="this.form.submit()">
+        <option value="">All batches</option>
+        {% for b in batches_list %}
+          <option value="{{ b.pk }}" {% if selected_batch and selected_batch.pk == b.pk %}selected{% endif %}>{{ b.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="analytics-custom-dates" id="analytics-custom-dates" {% if range_key != 'custom' %}hidden{% endif %}>
+      <input type="date" name="start" value="{{ start_date|date:'Y-m-d' }}" aria-label="Start date">
+      <span class="muted">to</span>
+      <input type="date" name="end" value="{{ end_date|date:'Y-m-d' }}" aria-label="End date">
+      <button type="submit" class="button secondary" onclick="document.getElementById('analytics-range-input').value='custom'">Apply</button>
+    </div>
+  </form>
+</section>
+
+{% if 'finance' in permissions %}
+<div class="stats spaced">
+  <article class="stat accent">
+    <span>Collected ({{ range_label }})</span>
+    <strong><em>₹</em>{{ collected_in_range_display }}</strong>
+    <small>
+      Cash ₹{{ cash_in_range_display }} · Online ₹{{ online_in_range_display }}
+      {% if collected_delta_pct is not None %}
+        <span class="analytics-delta {% if collected_delta_pct >= 0 %}up{% else %}down{% endif %}">{% if collected_delta_pct >= 0 %}+{% endif %}{{ collected_delta_pct }}% vs prior</span>
+      {% endif %}
+    </small>
+  </article>
+  <article class="stat">
+    <span>Outstanding fees</span>
+    <strong><em>₹</em>{{ outstanding_display }}</strong>
+    <small>{% if overdue_count %}{{ overdue_count }} overdue bill{{ overdue_count|pluralize }} · {% endif %}{{ collection_rate }}% collected in period</small>
+  </article>
+  <article class="stat {% if attendance_percent == 0 and marked == 0 %}warning{% endif %}">
+    <span>Attendance ({{ range_label }})</span>
+    <strong>{{ attendance_percent }}<em>%</em></strong>
+    <small>
+      Students {{ student_att_pct }}% · Staff {{ staff_att_pct }}%
+      {% if attendance_delta_pct is not None %}
+        <span class="analytics-delta {% if attendance_delta_pct >= 0 %}up{% else %}down{% endif %}">{% if attendance_delta_pct >= 0 %}+{% endif %}{{ attendance_delta_pct }}%</span>
+      {% endif %}
+    </small>
+  </article>
+  <article class="stat">
+    <span>Active strength</span>
+    <strong>{{ students }} <em style="font-size:0.85rem;">students</em></strong>
+    <small>{{ staff }} staff · +{{ new_admissions }} joined · {{ batches_count }} batch{{ batches_count|pluralize:"es" }}</small>
+  </article>
+</div>
+{% else %}
+<div class="stats spaced">
+  <article class="stat"><span>Active students</span><strong>{{ students }}</strong><small>+{{ new_admissions }} joined in period</small></article>
   <article class="stat"><span>Team members</span><strong>{{ staff }}</strong><small>Teaching &amp; support staff</small></article>
   <article class="stat"><span>Active batches</span><strong>{{ batches_count }}</strong><small>Running courses</small></article>
-  <article class="stat {% if attendance_percent == 0 and unmarked > 0 %}warning{% else %}accent{% endif %}"><span>Today’s attendance</span><strong>{{ attendance_percent }}<em>%</em></strong><small>{{ present }} present or late / {{ marked }} marked</small></article>
+  <article class="stat {% if attendance_percent == 0 and marked == 0 %}warning{% else %}accent{% endif %}"><span>Attendance ({{ range_label }})</span><strong>{{ attendance_percent }}<em>%</em></strong><small>{{ present }} present or late / {{ marked }} marked</small></article>
+</div>
+{% endif %}
+
+<div class="analytics-grid spaced">
+  {% if 'finance' in permissions %}
+  <section class="panel analytics-chart-card analytics-wide">
+    <div class="panel-heading">
+      <div>
+        <h2>Collections vs. billed trend</h2>
+        <p class="muted">Confirmed payments vs. due bills across {{ range_label|lower }}</p>
+      </div>
+      <div class="analytics-legend">
+        <span><i style="background:#10b981;"></i>Collected (₹{{ collected_in_range_display }})</span>
+        <span><i style="background:#6366f1;"></i>Billed (₹{{ billed_in_range_display }})</span>
+      </div>
+    </div>
+    <div class="analytics-chart-wrap" id="chart-fee-trend"></div>
+  </section>
+
+  <section class="panel analytics-chart-card">
+    <div class="panel-heading">
+      <div>
+        <h2>Payment method mix</h2>
+        <p class="muted">Share of confirmed receipts in period</p>
+      </div>
+      <a class="subtle-link" href="{% url 'fees' tenant.slug %}">Fees hub →</a>
+    </div>
+    <div class="analytics-chart-wrap" id="chart-payment-mix"></div>
+  </section>
+  {% endif %}
+
+  <section class="panel analytics-chart-card {% if 'finance' not in permissions %}analytics-wide{% endif %}">
+    <div class="panel-heading">
+      <div>
+        <h2>Attendance trend</h2>
+        <p class="muted">Students ({{ student_att_pct }}%) vs. staff ({{ staff_att_pct }}%)</p>
+      </div>
+      <a class="subtle-link" href="{% url 'attendance_history' tenant.slug %}">Full history →</a>
+    </div>
+    <div class="analytics-chart-wrap" id="chart-att-trend"></div>
+    <div class="fee-chip-row" style="margin-top:10px;">
+      <span class="fee-chip success">{{ present }} present/late</span>
+      <span class="fee-chip danger">{{ absent_count }} absent</span>
+      <span class="fee-chip neutral">{{ excused_count }} leave</span>
+    </div>
+  </section>
+
+  <section class="panel analytics-chart-card">
+    <div class="panel-heading">
+      <div>
+        <h2>Batch performance</h2>
+        <p class="muted">Attendance{% if 'finance' in permissions %} &amp; fee collection{% endif %} by batch</p>
+      </div>
+      <a class="subtle-link" href="{% url 'batches' tenant.slug %}">All batches →</a>
+    </div>
+    <div class="batch-health-list">
+      {% for item in batch_health %}
+      <a class="batch-health-row" href="{% url 'batch_detail' tenant.slug item.batch.slug %}">
+        <div class="batch-health-head">
+          <strong>{{ item.batch.name }}</strong>
+          <small class="muted">{{ item.students }} student{{ item.students|pluralize }}</small>
+        </div>
+        <div class="batch-health-bars">
+          <div>
+            <div class="batch-health-meta"><span>Attendance</span><strong>{% if item.att_pct is not None %}{{ item.att_pct }}%{% else %}—{% endif %}</strong></div>
+            <div class="progress-track"><span style="width:{{ item.att_pct|default:0 }}%;background:#10b981;"></span></div>
+          </div>
+          {% if 'finance' in permissions %}
+          <div>
+            <div class="batch-health-meta"><span>Fees (₹{{ item.collected_fmt }})</span><strong>{% if item.coll_pct is not None %}{{ item.coll_pct }}%{% else %}—{% endif %}</strong></div>
+            <div class="progress-track"><span style="width:{{ item.coll_pct|default:0 }}%;background:#3b82f6;"></span></div>
+          </div>
+          {% endif %}
+        </div>
+      </a>
+      {% empty %}
+      <p class="muted">No active batches yet.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if 'records' in permissions %}
+  <section class="panel analytics-chart-card">
+    <div class="panel-heading">
+      <div>
+        <h2>Admissions &amp; enquiry funnel</h2>
+        <p class="muted">{{ enquiry_total }} lead{{ enquiry_total|pluralize }} in period · {{ enquiry_conversion_pct }}% converted</p>
+      </div>
+      <a class="subtle-link" href="{% url 'enquiries' tenant.slug %}">Pipeline →</a>
+    </div>
+    <div class="funnel-list">
+      {% for step in enquiry_funnel %}
+      <div class="funnel-row">
+        <div class="funnel-meta">
+          <span>{{ step.label }}</span>
+          <span class="fee-chip {{ step.tone }}">{{ step.count }}</span>
+        </div>
+        <div class="progress-track">
+          <span style="width:{% if enquiry_total %}{% widthratio step.count enquiry_total 100 %}{% else %}0{% endif %}%;"></span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
 </div>
 
-<div class="dashboard-grid">
+<div class="dashboard-grid spaced">
   <section class="panel dashboard-sessions">
     <div class="panel-heading"><h2>Upcoming sessions</h2><a href="{% url 'schedule' tenant.slug %}">View schedule</a></div>
     {% for s in sessions %}
@@ -29,24 +204,24 @@
     {% endfor %}
   </section>
 
-  <section class="panel dashboard-attendance">
-    <h2>Daily attendance check-in</h2>
-    <p class="muted">{% if unmarked == 0 and marked > 0 %}All {{ marked }} active people marked today.{% elif unmarked == 0 %}No active people to mark today.{% else %}{{ unmarked }} active people have not been marked today.{% endif %}</p>
-    <div class="progress-track"><span style="width:{{ attendance_percent }}%"></span></div>
-    <p class="muted">Daily attendance covers both students and staff.</p>
-    {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}">Take attendance</a>{% endif %}
+  {% if 'finance' in permissions %}
+  <section class="panel finance-overdue">
+    <div class="panel-heading">
+      <h2>Overdue invoices ({{ overdue_count }})</h2>
+      <div class="actions">
+        {% if pending_confirmation_count %}<a class="badge warning" href="{% url 'fees_approvals' tenant.slug %}">{{ pending_confirmation_count }} pending approval</a>{% endif %}
+        <a href="{% url 'fees_due' tenant.slug %}">View all due →</a>
+      </div>
+    </div>
+    {% for i in overdue %}
+      <a class="compact-row" href="{% url 'invoice' tenant.slug i.pk %}">
+        <span><strong>{{ i.student.name }}</strong><small class="muted">{{ i.number }} · Due {{ i.due_date|date:'d M Y' }}</small></span>
+        <span class="fee-chip danger">₹{{ i.balance|floatformat:0 }} due</span>
+      </a>
+    {% empty %}
+      <p class="muted">No overdue invoices right now.</p>
+    {% endfor %}
   </section>
+  {% endif %}
 </div>
-
-{% if 'finance' in permissions %}
-<div class="section-heading"><h2>Fee overview</h2><div class="actions">{% if pending_confirmation_count %}<a class="badge warning" href="{% url 'fees_approvals' tenant.slug %}">{{ pending_confirmation_count }} pending confirmation</a>{% endif %}<a href="{% url 'fees' tenant.slug %}">Open fee operations</a></div></div>
-<div class="finance-grid">
-  <article class="panel money finance-collected"><span class="finance-label"><span class="finance-icon" aria-hidden="true">✓</span>Confirmed collections</span><strong>₹{{ collected|floatformat:2 }}</strong><small>{% if sandbox_enabled %}Includes sandbox entries when used locally{% else %}All confirmed fee receipts{% endif %}</small></article>
-  <article class="panel money finance-outstanding"><span class="finance-label"><span class="finance-icon" aria-hidden="true">₹</span>Outstanding fees</span><strong>₹{{ outstanding|floatformat:2 }}</strong><small>Across all issued invoices</small></article>
-  <article class="panel finance-overdue">
-    <h3 class="finance-label"><span class="finance-icon" aria-hidden="true">!</span>Overdue invoices</h3>
-    {% for i in overdue %}<a class="compact-row" href="{% url 'invoice' tenant.slug i.pk %}"><span>{{ i.student.name }}</span><strong>₹{{ i.balance|floatformat:2 }}</strong></a>{% empty %}<p class="muted">No overdue invoices.</p>{% endfor %}
-  </article>
-</div>
-{% endif %}
 {% endblock %}

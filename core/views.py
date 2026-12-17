@@ -5,7 +5,7 @@ import uuid
 import calendar
 import secrets
 from io import BytesIO
-from datetime import timedelta
+from datetime import date as date_cls, timedelta
 from urllib.parse import urlencode
 from decimal import Decimal
 from django.conf import settings
@@ -618,24 +618,341 @@ def centre_home(request):
 @tenant_view()
 def dashboard(request):
     t = request.tenant
-    people = Person.objects.filter(institute=t, active=True)
     today = timezone.localdate()
-    attendance = Attendance.objects.filter(institute=t, date=today, person__active=True)
-    marked = attendance.count()
-    present = attendance.filter(status__in=['present', 'late']).count()
-    invoices = list(Invoice.objects.filter(institute=t).select_related('student').defer('student__photo_jpeg').prefetch_related('payments')) if 'finance' in request.permissions else []
-    pending_confirmation_count = Payment.objects.filter(institute=t, status='pending_confirmation').count() if 'finance' in request.permissions else 0
+    has_finance = 'finance' in request.permissions
+    has_records = 'records' in request.permissions
+
+    range_key = request.GET.get('range', '30d').strip().lower()
+    if range_key not in ('today', '7d', '30d', 'month', '3m', '1y', 'custom'):
+        range_key = '30d'
+
+    start_param = request.GET.get('start', '').strip()
+    end_param = request.GET.get('end', '').strip()
+    if range_key == 'today':
+        start_date = today
+        end_date = today
+        range_label = 'Today'
+    elif range_key == '7d':
+        start_date = today - timedelta(days=6)
+        end_date = today
+        range_label = 'Last 7 days'
+    elif range_key == 'month':
+        start_date = today.replace(day=1)
+        end_date = today
+        range_label = today.strftime('%B %Y')
+    elif range_key == '3m':
+        start_date = add_months(today.replace(day=1), -2)
+        end_date = today
+        range_label = 'Last 3 months'
+    elif range_key == '1y':
+        start_date = add_months(today.replace(day=1), -11)
+        end_date = today
+        range_label = 'Last 12 months'
+    elif range_key == 'custom':
+        try:
+            start_date = date_cls.fromisoformat(start_param)
+            end_date = date_cls.fromisoformat(end_param)
+            if start_date > end_date:
+                start_date, end_date = end_date, start_date
+            if (end_date - start_date).days > 730:
+                start_date = end_date - timedelta(days=730)
+            range_label = f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+        except ValueError:
+            range_key = '30d'
+            start_date = today - timedelta(days=29)
+            end_date = today
+            range_label = 'Last 30 days'
+    else:
+        start_date = today - timedelta(days=29)
+        end_date = today
+        range_label = 'Last 30 days'
+
+    span_days = max(1, (end_date - start_date).days + 1)
+    prev_end = start_date - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=span_days - 1)
+
+    batches_list = list(Batch.objects.filter(institute=t, active=True).order_by('name'))
+    batch_param = request.GET.get('batch', '').strip()
+    selected_batch = None
+    if batch_param.isdigit():
+        selected_batch = next((b for b in batches_list if b.pk == int(batch_param)), None)
+
+    active_people_qs = Person.objects.filter(institute=t, active=True)
+    if selected_batch:
+        batch_student_ids = list(Enrollment.objects.filter(institute=t, batch=selected_batch).values_list('student_id', flat=True))
+        batch_staff_ids = [
+            *([selected_batch.teacher_id] if selected_batch.teacher_id else []),
+            *selected_batch.additional_teachers.values_list('pk', flat=True),
+            *selected_batch.staff_members.values_list('pk', flat=True),
+        ]
+        scoped_person_ids = set(batch_student_ids) | set(batch_staff_ids)
+        scoped_people = active_people_qs.filter(pk__in=scoped_person_ids)
+    else:
+        batch_student_ids = None
+        scoped_person_ids = None
+        scoped_people = active_people_qs
+
+    students_count = scoped_people.filter(kind='student').count()
+    staff_count = scoped_people.exclude(kind='student').count()
+    new_admissions = scoped_people.filter(kind='student', joined_on__range=(start_date, end_date)).count()
+
+    # Attendance analytics in window & prior period
+    att_qs = Attendance.objects.filter(institute=t, date__range=(start_date, end_date), person__active=True).select_related('person')
+    prev_att_qs = Attendance.objects.filter(institute=t, date__range=(prev_start, prev_end), person__active=True)
+    if selected_batch:
+        att_qs = att_qs.filter(Q(batch=selected_batch) | Q(person_id__in=scoped_person_ids))
+        prev_att_qs = prev_att_qs.filter(Q(batch=selected_batch) | Q(person_id__in=scoped_person_ids))
+
+    att_records = list(att_qs)
+    marked = len(att_records)
+    present = sum(1 for a in att_records if a.status in ('present', 'late'))
+    absent_count = sum(1 for a in att_records if a.status == 'absent')
+    late_count = sum(1 for a in att_records if a.status == 'late')
+    excused_count = sum(1 for a in att_records if a.status == 'excused')
+    attendance_percent = round(present * 100 / marked) if marked else 0
+
+    stu_att = [a for a in att_records if a.person.kind == 'student']
+    stf_att = [a for a in att_records if a.person.kind != 'student']
+    student_att_pct = round(sum(1 for a in stu_att if a.status in ('present', 'late')) * 100 / len(stu_att)) if stu_att else 0
+    staff_att_pct = round(sum(1 for a in stf_att if a.status in ('present', 'late')) * 100 / len(stf_att)) if stf_att else 0
+
+    prev_att_total = prev_att_qs.count()
+    prev_att_present = prev_att_qs.filter(status__in=('present', 'late')).count() if prev_att_total else 0
+    prev_att_pct = round(prev_att_present * 100 / prev_att_total) if prev_att_total else None
+    attendance_delta_pct = (attendance_percent - prev_att_pct) if (marked and prev_att_pct is not None) else None
+
+    # Build time buckets (daily when <= 45 days, monthly otherwise)
+    monthly_mode = span_days > 45
+    buckets = []
+    if monthly_mode:
+        cur = start_date.replace(day=1)
+        end_m = end_date.replace(day=1)
+        while cur <= end_m:
+            buckets.append(((cur.year, cur.month), cur.strftime('%b %y')))
+            cur = add_months(cur, 1)
+    else:
+        cur = start_date
+        while cur <= end_date:
+            buckets.append((cur, cur.strftime('%d %b')))
+            cur += timedelta(days=1)
+
+    att_bucket_map = {k: {'s_tot': 0, 's_ok': 0, 't_tot': 0, 't_ok': 0, 'p': 0, 'a': 0, 'l': 0, 'e': 0} for k, _ in buckets}
+    for a in att_records:
+        bkey = (a.date.year, a.date.month) if monthly_mode else a.date
+        slot = att_bucket_map.get(bkey)
+        if not slot:
+            continue
+        is_ok = a.status in ('present', 'late')
+        if a.person.kind == 'student':
+            slot['s_tot'] += 1
+            if is_ok:
+                slot['s_ok'] += 1
+        else:
+            slot['t_tot'] += 1
+            if is_ok:
+                slot['t_ok'] += 1
+        if a.status == 'present':
+            slot['p'] += 1
+        elif a.status == 'absent':
+            slot['a'] += 1
+        elif a.status == 'late':
+            slot['l'] += 1
+        elif a.status == 'excused':
+            slot['e'] += 1
+
+    att_series = [
+        {
+            'label': lbl,
+            'student_pct': round(att_bucket_map[k]['s_ok'] * 100 / att_bucket_map[k]['s_tot']) if att_bucket_map[k]['s_tot'] else None,
+            'staff_pct': round(att_bucket_map[k]['t_ok'] * 100 / att_bucket_map[k]['t_tot']) if att_bucket_map[k]['t_tot'] else None,
+            'present': att_bucket_map[k]['p'],
+            'absent': att_bucket_map[k]['a'],
+            'late': att_bucket_map[k]['l'],
+            'excused': att_bucket_map[k]['e'],
+        }
+        for k, lbl in buckets
+    ]
+
+    # Finance analytics (strictly gated behind 'finance' permission)
+    collected = Decimal('0')
+    collected_in_range = Decimal('0')
+    billed_in_range = Decimal('0')
+    outstanding = Decimal('0')
+    overdue = []
+    overdue_count = 0
+    pending_confirmation_count = 0
+    collected_delta_pct = None
+    collection_rate = 0
+    cash_in_range = Decimal('0')
+    online_in_range = Decimal('0')
+    other_in_range = Decimal('0')
+    fee_series = []
+    method_mix = []
+    inv_list = []
+
+    if has_finance:
+        inv_qs = Invoice.objects.filter(institute=t).select_related('student').defer('student__photo_jpeg').prefetch_related('payments')
+        pay_qs = Payment.objects.filter(institute=t, status='confirmed').select_related('invoice')
+        if selected_batch:
+            inv_qs = inv_qs.filter(Q(batch=selected_batch) | Q(student_id__in=batch_student_ids))
+            pay_qs = pay_qs.filter(Q(invoice__batch=selected_batch) | Q(invoice__student_id__in=batch_student_ids))
+        inv_list = list(inv_qs)
+        collected = sum((i.paid for i in inv_list), Decimal('0'))
+        outstanding = sum((i.balance for i in inv_list), Decimal('0'))
+        overdue_all = [i for i in inv_list if i.state == 'Overdue']
+        overdue_count = len(overdue_all)
+        overdue = overdue_all[:5]
+        pending_confirmation_count = Payment.objects.filter(institute=t, status='pending_confirmation').count()
+
+        confirmed_pays = list(pay_qs.filter(created_at__date__range=(start_date, end_date)))
+        prev_pays = list(pay_qs.filter(created_at__date__range=(prev_start, prev_end)))
+        collected_in_range = sum((p.amount for p in confirmed_pays), Decimal('0'))
+        prev_collected = sum((p.amount for p in prev_pays), Decimal('0'))
+        if prev_collected > 0:
+            collected_delta_pct = round((collected_in_range - prev_collected) * 100 / prev_collected)
+        elif collected_in_range > 0:
+            collected_delta_pct = 100
+
+        cash_in_range = sum((p.amount for p in confirmed_pays if p.method == 'cash'), Decimal('0'))
+        online_in_range = sum((p.amount for p in confirmed_pays if p.method in ('upi', 'gateway_test', 'gateway_live')), Decimal('0'))
+        other_in_range = sum((p.amount for p in confirmed_pays if p.method in ('bank', 'cheque')), Decimal('0'))
+
+        billed_invs = [i for i in inv_list if not i.waived and start_date <= i.due_date <= end_date]
+        billed_in_range = sum((i.amount for i in billed_invs), Decimal('0'))
+        collection_rate = min(100, round(collected_in_range * 100 / billed_in_range)) if billed_in_range > 0 else (100 if collected_in_range > 0 else 0)
+
+        fee_bucket_map = {k: {'collected': Decimal('0'), 'billed': Decimal('0')} for k, _ in buckets}
+        for p in confirmed_pays:
+            p_dt = timezone.localtime(p.created_at).date()
+            bkey = (p_dt.year, p_dt.month) if monthly_mode else p_dt
+            if bkey in fee_bucket_map:
+                fee_bucket_map[bkey]['collected'] += p.amount
+        for i in billed_invs:
+            bkey = (i.due_date.year, i.due_date.month) if monthly_mode else i.due_date
+            if bkey in fee_bucket_map:
+                fee_bucket_map[bkey]['billed'] += i.amount
+        fee_series = [
+            {'label': lbl, 'collected': float(fee_bucket_map[k]['collected']), 'billed': float(fee_bucket_map[k]['billed'])}
+            for k, lbl in buckets
+        ]
+        method_mix = [
+            {'label': 'Cash', 'value': float(cash_in_range), 'color': '#10b981'},
+            {'label': 'UPI / Online', 'value': float(online_in_range), 'color': '#3b82f6'},
+            {'label': 'Bank / Cheque', 'value': float(other_in_range), 'color': '#8b5cf6'},
+        ]
+
+    # Batch performance health (attendance % in period + fee collection % if finance)
+    batch_health = []
+    target_batches = [selected_batch] if selected_batch else batches_list[:8]
+    if target_batches:
+        enr_map = {}
+        for sid, bid in Enrollment.objects.filter(institute=t, batch__in=target_batches).values_list('student_id', 'batch_id'):
+            enr_map.setdefault(bid, set()).add(sid)
+        inv_by_stu = {}
+        if has_finance:
+            for i in inv_list:
+                inv_by_stu.setdefault(i.student_id, []).append(i)
+        for b in target_batches:
+            b_students = enr_map.get(b.pk, set())
+            b_att = [a for a in att_records if a.batch_id == b.pk or a.person_id in b_students]
+            b_att_pct = round(sum(1 for a in b_att if a.status in ('present', 'late')) * 100 / len(b_att)) if b_att else None
+            b_billed = Decimal('0')
+            b_coll = Decimal('0')
+            if has_finance and b_students:
+                for sid in b_students:
+                    for i in inv_by_stu.get(sid, []):
+                        if not i.waived:
+                            b_billed += i.amount
+                        b_coll += i.paid
+            b_coll_pct = min(100, round(b_coll * 100 / b_billed)) if b_billed > 0 else None
+            batch_health.append({
+                'batch': b,
+                'students': len(b_students),
+                'att_pct': b_att_pct,
+                'collected_fmt': _fmt_inr(b_coll),
+                'billed_fmt': _fmt_inr(b_billed),
+                'coll_pct': b_coll_pct,
+            })
+
+    # Enquiry funnel in selected period
+    enquiry_total = 0
+    enquiry_converted = 0
+    enquiry_conversion_pct = 0
+    enquiry_funnel = []
+    if has_records:
+        enq_qs = Enquiry.objects.filter(institute=t, created_at__date__range=(start_date, end_date))
+        if selected_batch:
+            enq_qs = enq_qs.filter(preferred_batch=selected_batch)
+        enqs = list(enq_qs)
+        enquiry_total = len(enqs)
+        counts_by_st = {'new': 0, 'follow_up': 0, 'converted': 0, 'closed': 0}
+        for e in enqs:
+            counts_by_st[e.status] = counts_by_st.get(e.status, 0) + 1
+        enquiry_converted = counts_by_st['converted']
+        enquiry_conversion_pct = round(enquiry_converted * 100 / enquiry_total) if enquiry_total else 0
+        enquiry_funnel = [
+            {'label': 'New leads', 'count': counts_by_st['new'], 'tone': 'info'},
+            {'label': 'Follow-up', 'count': counts_by_st['follow_up'], 'tone': 'warning'},
+            {'label': 'Converted', 'count': counts_by_st['converted'], 'tone': 'success'},
+            {'label': 'Closed', 'count': counts_by_st['closed'], 'tone': 'neutral'},
+        ]
+
+    sessions_qs = ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).select_related('batch', 'batch__teacher').defer('batch__teacher__photo_jpeg')
+    if selected_batch:
+        sessions_qs = sessions_qs.filter(batch=selected_batch)
+
+    analytics_payload = {
+        'has_finance': has_finance,
+        'fee_series': fee_series,
+        'method_mix': method_mix,
+        'att_series': att_series,
+    }
+
     return render(request, 'core/dashboard.html', {
-        'title': 'Overview', 'today': today, 'students': people.filter(kind='student').count(),
-        'staff': people.exclude(kind='student').count(), 'batches_count': Batch.objects.filter(institute=t, active=True).count(),
-        'marked': marked, 'present': present, 'unmarked': people.count() - marked,
-        'attendance_percent': round(present * 100 / marked) if marked else 0,
-        'outstanding': sum((i.balance for i in invoices), Decimal('0')),
-        'collected': sum((i.paid for i in invoices), Decimal('0')),
-        'overdue': [i for i in invoices if i.state == 'Overdue'][:5],
+        'title': 'Overview',
+        'today': today,
+        'range_key': range_key,
+        'range_label': range_label,
+        'start_date': start_date,
+        'end_date': end_date,
+        'span_days': span_days,
+        'batches_list': batches_list,
+        'selected_batch': selected_batch,
+        'students': students_count,
+        'staff': staff_count,
+        'batches_count': len(batches_list),
+        'new_admissions': new_admissions,
+        'marked': marked,
+        'present': present,
+        'absent_count': absent_count,
+        'late_count': late_count,
+        'excused_count': excused_count,
+        'unmarked': max(0, scoped_people.count() - marked) if range_key == 'today' else 0,
+        'attendance_percent': attendance_percent,
+        'attendance_delta_pct': attendance_delta_pct,
+        'student_att_pct': student_att_pct,
+        'staff_att_pct': staff_att_pct,
+        'outstanding': outstanding,
+        'outstanding_display': _fmt_inr(outstanding),
+        'collected': collected,
+        'collected_in_range': collected_in_range,
+        'collected_in_range_display': _fmt_inr(collected_in_range),
+        'billed_in_range': billed_in_range,
+        'billed_in_range_display': _fmt_inr(billed_in_range),
+        'collection_rate': collection_rate,
+        'collected_delta_pct': collected_delta_pct,
+        'cash_in_range_display': _fmt_inr(cash_in_range),
+        'online_in_range_display': _fmt_inr(online_in_range),
+        'overdue': overdue,
+        'overdue_count': overdue_count,
         'pending_confirmation_count': pending_confirmation_count,
-        'sessions': ClassSession.objects.filter(institute=t, ends_at__gte=timezone.now()).select_related('batch', 'batch__teacher').defer('batch__teacher__photo_jpeg')[:5],
-        'recent_people': people.defer('photo_jpeg').order_by('-id')[:5],
+        'batch_health': batch_health,
+        'enquiry_total': enquiry_total,
+        'enquiry_converted': enquiry_converted,
+        'enquiry_conversion_pct': enquiry_conversion_pct,
+        'enquiry_funnel': enquiry_funnel,
+        'sessions': list(sessions_qs[:5]),
+        'analytics_payload': analytics_payload,
     })
 
 @tenant_view()

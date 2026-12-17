@@ -794,3 +794,190 @@ if (platSearch || platPills.length) {
     });
   });
 }
+
+const analyticsDataEl = document.getElementById('overview-analytics-data');
+if (analyticsDataEl) {
+  const customToggle = document.getElementById('analytics-custom-toggle');
+  const customDates = document.getElementById('analytics-custom-dates');
+  const rangeInput = document.getElementById('analytics-range-input');
+  customToggle?.addEventListener('click', () => {
+    const isHidden = customDates?.hasAttribute('hidden');
+    if (isHidden) {
+      customDates?.removeAttribute('hidden');
+      if (rangeInput) rangeInput.value = 'custom';
+      customToggle.classList.add('active');
+    } else {
+      customDates?.setAttribute('hidden', '');
+    }
+  });
+
+  const data = JSON.parse(analyticsDataEl.textContent || '{}');
+  const fmtInr = n => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}) => {
+    const node = document.createElementNS(svgNs, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+
+  const attachTooltip = (container, items, renderHtml) => {
+    const tip = document.createElement('div');
+    tip.className = 'analytics-tooltip';
+    tip.hidden = true;
+    container.appendChild(tip);
+    return {
+      show(idx, clientX, clientY) {
+        if (!items[idx]) return;
+        tip.innerHTML = renderHtml(items[idx]);
+        tip.hidden = false;
+        const rect = container.getBoundingClientRect();
+        const x = Math.min(rect.width - 150, Math.max(8, clientX - rect.left + 10));
+        const y = Math.max(6, clientY - rect.top - 48);
+        tip.style.left = `${x}px`;
+        tip.style.top = `${y}px`;
+      },
+      hide() { tip.hidden = true; },
+    };
+  };
+
+  // 1. Collections vs. Billed Bar Chart
+  const feeWrap = document.getElementById('chart-fee-trend');
+  if (feeWrap && Array.isArray(data.fee_series) && data.fee_series.length) {
+    const series = data.fee_series;
+    const maxVal = Math.max(100, ...series.map(d => Math.max(d.collected || 0, d.billed || 0)));
+    const W = 680, H = 220, padL = 54, padR = 16, padT = 16, padB = 34;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'analytics-svg', role: 'img', 'aria-label': 'Collections versus billed chart' });
+
+    for (let g = 0; g <= 3; g++) {
+      const y = padT + (plotH * g) / 3;
+      const val = maxVal * (1 - g / 3);
+      svg.appendChild(el('line', { x1: padL, y1: y, x2: W - padR, y2: y, class: 'chart-grid' }));
+      const txt = el('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end', class: 'chart-axis-text' });
+      txt.textContent = val >= 1000 ? `₹${Math.round(val / 1000)}k` : `₹${Math.round(val)}`;
+      svg.appendChild(txt);
+    }
+
+    const tip = attachTooltip(feeWrap, series, d => `<strong>${d.label}</strong><span>Collected: ${fmtInr(d.collected)}</span><span>Billed: ${fmtInr(d.billed)}</span>`);
+    const slotW = plotW / series.length;
+    const barW = Math.max(3, Math.min(18, slotW * 0.34));
+    const labelEvery = Math.max(1, Math.ceil(series.length / 8));
+
+    series.forEach((d, idx) => {
+      const cx = padL + slotW * idx + slotW / 2;
+      const hB = Math.max(0, (d.billed / maxVal) * plotH);
+      const hC = Math.max(0, (d.collected / maxVal) * plotH);
+      if (hB > 0) svg.appendChild(el('rect', { x: cx - barW - 1, y: padT + plotH - hB, width: barW, height: hB, rx: 3, fill: '#6366f1', opacity: 0.78 }));
+      if (hC > 0) svg.appendChild(el('rect', { x: cx + 1, y: padT + plotH - hC, width: barW, height: hC, rx: 3, fill: '#10b981' }));
+      if (idx % labelEvery === 0 || idx === series.length - 1) {
+        const lbl = el('text', { x: cx, y: H - 10, 'text-anchor': 'middle', class: 'chart-axis-text' });
+        lbl.textContent = d.label;
+        svg.appendChild(lbl);
+      }
+      const hit = el('rect', { x: padL + slotW * idx, y: padT, width: slotW, height: plotH, fill: 'transparent', style: 'cursor:pointer' });
+      hit.addEventListener('mousemove', e => tip.show(idx, e.clientX, e.clientY));
+      hit.addEventListener('mouseleave', () => tip.hide());
+      svg.appendChild(hit);
+    });
+    feeWrap.appendChild(svg);
+  } else if (feeWrap) {
+    feeWrap.innerHTML = '<p class="muted">No fee activity in this period.</p>';
+  }
+
+  // 2. Payment Method Mix Donut / Breakdown
+  const mixWrap = document.getElementById('chart-payment-mix');
+  if (mixWrap && Array.isArray(data.method_mix)) {
+    const total = data.method_mix.reduce((s, m) => s + (m.value || 0), 0);
+    if (total <= 0) {
+      mixWrap.innerHTML = '<p class="muted">No confirmed payments recorded in this period.</p>';
+    } else {
+      const r = 46, c = 2 * Math.PI * r;
+      let offset = 0;
+      const svg = el('svg', { viewBox: '0 0 130 130', class: 'analytics-donut', role: 'img', 'aria-label': 'Payment method mix' });
+      svg.appendChild(el('circle', { cx: 65, cy: 65, r, fill: 'none', stroke: 'var(--border)', 'stroke-width': 16 }));
+      data.method_mix.forEach(m => {
+        if (!m.value) return;
+        const dash = (m.value / total) * c;
+        const seg = el('circle', {
+          cx: 65, cy: 65, r, fill: 'none', stroke: m.color, 'stroke-width': 16,
+          'stroke-dasharray': `${dash} ${c - dash}`, 'stroke-dashoffset': -offset,
+          transform: 'rotate(-90 65 65)',
+        });
+        svg.appendChild(seg);
+        offset += dash;
+      });
+      const centerTxt = el('text', { x: 65, y: 69, 'text-anchor': 'middle', class: 'chart-donut-center' });
+      centerTxt.textContent = total >= 1000 ? `₹${Math.round(total / 1000)}k` : fmtInr(total);
+      svg.appendChild(centerTxt);
+
+      const layout = document.createElement('div');
+      layout.className = 'analytics-mix-layout';
+      layout.appendChild(svg);
+      const legend = document.createElement('div');
+      legend.className = 'analytics-mix-legend';
+      data.method_mix.forEach(m => {
+        const pct = Math.round((m.value / total) * 100);
+        const row = document.createElement('div');
+        row.className = 'analytics-mix-row';
+        row.innerHTML = `<span><i style="background:${m.color}"></i>${m.label}</span><strong>${fmtInr(m.value)} <small class="muted">(${pct}%)</small></strong>`;
+        legend.appendChild(row);
+      });
+      layout.appendChild(legend);
+      mixWrap.appendChild(layout);
+    }
+  }
+
+  // 3. Attendance Trend Dual Line Chart
+  const attWrap = document.getElementById('chart-att-trend');
+  if (attWrap && Array.isArray(data.att_series) && data.att_series.some(d => d.student_pct !== null || d.staff_pct !== null)) {
+    const series = data.att_series;
+    const W = 520, H = 200, padL = 40, padR = 14, padT = 16, padB = 30;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'analytics-svg', role: 'img', 'aria-label': 'Attendance trend chart' });
+    [0, 50, 100].forEach(pct => {
+      const y = padT + plotH * (1 - pct / 100);
+      svg.appendChild(el('line', { x1: padL, y1: y, x2: W - padR, y2: y, class: 'chart-grid' }));
+      const txt = el('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', class: 'chart-axis-text' });
+      txt.textContent = `${pct}%`;
+      svg.appendChild(txt);
+    });
+
+    const tip = attachTooltip(attWrap, series, d => `<strong>${d.label}</strong><span>Students: ${d.student_pct ?? '—'}%</span><span>Staff: ${d.staff_pct ?? '—'}%</span><span>Present ${d.present} · Absent ${d.absent}</span>`);
+    const stepX = series.length > 1 ? plotW / (series.length - 1) : 0;
+    const buildPath = key => {
+      let dStr = '';
+      series.forEach((pt, idx) => {
+        if (pt[key] === null || pt[key] === undefined) return;
+        const x = series.length > 1 ? padL + idx * stepX : padL + plotW / 2;
+        const y = padT + plotH * (1 - pt[key] / 100);
+        dStr += `${dStr ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)} `;
+      });
+      return dStr;
+    };
+    const stuPath = buildPath('student_pct');
+    const stfPath = buildPath('staff_pct');
+    if (stuPath) svg.appendChild(el('path', { d: stuPath, fill: 'none', stroke: '#10b981', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    if (stfPath) svg.appendChild(el('path', { d: stfPath, fill: 'none', stroke: '#6366f1', 'stroke-width': 2.2, 'stroke-dasharray': '5 4', 'stroke-linecap': 'round' }));
+
+    const labelEvery = Math.max(1, Math.ceil(series.length / 6));
+    series.forEach((d, idx) => {
+      const x = series.length > 1 ? padL + idx * stepX : padL + plotW / 2;
+      if (d.student_pct !== null) {
+        svg.appendChild(el('circle', { cx: x, cy: padT + plotH * (1 - d.student_pct / 100), r: 3.5, fill: '#10b981' }));
+      }
+      if (idx % labelEvery === 0 || idx === series.length - 1) {
+        const lbl = el('text', { x, y: H - 8, 'text-anchor': 'middle', class: 'chart-axis-text' });
+        lbl.textContent = d.label;
+        svg.appendChild(lbl);
+      }
+      const hitW = series.length > 1 ? Math.max(12, stepX) : plotW;
+      const hit = el('rect', { x: x - hitW / 2, y: padT, width: hitW, height: plotH, fill: 'transparent', style: 'cursor:pointer' });
+      hit.addEventListener('mousemove', e => tip.show(idx, e.clientX, e.clientY));
+      hit.addEventListener('mouseleave', () => tip.hide());
+      svg.appendChild(hit);
+    });
+    attWrap.appendChild(svg);
+  } else if (attWrap) {
+    attWrap.innerHTML = '<p class="muted">No attendance records marked in this period.</p>';
+  }
+}

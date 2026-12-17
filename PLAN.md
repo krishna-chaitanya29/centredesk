@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Historic-mouldable Overview analytics dashboard — 2026-12-17
+
+- [x] Add `Today`, `7D`, `30D`, `This month`, `3M`, `1Y`, and `Custom` date range + `Batch` filtering with period-over-period deltas in `core/views.py`.
+- [x] Render interactive theme-aware SVG charts (`Collections vs. Billed`, `Payment Method Mix`, `Attendance Trend: Students vs. Staff`), `Batch Performance`, and `Admissions Funnel` in `dashboard.html` and `app.js`.
+- [x] Preserve strict `'finance'` permission gating and verify all ranges with regression tests (`134` tests).
+
 ## Shared UI component partials — 2026-12-17
 
 - [x] Extract `person_avatar.html`, `empty_state.html`, `due_student_row.html`, `student_search_row.html`, and `member_row.html` into `templates/core/partials/`.
