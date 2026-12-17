@@ -1614,6 +1614,8 @@ class QaAuditRegressionTests(TestCase):
             qr_res = self.client.get(reverse('subscription_upi_qr', kwargs={'slug': self.t.slug}) + '?plan=growth&cycle=annual')
             self.assertEqual(qr_res.status_code, 200)
             self.assertEqual(qr_res['Content-Type'], 'image/svg+xml')
+            import xml.etree.ElementTree as ET
+            ET.fromstring(qr_res.content)
             chk_res = self.client.post(reverse('subscription', kwargs={'slug': self.t.slug}), {
                 'action': 'checkout',
                 'plan': 'growth',

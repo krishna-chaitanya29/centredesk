@@ -2653,6 +2653,7 @@ def _qr_svg_response(uri, *, box_size=6, border=2, filename=None):
     output = BytesIO()
     qr.make_image(image_factory=SvgPathImage).save(output)
     svg = output.getvalue().decode('utf-8')
+    svg = re.sub(r'(<path\b[^>]*?)\sfill="[^"]*"', r'\1', svg, count=1)
     svg = svg.replace('<path ', '<rect width="100%" height="100%" fill="#ffffff"/><path fill="#0f172a" ', 1)
     response = HttpResponse(svg.encode('utf-8'), content_type='image/svg+xml')
     if filename:

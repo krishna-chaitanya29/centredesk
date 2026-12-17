@@ -875,7 +875,7 @@ if (analyticsDataEl) {
   if (feeWrap && Array.isArray(data.fee_series) && data.fee_series.length) {
     const series = data.fee_series;
     const maxVal = Math.max(100, ...series.map(d => Math.max(d.collected || 0, d.billed || 0)));
-    const W = 680, H = 220, padL = 54, padR = 16, padT = 16, padB = 34;
+    const W = 680, H = 220, padL = 54, padR = 26, padT = 16, padB = 34;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'analytics-svg', role: 'img', 'aria-label': 'Collections versus billed chart' });
 
@@ -899,8 +899,10 @@ if (analyticsDataEl) {
       const hC = Math.max(0, (d.collected / maxVal) * plotH);
       if (hB > 0) svg.appendChild(el('rect', { x: cx - barW - 1, y: padT + plotH - hB, width: barW, height: hB, rx: 3, fill: '#6366f1', opacity: 0.78 }));
       if (hC > 0) svg.appendChild(el('rect', { x: cx + 1, y: padT + plotH - hC, width: barW, height: hC, rx: 3, fill: '#10b981' }));
-      if (idx % labelEvery === 0 || idx === series.length - 1) {
-        const lbl = el('text', { x: cx, y: H - 10, 'text-anchor': 'middle', class: 'chart-axis-text' });
+      const isLast = idx === series.length - 1;
+      const tooCloseToLast = !isLast && (series.length - 1 - idx) < Math.max(2, Math.floor(labelEvery / 2));
+      if ((idx % labelEvery === 0 && !tooCloseToLast) || isLast) {
+        const lbl = el('text', { x: cx, y: H - 10, 'text-anchor': isLast ? 'end' : 'middle', class: 'chart-axis-text' });
         lbl.textContent = d.label;
         svg.appendChild(lbl);
       }
@@ -961,7 +963,7 @@ if (analyticsDataEl) {
   const attWrap = document.getElementById('chart-att-trend');
   if (attWrap && Array.isArray(data.att_series) && data.att_series.some(d => d.student_pct !== null || d.staff_pct !== null)) {
     const series = data.att_series;
-    const W = 520, H = 200, padL = 40, padR = 14, padT = 16, padB = 30;
+    const W = 520, H = 200, padL = 40, padR = 26, padT = 16, padB = 30;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'analytics-svg', role: 'img', 'aria-label': 'Attendance trend chart' });
     [0, 50, 100].forEach(pct => {
@@ -1012,8 +1014,10 @@ if (analyticsDataEl) {
       if (d.student_pct !== null) {
         svg.appendChild(el('circle', { cx: x, cy: padT + plotH * (1 - d.student_pct / 100), r: 3.5, fill: '#10b981' }));
       }
-      if (idx % labelEvery === 0 || idx === series.length - 1) {
-        const lbl = el('text', { x, y: H - 8, 'text-anchor': 'middle', class: 'chart-axis-text' });
+      const isLast = idx === series.length - 1;
+      const tooCloseToLast = !isLast && (series.length - 1 - idx) < Math.max(2, Math.floor(labelEvery / 2));
+      if ((idx % labelEvery === 0 && !tooCloseToLast) || isLast) {
+        const lbl = el('text', { x, y: H - 8, 'text-anchor': isLast ? 'end' : 'middle', class: 'chart-axis-text' });
         lbl.textContent = d.label;
         svg.appendChild(lbl);
       }
