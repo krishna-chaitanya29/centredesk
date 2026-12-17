@@ -1943,8 +1943,14 @@ class QaAuditRegressionTests(TestCase):
         self.assertIn(self.t.name, header_html)
         self.assertIn('powered by CentreDesk', header_html)
         self.assertIn('Krishna Admin', header_html)
-        for label in ('Overview', 'Admission', 'Attendance', 'Schedule', 'Batches', 'People', 'Fees &amp; payments', 'WhatsApp', 'ID Cards', 'Team &amp; access', 'Subscription', 'Settings', 'Activity log'):
+        for label in ('Overview', 'Admission', 'Attendance', 'Batches', 'People', 'Fees &amp; payments', 'WhatsApp', 'Team &amp; access', 'Subscription', 'Settings', 'Activity log'):
             self.assertIn(label, html)
+        grid_start = html.index('<div class="app-home-grid"')
+        grid_end = html.index('</div>\n{% endblock %}') if '</div>\n{% endblock %}' in html else html.index('</main>', grid_start)
+        grid_html = html[grid_start:grid_end]
+        for hidden_label in ('Enquiries', 'Schedule', 'ID Cards'):
+            self.assertNotIn(hidden_label, grid_html)
+            self.assertIn(hidden_label, header_html)
         add_res = self.client.get(reverse('add', kwargs={'slug': self.t.slug, 'kind': 'person'}))
         self.assertEqual(add_res.status_code, 200)
         add_html = add_res.content.decode('utf-8')

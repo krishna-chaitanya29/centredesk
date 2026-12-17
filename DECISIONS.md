@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-036 — Focused Home launcher with 3-line navbar overflow (accepted 2026-12-17)
+Removed Enquiries, Schedule, and ID Cards tiles from the `/i/<slug>/home/` app launcher (`templates/core/centre_home.html`) to keep the Home screen focused on primary daily workflows, while surfacing Schedule and ID Cards alongside Enquiries in the 3-line header overflow menus (`topbar-more-panel` and `standalone-account-panel` in `templates/base.html`) so all three remain one tap away.
+
 ## ADR-035 — Historic-mouldable Overview analytics dashboard (accepted 2026-12-17)
 Upgraded `/i/<slug>/overview/` (`dashboard` view and `templates/core/dashboard.html`) into a Today-first, historic-mouldable analytics cockpit supporting `today` (default), `7d`, `30d`, `month`, `3m`, `1y`, and `custom` date windows plus optional `batch` filtering. Prioritizes Today's live radial Attendance Gauge and Student vs. Staff breakdown (or area-filled Attendance Trend in historic views), followed by Batch Performance, Active Strength, and Admissions Funnel, with Fee Collections vs. Billed and Payment Method Mix placed last and gated behind `'finance' in request.permissions`.
 
