@@ -1,0 +1,7 @@
+<div class="empty">
+  <h3>{{ title }}</h3>
+  {% if message %}<p class="muted">{{ message }}</p>{% endif %}
+  {% if action_url and action_label %}
+    <a class="button{% if action_secondary %} secondary{% endif %}" href="{{ action_url }}">{{ action_label }}</a>
+  {% endif %}
+</div>

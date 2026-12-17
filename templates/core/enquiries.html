@@ -54,11 +54,8 @@
       </div>
     </article>
     {% empty %}
-    <div class="empty">
-      <h3>No enquiries recorded yet</h3>
-      <p>Capture your first walk-in or phone admission lead.</p>
-      <a class="button" href="{% url 'enquiry_create' tenant.slug %}">+ New enquiry</a>
-    </div>
+    {% url 'enquiry_create' tenant.slug as new_enq_url %}
+    {% include 'core/partials/empty_state.html' with title='No enquiries recorded yet' message='Capture your first walk-in or phone admission lead.' action_url=new_enq_url action_label='+ New enquiry' %}
     {% endfor %}
   </div>
 </section>

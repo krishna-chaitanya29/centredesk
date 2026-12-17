@@ -113,7 +113,7 @@
     <div class="batch-member-row">
       <div class="batch-member-main">
         {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ e.student.pk }}" form="batch-transfer-students-form" aria-label="Select {{ e.student.name }}">{% endif %}
-        <span class="photo-placeholder" aria-hidden="true">{{ e.student.name|first|upper }}</span>
+        {% include 'core/partials/person_avatar.html' with name=e.student.name has_photo=False %}
         <div>
           <a href="{% url 'person_detail' tenant.slug e.student.pk %}"><strong>{{ e.student.name }}</strong></a>
           <div class="fee-chip-row">
@@ -166,7 +166,7 @@
     <div class="batch-member-row">
       <div class="batch-member-main">
         {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ teacher.person.pk }}" form="batch-transfer-staff-form" aria-label="Select {{ teacher.person.name }}">{% endif %}
-        <span class="photo-placeholder" aria-hidden="true">{{ teacher.person.name|first|upper }}</span>
+        {% include 'core/partials/person_avatar.html' with name=teacher.person.name has_photo=False %}
         <div>
           <a href="{% url 'person_detail' tenant.slug teacher.person.pk %}"><strong>{{ teacher.person.name }}</strong></a>
           <div class="fee-chip-row">
@@ -189,7 +189,7 @@
     <div class="batch-member-row">
       <div class="batch-member-main">
         {% if 'records' in permissions and other_batches %}<input type="checkbox" name="transfer_ids" value="{{ s.person.pk }}" form="batch-transfer-staff-form" aria-label="Select {{ s.person.name }}">{% endif %}
-        <span class="photo-placeholder" aria-hidden="true">{{ s.person.name|first|upper }}</span>
+        {% include 'core/partials/person_avatar.html' with name=s.person.name has_photo=False %}
         <div>
           <a href="{% url 'person_detail' tenant.slug s.person.pk %}"><strong>{{ s.person.name }}</strong></a>
           <div class="fee-chip-row"><span class="fee-chip neutral">{{ s.person.code }}</span></div>
@@ -207,7 +207,7 @@
     {% for entry in fee_rows %}
     <div class="batch-member-row">
       <div class="batch-member-main">
-        <span class="photo-placeholder" aria-hidden="true">{{ entry.person.name|first|upper }}</span>
+        {% include 'core/partials/person_avatar.html' with name=entry.person.name has_photo=False %}
         <div>
           <a href="{% url 'student_fees' tenant.slug entry.person.pk %}"><strong>{{ entry.person.name }}</strong></a>
           <div class="fee-chip-row">

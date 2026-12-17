@@ -1,0 +1,1 @@
+{% if has_photo and photo_url %}<img class="student-result-photo" src="{{ photo_url }}" alt="" loading="lazy">{% else %}<span class="photo-placeholder" aria-hidden="true">{{ name|first|upper }}</span>{% endif %}

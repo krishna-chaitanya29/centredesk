@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-034 — Shared Django UI component partials (accepted 2026-12-17)
+Extracted repeated UI components (`person_avatar.html`, `empty_state.html`, `due_student_row.html`, `student_search_row.html`, `member_row.html`) into `templates/core/partials/` alongside `fees_modals.html`, so avatar, chip, due-row, search-row, and empty-state updates propagate across `fees`, `fees_collect`, `fees_due`, `fees_approvals`, `people`, `batch_detail`, and `enquiries` from one source of truth instead of page-by-page edits.
+
 ## ADR-033 — Bulk Excel (.xlsx) & CSV roster import with custom roll numbers and modernized People directory (accepted 2026-12-17)
 Added zero-dependency `.xlsx` and UTF-8 `.csv` parsing/generation (`core/spreadsheet.py`) so institutes can export from Google Sheets or Excel and bulk-import students, teachers, and staff from `/batches/`, `/batches/<slug>/`, or `/people/import/`. Rows support custom `roll_number`/`code` values for students, teachers, and staff (checked for institute-scoped uniqueness) alongside automatic sequential code generation when blank, optional `target_batch` fallback, and downloadable `.xlsx` + `.csv` sample templates. Modernized `/people/` (`templates/core/people.html`) with photo/initial avatars, colored role/code/status pills, and responsive action cards.
 

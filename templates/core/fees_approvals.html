@@ -64,11 +64,8 @@
 </section>
 {% else %}
 <section class="panel spaced">
-  <div class="empty">
-    <h3>All caught up</h3>
-    <p>0 offline entries are waiting for owner approval right now.</p>
-    <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Back to Fees &amp; payments</a>
-  </div>
+  {% url 'fees' tenant.slug as fees_url %}
+  {% include 'core/partials/empty_state.html' with title='All caught up' message='0 offline entries are waiting for owner approval right now.' action_url=fees_url action_label='← Back to Fees & payments' action_secondary=True %}
 </section>
 {% endif %}
 {% endblock %}

@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Shared UI component partials — 2026-12-17
+
+- [x] Extract `person_avatar.html`, `empty_state.html`, `due_student_row.html`, `student_search_row.html`, and `member_row.html` into `templates/core/partials/`.
+- [x] Wire shared partials into `fees.html`, `fees_collect.html`, `fees_due.html`, `fees_approvals.html`, `people.html`, `batch_detail.html`, and `enquiries.html`.
+
 ## Bulk Excel/CSV import & modernized People directory — 2026-12-17
 
 - [x] Add stdlib `.xlsx` + `.csv` reader/writer (`core/spreadsheet.py`) supporting Google Sheets / Excel exports.

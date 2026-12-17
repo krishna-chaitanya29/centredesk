@@ -1,0 +1,21 @@
+<div class="batch-member-row">
+  <div class="batch-member-main">
+    {% if checkbox_name and checkbox_value %}
+      <input type="checkbox" name="{{ checkbox_name }}" value="{{ checkbox_value }}"{% if checkbox_form %} form="{{ checkbox_form }}"{% endif %} aria-label="Select {{ name }}">
+    {% endif %}
+    {% include 'core/partials/person_avatar.html' with name=name has_photo=has_photo photo_url=photo_url %}
+    <div>
+      <a href="{{ profile_url }}"><strong>{{ name }}</strong></a>
+      <div class="fee-chip-row">
+        {% if code %}<span class="fee-chip info">{{ code }}</span>{% endif %}
+        {% if role_label %}<span class="fee-chip {{ role_tone|default:'neutral' }}">{{ role_label }}</span>{% endif %}
+        {% if status_label %}<span class="fee-chip {{ status_tone|default:'neutral' }}">{{ status_label }}</span>{% endif %}
+        {% if phone %}<span class="fee-chip neutral">{{ phone }}</span>{% endif %}
+      </div>
+      {% if meta_line %}<small class="muted" style="display:block;margin-top:4px;">{{ meta_line }}</small>{% endif %}
+    </div>
+  </div>
+  {% if badge_label %}
+    <span class="badge {{ badge_tone|default:'neutral' }}">{{ badge_label }}</span>
+  {% endif %}
+</div>

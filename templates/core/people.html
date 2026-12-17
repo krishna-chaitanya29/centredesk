@@ -52,11 +52,8 @@
         {% for p in rows %}
         <div class="batch-member-row">
           <div class="batch-member-main">
-            {% if p.has_photo %}
-              <img class="student-result-photo" src="{% url 'attendance_person_photo' tenant.slug p.pk %}" alt="" loading="lazy">
-            {% else %}
-              <span class="photo-placeholder" aria-hidden="true">{{ p.name|first|upper }}</span>
-            {% endif %}
+            {% url 'attendance_person_photo' tenant.slug p.pk as photo_url %}
+            {% include 'core/partials/person_avatar.html' with name=p.name has_photo=p.has_photo photo_url=photo_url %}
             <div>
               <a href="{% url 'person_detail' tenant.slug p.pk %}"><strong>{{ p.name }}</strong></a>
               <div class="fee-chip-row">
@@ -83,11 +80,8 @@
           </div>
         </div>
         {% empty %}
-        <div class="empty">
-          <h3>No matching people</h3>
-          <p>Try clearing your filters or add a new student, teacher, or staff member.</p>
-          {% if 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add student</a>{% endif %}
-        </div>
+        {% url 'add' tenant.slug 'person' as add_person_url %}
+        {% include 'core/partials/empty_state.html' with title='No matching people' message='Try clearing your filters or add a new student, teacher, or staff member.' action_url=add_person_url action_label='+ Add student' %}
         {% endfor %}
       </div>
 
