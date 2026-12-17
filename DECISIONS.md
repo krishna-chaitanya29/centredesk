@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-039 — 14-day free trial, annual custom pricing & anti-clone security hardening (accepted 2026-12-17)
+Updated `OfficialSiteConfig` (`core/models.py` + migration `0033`) and `templates/core/landing.html` to offer a 14-day free trial and annual (year-wise) custom subscriptions negotiated with the team based on student strength and usability, displaying direct contact details (`kc.koti85131@gmail.com` and `+91 8309291184`). Added `SecurityHeadersMiddleware` (`core/middleware.py`) enforcing `Content-Security-Policy` (`frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`), `Permissions-Policy`, `X-Robots-Tag: noindex, nofollow, noarchive` and `Cache-Control: no-store, private` on private/authenticated routes, `/robots.txt`, and IP-based signup throttling (5 attempts/hour).
+
 ## ADR-038 — Reports & Data Exports Hub (accepted 2026-12-17)
 Redesigned `/i/<slug>/reports/` (`reports_view` and `templates/core/reports.html`) from a single-table monthly summary into a full Reports & Data Exports Hub with optional `batch` filtering, 4 monthly KPIs (Collected, Billed & Pending, Collection Rate, Attendance Rate), Collections by Method progress bars, Invoice Status breakdown, Batch Performance table, and 6 one-click CSV + Excel (`.xlsx` via `build_xlsx_bytes`) dataset downloads: Monthly Summary, Attendance Register, Fee Invoices & Dues, Payments & Receipts, Students & Staff Directory, Batches Summary, and Enquiries & Leads.
 

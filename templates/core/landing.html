@@ -167,6 +167,7 @@
     <span class="badge success">{{ site.hero_badge }}</span>
     <h2>{{ site.offer_title }}</h2>
     <p class="muted">{{ site.offer_subtitle }}</p>
+    <p class="muted" style="margin-top:8px;">Questions or annual plan quote? Call/WhatsApp <a href="tel:+{{ contact_phone_digits }}"><strong>{{ contact_phone }}</strong></a> or email <a href="mailto:{{ contact_email }}"><strong>{{ contact_email }}</strong></a>.</p>
   </div>
   <div class="actions">
     <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
@@ -174,25 +175,51 @@
   </div>
 </section>
 
-{% if site.show_faq_section %}
 {% if site.show_pricing_section %}
 <section class="spaced" id="pricing" aria-labelledby="pricing-heading">
-  <h2 id="pricing-heading">Simple, transparent INR pricing</h2>
-  <p class="muted">Start with {{ site.free_trial_days }} days completely free—no credit card required. Upgrade only when your centre is ready.</p>
-  <div class="card-grid spaced">
-    {% for key, plan in plans.items %}
-    {% if plan.is_active %}
-    <article class="panel subscription-plan {% if plan.is_featured %}featured{% endif %}">
-      <h3>{{ plan.label }}</h3>
-      <p class="landing-price"><strong>₹{{ plan.price_inr }}</strong><small class="muted"> / month · ₹{{ plan.annual_inr }}/yr</small></p>
-      <p class="muted">{{ plan.summary }}</p>
-      <a class="button {% if not plan.is_featured %}secondary{% endif %} full" href="{% url 'signup' %}">Start {{ site.free_trial_days }}-day free trial</a>
+  <h2 id="pricing-heading">Annual (year-wise) subscription</h2>
+  <p class="muted">Start with a <strong>{{ site.free_trial_days }}-day free trial</strong>—no credit card required. After your trial, our team tailors an annual plan to your institute’s student strength and usability.</p>
+  <div class="dashboard-grid spaced">
+    <article class="panel subscription-plan featured">
+      <div class="fee-chip-row" style="margin-bottom:10px;">
+        <span class="fee-chip info">Year-wise billing</span>
+        <span class="fee-chip success">{{ site.free_trial_days }}-day free trial included</span>
+      </div>
+      <h3>Custom Annual Plan</h3>
+      <p class="landing-price"><strong>Negotiated with our team</strong><small class="muted"> · priced by student strength &amp; usability</small></p>
+      <p class="muted">Pay once a year with full access to Attendance, Batches, Selected-Month Fees, 0%-fee UPI QR, Parent Portal, WhatsApp reminders, and Excel/CSV Reports.</p>
+      <div class="actions spaced">
+        <a class="button" href="{% url 'signup' %}">Start {{ site.free_trial_days }}-day free trial</a>
+        <a class="button secondary" href="mailto:{{ contact_email }}?subject=CentreDesk%20Annual%20Subscription%20Quote">Request quote</a>
+      </div>
     </article>
-    {% endif %}
-    {% endfor %}
+
+    <article class="panel subscription-plan">
+      <div class="fee-chip-row" style="margin-bottom:10px;">
+        <span class="fee-chip info">Direct team support</span>
+      </div>
+      <h3>Talk to our team for pricing</h3>
+      <p class="muted">Share your active student count and required modules—we’ll lock in a fair annual rate for your centre.</p>
+      <dl class="details" style="margin:14px 0;">
+        <div>
+          <dt>Email</dt>
+          <dd><a href="mailto:{{ contact_email }}"><strong>{{ contact_email }}</strong></a></dd>
+        </div>
+        <div>
+          <dt>Phone / WhatsApp</dt>
+          <dd><a href="tel:+{{ contact_phone_digits }}"><strong>{{ contact_phone }}</strong></a></dd>
+        </div>
+      </dl>
+      <div class="actions">
+        <a class="button wa-btn-green" href="https://wa.me/{{ contact_phone_digits }}?text=Hi%2C%20I%20would%20like%20to%20discuss%20an%20annual%20CentreDesk%20plan." target="_blank" rel="noopener noreferrer">WhatsApp us</a>
+        <a class="button secondary" href="tel:+{{ contact_phone_digits }}">Call {{ contact_phone }}</a>
+      </div>
+    </article>
   </div>
 </section>
 {% endif %}
+
+{% if site.show_faq_section %}
 
 <section class="spaced" aria-labelledby="faq-heading">
   <h2 id="faq-heading">Frequently asked questions</h2>

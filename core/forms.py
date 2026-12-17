@@ -729,6 +729,7 @@ class OfficialSiteConfigForm(forms.ModelForm):
             'primary_cta_label', 'secondary_cta_label', 'demo_video_url',
             'free_trial_days', 'offer_title', 'offer_subtitle',
             'show_demo_section', 'show_pricing_section', 'show_faq_section',
+            'contact_email', 'contact_phone',
             'checkout_upi_id', 'checkout_payee_name',
         ]
         widgets = {

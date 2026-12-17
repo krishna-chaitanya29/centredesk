@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Landing page 14-day trial, annual custom pricing & security hardening — 2026-12-17
+
+- [x] Switch `OfficialSiteConfig` defaults and existing DB row via migration `0033` to 14-day free trial + `kc.koti85131@gmail.com` / `+91 8309291184`.
+- [x] Update `templates/core/landing.html` to present Annual (year-wise) custom plans negotiated by the team by student strength & usability, with direct email, phone, and WhatsApp links.
+- [x] Add `SecurityHeadersMiddleware` (`core/middleware.py`), `/robots.txt`, and signup IP throttling (`core/views.py`); verify with `136` tests (`OK (skipped=2)` on SQLite).
+
 ## Reports & Data Exports Hub — 2026-12-17
 
 - [x] Upgrade `reports_view` (`core/views.py`) with optional `batch` filtering, `collection_pct`, `waived_total`, `method_breakdown`, `status_breakdown`, and per-batch `billed`/`pending`.

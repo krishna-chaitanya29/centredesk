@@ -1252,7 +1252,9 @@ class AppTests(TestCase):
         self.client.logout()
         landing = self.client.get(reverse('home'))
         self.assertEqual(landing.status_code, 200)
-        self.assertContains(landing, 'First 3 months free')
+        self.assertContains(landing, '14-day free trial')
+        self.assertContains(landing, 'kc.koti85131@gmail.com')
+        self.assertContains(landing, '+91 8309291184')
         self.assertContains(landing, 'id="demo-cinema"')
         reg = self.client.post(reverse('signup'), {
             'username': 'myacademy_owner',
@@ -1270,7 +1272,7 @@ class AppTests(TestCase):
         self.assertEqual(inst.contact_phone, '+91 98765 43210')
         self.assertEqual(inst.address, '12 MG Road, Hyderabad')
         sub = inst.subscription
-        self.assertEqual(sub.valid_until, self.today + timedelta(days=90))
+        self.assertEqual(sub.valid_until, self.today + timedelta(days=14))
         self.assertIn('Auto-granted', sub.offered_note)
         # Authenticated single-institute user on / auto-redirects to their centre home
         ws = self.client.get(reverse('home'))
@@ -1279,7 +1281,7 @@ class AppTests(TestCase):
         su = User.objects.create_superuser('super_landing', 'su@example.com', 'SuperPass!2026')
         self.client.force_login(su)
         plat = self.client.get(reverse('platform'))
-        self.assertContains(plat, 'Auto-granted by system: First 3 months free')
+        self.assertContains(plat, 'Auto-granted by system: First 14 days free')
         self.assertContains(plat, 'Rahul Verma')
         self.assertContains(plat, '+91 98765 43210')
         # Superadmin creates global alert and targeted alert
@@ -1513,8 +1515,8 @@ class QaAuditRegressionTests(TestCase):
         # 1. Landing & subscription INR pricing
         self.client.logout()
         landing = self.client.get(reverse('home'))
-        self.assertContains(landing, '₹499')
-        self.assertContains(landing, '₹999')
+        self.assertContains(landing, 'Custom Annual Plan')
+        self.assertContains(landing, 'Annual (year-wise) subscription')
         self.client.force_login(self.owner)
         sub_res = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
         self.assertContains(sub_res, '₹499/mo')
@@ -1676,8 +1678,12 @@ class QaAuditRegressionTests(TestCase):
         self.assertRedirects(upd, reverse('platform_pricing'))
         self.client.logout()
         landing = self.client.get(reverse('home'))
-        self.assertContains(landing, 'Starter Plus')
-        self.assertContains(landing, '₹599')
+        self.assertContains(landing, 'Custom Annual Plan')
+        self.assertContains(landing, 'kc.koti85131@gmail.com')
+        self.client.force_login(self.owner)
+        sub_page = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
+        self.assertContains(sub_page, 'Starter Plus')
+        self.assertContains(sub_page, '₹599')
         self.client.force_login(self.owner)
         sub_page = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
         self.assertContains(sub_page, '150 active students')
@@ -2461,3 +2467,26 @@ class ReviewFixesRegressionTests(TestCase):
         Membership.objects.create(institute=self.t, user=teacher_u, role='teacher')
         self.client.force_login(teacher_u)
         self.assertEqual(self.client.get(rep_url, {'export': 'attendance', 'format': 'csv'}).status_code, 403)
+
+    def test_landing_14day_trial_annual_pricing_and_security_headers(self):
+        self.client.logout()
+        res = self.client.get(reverse('home'))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, '14-day free trial')
+        self.assertContains(res, 'Annual (year-wise) subscription')
+        self.assertContains(res, 'kc.koti85131@gmail.com')
+        self.assertContains(res, '+91 8309291184')
+        self.assertIn("frame-ancestors 'none'", res['Content-Security-Policy'])
+        self.assertIn('camera=(self)', res['Permissions-Policy'])
+        self.assertEqual(res['X-Frame-Options'], 'DENY')
+
+        robots = self.client.get(reverse('robots_txt'))
+        self.assertEqual(robots.status_code, 200)
+        self.assertContains(robots, 'Disallow: /i/')
+        self.assertContains(robots, 'Disallow: /platform/')
+
+        self.client.force_login(self.owner)
+        priv = self.client.get(reverse('centre_home', kwargs={'slug': self.t.slug}))
+        self.assertEqual(priv.status_code, 200)
+        self.assertIn('noindex', priv['X-Robots-Tag'])
+        self.assertIn('no-store', priv['Cache-Control'])

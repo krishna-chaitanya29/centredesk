@@ -156,8 +156,8 @@ def policy_page(request, page):
         'title': title,
         'page_key': page,
         'paragraphs': paragraphs,
-        'support_email': saved.contact_email if saved else os.getenv('SUPPORT_EMAIL', 'support@centredesk.in'),
-        'support_phone': saved.contact_phone if saved else os.getenv('SUPPORT_PHONE', '+91 90000 00000'),
+        'support_email': saved.contact_email if saved else os.getenv('SUPPORT_EMAIL', 'kc.koti85131@gmail.com'),
+        'support_phone': saved.contact_phone if saved else os.getenv('SUPPORT_PHONE', '+91 8309291184'),
         'business_address': saved.contact_address if saved else os.getenv('BUSINESS_ADDRESS', 'Hyderabad, Telangana, India'),
     })
 
@@ -180,8 +180,8 @@ def platform_page_edit(request, page):
     initial = {
         'title': saved.title if saved else default_title,
         'body': saved.body if saved else '\n\n'.join(default_paragraphs),
-        'contact_email': saved.contact_email if saved else os.getenv('SUPPORT_EMAIL', 'support@centredesk.in'),
-        'contact_phone': saved.contact_phone if saved else os.getenv('SUPPORT_PHONE', '+91 90000 00000'),
+        'contact_email': saved.contact_email if saved else os.getenv('SUPPORT_EMAIL', 'kc.koti85131@gmail.com'),
+        'contact_phone': saved.contact_phone if saved else os.getenv('SUPPORT_PHONE', '+91 8309291184'),
         'contact_address': saved.contact_address if saved else os.getenv('BUSINESS_ADDRESS', 'Hyderabad, Telangana, India'),
     }
     form = PlatformPageForm(request.POST or None, initial=initial, is_contact=page == 'contact')
@@ -312,10 +312,34 @@ def platform_pricing(request):
         'active_plans_count': active_plans_count,
     })
 
+def robots_txt(request):
+    lines = [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /i/',
+        'Disallow: /platform/',
+        'Disallow: /accounts/',
+        'Disallow: /pay/',
+        'Disallow: /signup/',
+        'Disallow: /admin/',
+    ]
+    return HttpResponse('\n'.join(lines) + '\n', content_type='text/plain; charset=utf-8')
+
+
 def home(request):
     if not request.user.is_authenticated:
         site = OfficialSiteConfig.get_solo()
-        return render(request, 'core/landing.html', {'title': 'Institute Operations, Attendance & Fees', 'site': site, 'plans': Subscription.get_plan_details()})
+        contact_email = (site.contact_email or os.getenv('SUPPORT_EMAIL', 'kc.koti85131@gmail.com')).strip()
+        contact_phone = (site.contact_phone or os.getenv('SUPPORT_PHONE', '+91 8309291184')).strip()
+        contact_phone_digits = re.sub(r'\D', '', contact_phone)
+        return render(request, 'core/landing.html', {
+            'title': 'Institute Operations, Attendance & Fees',
+            'site': site,
+            'plans': Subscription.get_plan_details(),
+            'contact_email': contact_email,
+            'contact_phone': contact_phone,
+            'contact_phone_digits': contact_phone_digits,
+        })
     memberships = list(Membership.objects.filter(user=request.user).select_related('institute'))
     if not request.user.is_superuser and len(memberships) == 1:
         return redirect('centre_home', slug=memberships[0].institute.slug)
@@ -530,9 +554,14 @@ def platform_institute_detail(request, pk):
 
 def signup(request):
     site = OfficialSiteConfig.get_solo()
-    days = site.free_trial_days or 90
+    days = site.free_trial_days or 14
+    if request.method == 'POST':
+        signup_key = f'signup:{_client_ip(request)}'
+        if cache.get(signup_key, 0) >= 5:
+            return HttpResponse('Too many signup attempts. Please try again later.', status=429)
     form = (InstituteForm if request.user.is_authenticated else SignupForm)(request.POST or None)
     if request.method == 'POST' and form.is_valid():
+        cache.set(signup_key, cache.get(signup_key, 0) + 1, 3600)
         with transaction.atomic():
             user = request.user if request.user.is_authenticated else form.save()
             tenant = Institute.objects.create(
