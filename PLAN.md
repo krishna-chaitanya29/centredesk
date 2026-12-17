@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Global SaaS UI modernization pass — 2026-12-17
+
+- [x] Upgrade global button, input, filter bar, table, card, and 3-line dropdown styles in `static/app.css` (with light/dark mode parity and `prefers-reduced-motion` support).
+- [x] Modernize legacy `registration/password_*.html` and `500.html` templates to `.auth-card` / `.fee-chip` layouts and upgrade table row action links in `schedule.html` and `attendance_history.html` to `.button.secondary.sm`.
+- [x] Hide Enquiries, Schedule, and ID Cards from `/home/` while keeping them in the 3-line navbar (`centre_home.html`, `base.html`).
+
 ## Historic-mouldable Overview analytics dashboard — 2026-12-17
 
 - [x] Add `Today`, `7D`, `30D`, `This month`, `3M`, `1Y`, and `Custom` date range + `Batch` filtering with period-over-period deltas in `core/views.py`.

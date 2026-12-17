@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-037 — Global SaaS UI modernization pass (accepted 2026-12-17)
+Applied a cohesive visual upgrade across `static/app.css` and legacy templates: tactile button states (`.button`, `.button.secondary`, `.button.sm`, pill `.text-button`), elevated `.filters` toolbars, rounded `.table-wrap` headers, dashed-gradient `.activity-prompt` cards, polished 3-line dropdown panels, high-contrast dark-mode `<select>` options, and modernized `.auth-card` layouts for all `registration/password_*.html` and `500.html` pages as well as `.button.secondary.sm` row actions in `schedule.html` and `attendance_history.html`.
+
 ## ADR-036 — Focused Home launcher with 3-line navbar overflow (accepted 2026-12-17)
 Removed Enquiries, Schedule, and ID Cards tiles from the `/i/<slug>/home/` app launcher (`templates/core/centre_home.html`) to keep the Home screen focused on primary daily workflows, while surfacing Schedule and ID Cards alongside Enquiries in the 3-line header overflow menus (`topbar-more-panel` and `standalone-account-panel` in `templates/base.html`) so all three remain one tap away.
 

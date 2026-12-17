@@ -4669,3 +4669,148 @@ select:not([multiple])::picker-icon {
 @media (max-width: 520px) {
   .att-split-bars { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Global UI Modernization Pass (Buttons, Inputs, Tables, Cards, Dark Mode)
+   ========================================================================== */
+.button {
+  transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  letter-spacing: -0.01em;
+}
+.button:focus-visible,
+.text-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.button:not(.secondary):not(.danger) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 3px 10px rgba(37, 85, 223, 0.18);
+}
+.button:not(.secondary):not(.danger):hover {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 20px rgba(37, 85, 223, 0.24);
+  transform: translateY(-1px);
+}
+.button:not(.secondary):not(.danger):active,
+.button.secondary:active {
+  transform: translateY(0) scale(0.985);
+}
+.button.secondary {
+  box-shadow: var(--shadow-sm);
+}
+.button.secondary:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+html[data-theme="dark"] .button.secondary:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--ink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+.button.sm {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  border-radius: 8px;
+}
+.text-button {
+  border-radius: 8px;
+  padding: 7px 12px;
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.text-button:hover {
+  background: var(--surface-subtle);
+  text-decoration: none;
+}
+.text-button.danger:hover {
+  background: var(--danger-bg);
+}
+
+/* Modern standalone filter toolbars */
+main > .filters,
+.filters:not(.attendance-filters) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Crisp form inputs, checkboxes & dark mode select options */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--teal);
+}
+html[data-theme="dark"] select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+/* Elevated table containers */
+.table-wrap {
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.panel > .table-wrap {
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+.table-wrap thead th {
+  background: var(--surface-subtle);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--table-heading-ink);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Interactive cards & on-demand prompts */
+.batch-card,
+a.compact-record,
+.app-tile {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.18s ease;
+}
+.batch-card:hover,
+a.compact-record:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: var(--border-strong);
+}
+.activity-prompt {
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-subtle) 100%);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  padding: 22px 24px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Topbar 3-line dropdown polish */
+.topbar-more-panel,
+.standalone-account-panel {
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+}
+.topbar-more-panel a,
+.standalone-account-panel a,
+.standalone-account-panel button {
+  border-radius: 8px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .batch-card,
+  a.compact-record,
+  .app-tile {
+    transition: none;
+  }
+  .button:hover,
+  .batch-card:hover,
+  a.compact-record:hover {
+    transform: none;
+  }
+}
