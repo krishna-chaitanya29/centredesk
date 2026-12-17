@@ -8,8 +8,8 @@
     <p class="muted">{{ start_date|date:'d M Y' }} – {{ end_date|date:'d M Y' }} ({{ span_days }} day{{ span_days|pluralize }}){% if selected_batch %} · {{ selected_batch.name }}{% endif %}</p>
   </div>
   <div class="actions">
-    {% if 'attendance' in permissions %}<a class="button secondary" href="{% url 'attendance' tenant.slug %}">Take attendance</a>{% endif %}
-    {% if 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}
+    {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}">Take attendance</a>{% endif %}
+    {% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}
   </div>
 </div>
 
@@ -44,24 +44,8 @@
   </form>
 </section>
 
-{% if 'finance' in permissions %}
 <div class="stats spaced">
-  <article class="stat accent">
-    <span>Collected ({{ range_label }})</span>
-    <strong><em>₹</em>{{ collected_in_range_display }}</strong>
-    <small>
-      Cash ₹{{ cash_in_range_display }} · Online ₹{{ online_in_range_display }}
-      {% if collected_delta_pct is not None %}
-        <span class="analytics-delta {% if collected_delta_pct >= 0 %}up{% else %}down{% endif %}">{% if collected_delta_pct >= 0 %}+{% endif %}{{ collected_delta_pct }}% vs prior</span>
-      {% endif %}
-    </small>
-  </article>
-  <article class="stat">
-    <span>Outstanding fees</span>
-    <strong><em>₹</em>{{ outstanding_display }}</strong>
-    <small>{% if overdue_count %}{{ overdue_count }} overdue bill{{ overdue_count|pluralize }} · {% endif %}{{ collection_rate }}% collected in period</small>
-  </article>
-  <article class="stat {% if attendance_percent == 0 and marked == 0 %}warning{% endif %}">
+  <article class="stat {% if attendance_percent == 0 and marked == 0 %}warning{% else %}accent{% endif %}">
     <span>Attendance ({{ range_label }})</span>
     <strong>{{ attendance_percent }}<em>%</em></strong>
     <small>
@@ -76,58 +60,42 @@
     <strong>{{ students }} <em style="font-size:0.85rem;">students</em></strong>
     <small>{{ staff }} staff · +{{ new_admissions }} joined · {{ batches_count }} batch{{ batches_count|pluralize:"es" }}</small>
   </article>
-</div>
-{% else %}
-<div class="stats spaced">
-  <article class="stat"><span>Active students</span><strong>{{ students }}</strong><small>+{{ new_admissions }} joined in period</small></article>
+  {% if 'finance' in permissions %}
+  <article class="stat">
+    <span>Collected ({{ range_label }})</span>
+    <strong><em>₹</em>{{ collected_in_range_display }}</strong>
+    <small>
+      Cash ₹{{ cash_in_range_display }} · Online ₹{{ online_in_range_display }}
+      {% if collected_delta_pct is not None %}
+        <span class="analytics-delta {% if collected_delta_pct >= 0 %}up{% else %}down{% endif %}">{% if collected_delta_pct >= 0 %}+{% endif %}{{ collected_delta_pct }}% vs prior</span>
+      {% endif %}
+    </small>
+  </article>
+  <article class="stat">
+    <span>Outstanding fees</span>
+    <strong><em>₹</em>{{ outstanding_display }}</strong>
+    <small>{% if overdue_count %}{{ overdue_count }} overdue bill{{ overdue_count|pluralize }} · {% endif %}{{ collection_rate }}% collected in period</small>
+  </article>
+  {% else %}
   <article class="stat"><span>Team members</span><strong>{{ staff }}</strong><small>Teaching &amp; support staff</small></article>
   <article class="stat"><span>Active batches</span><strong>{{ batches_count }}</strong><small>Running courses</small></article>
-  <article class="stat {% if attendance_percent == 0 and marked == 0 %}warning{% else %}accent{% endif %}"><span>Attendance ({{ range_label }})</span><strong>{{ attendance_percent }}<em>%</em></strong><small>{{ present }} present or late / {{ marked }} marked</small></article>
+  {% endif %}
 </div>
-{% endif %}
 
 <div class="analytics-grid spaced">
-  {% if 'finance' in permissions %}
   <section class="panel analytics-chart-card analytics-wide">
     <div class="panel-heading">
       <div>
-        <h2>Collections vs. billed trend</h2>
-        <p class="muted">Confirmed payments vs. due bills across {{ range_label|lower }}</p>
-      </div>
-      <div class="analytics-legend">
-        <span><i style="background:#10b981;"></i>Collected (₹{{ collected_in_range_display }})</span>
-        <span><i style="background:#6366f1;"></i>Billed (₹{{ billed_in_range_display }})</span>
-      </div>
-    </div>
-    <div class="analytics-chart-wrap" id="chart-fee-trend"></div>
-  </section>
-
-  <section class="panel analytics-chart-card">
-    <div class="panel-heading">
-      <div>
-        <h2>Payment method mix</h2>
-        <p class="muted">Share of confirmed receipts in period</p>
-      </div>
-      <a class="subtle-link" href="{% url 'fees' tenant.slug %}">Fees hub →</a>
-    </div>
-    <div class="analytics-chart-wrap" id="chart-payment-mix"></div>
-  </section>
-  {% endif %}
-
-  <section class="panel analytics-chart-card {% if 'finance' not in permissions %}analytics-wide{% endif %}">
-    <div class="panel-heading">
-      <div>
         <h2>Attendance trend</h2>
-        <p class="muted">Students ({{ student_att_pct }}%) vs. staff ({{ staff_att_pct }}%)</p>
+        <p class="muted">Students ({{ student_att_pct }}%) vs. staff ({{ staff_att_pct }}%) · {{ present }} present/late of {{ marked }} marked</p>
       </div>
-      <a class="subtle-link" href="{% url 'attendance_history' tenant.slug %}">Full history →</a>
+      <div class="actions">
+        <span class="fee-chip success">{{ present }} present</span>
+        <span class="fee-chip danger">{{ absent_count }} absent</span>
+        <a class="subtle-link" href="{% url 'attendance_history' tenant.slug %}">Full history →</a>
+      </div>
     </div>
     <div class="analytics-chart-wrap" id="chart-att-trend"></div>
-    <div class="fee-chip-row" style="margin-top:10px;">
-      <span class="fee-chip success">{{ present }} present/late</span>
-      <span class="fee-chip danger">{{ absent_count }} absent</span>
-      <span class="fee-chip neutral">{{ excused_count }} leave</span>
-    </div>
   </section>
 
   <section class="panel analytics-chart-card">
@@ -186,6 +154,33 @@
       </div>
       {% endfor %}
     </div>
+  </section>
+  {% endif %}
+
+  {% if 'finance' in permissions %}
+  <section class="panel analytics-chart-card analytics-wide">
+    <div class="panel-heading">
+      <div>
+        <h2>Collections vs. billed trend</h2>
+        <p class="muted">Confirmed payments vs. due bills across {{ range_label|lower }}</p>
+      </div>
+      <div class="analytics-legend">
+        <span><i style="background:#10b981;"></i>Collected (₹{{ collected_in_range_display }})</span>
+        <span><i style="background:#6366f1;"></i>Billed (₹{{ billed_in_range_display }})</span>
+      </div>
+    </div>
+    <div class="analytics-chart-wrap" id="chart-fee-trend"></div>
+  </section>
+
+  <section class="panel analytics-chart-card">
+    <div class="panel-heading">
+      <div>
+        <h2>Payment method mix</h2>
+        <p class="muted">Share of confirmed receipts in period</p>
+      </div>
+      <a class="subtle-link" href="{% url 'fees' tenant.slug %}">Fees hub →</a>
+    </div>
+    <div class="analytics-chart-wrap" id="chart-payment-mix"></div>
   </section>
   {% endif %}
 </div>
