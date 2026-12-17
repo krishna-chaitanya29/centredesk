@@ -3,9 +3,11 @@
 
 <div class="page-heading dashboard-hero">
   <div>
-    <span class="dashboard-eyebrow">Analytics &amp; operations · {{ range_label }}</span>
+    <span class="dashboard-eyebrow">
+      {% if is_today %}<span class="live-pulse-dot" aria-hidden="true"></span> Today’s live pulse{% else %}Historic analytics · {{ range_label }}{% endif %}
+    </span>
     <h1>{{ tenant.name }}</h1>
-    <p class="muted">{{ start_date|date:'d M Y' }} – {{ end_date|date:'d M Y' }} ({{ span_days }} day{{ span_days|pluralize }}){% if selected_batch %} · {{ selected_batch.name }}{% endif %}</p>
+    <p class="muted">{% if is_today %}{{ today|date:'l, d F Y' }}{% else %}{{ start_date|date:'d M Y' }} – {{ end_date|date:'d M Y' }} ({{ span_days }} days){% endif %}{% if selected_batch %} · {{ selected_batch.name }}{% endif %}</p>
   </div>
   <div class="actions">
     {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}">Take attendance</a>{% endif %}
@@ -49,7 +51,11 @@
     <span>Attendance ({{ range_label }})</span>
     <strong>{{ attendance_percent }}<em>%</em></strong>
     <small>
-      Students {{ student_att_pct }}% · Staff {{ staff_att_pct }}%
+      {% if is_today %}
+        {{ present }} present · {{ unmarked }} unmarked
+      {% else %}
+        Students {{ student_att_pct }}% · Staff {{ staff_att_pct }}%
+      {% endif %}
       {% if attendance_delta_pct is not None %}
         <span class="analytics-delta {% if attendance_delta_pct >= 0 %}up{% else %}down{% endif %}">{% if attendance_delta_pct >= 0 %}+{% endif %}{{ attendance_delta_pct }}%</span>
       {% endif %}
@@ -58,7 +64,7 @@
   <article class="stat">
     <span>Active strength</span>
     <strong>{{ students }} <em style="font-size:0.85rem;">students</em></strong>
-    <small>{{ staff }} staff · +{{ new_admissions }} joined · {{ batches_count }} batch{{ batches_count|pluralize:"es" }}</small>
+    <small>{{ staff }} staff · {{ batches_count }} active batch{{ batches_count|pluralize:"es" }}{% if new_admissions %} · +{{ new_admissions }} joined{% endif %}</small>
   </article>
   {% if 'finance' in permissions %}
   <article class="stat">
@@ -74,7 +80,7 @@
   <article class="stat">
     <span>Outstanding fees</span>
     <strong><em>₹</em>{{ outstanding_display }}</strong>
-    <small>{% if overdue_count %}{{ overdue_count }} overdue bill{{ overdue_count|pluralize }} · {% endif %}{{ collection_rate }}% collected in period</small>
+    <small>{% if overdue_count %}{{ overdue_count }} overdue bill{{ overdue_count|pluralize }} · {% endif %}{{ collection_rate }}% collected</small>
   </article>
   {% else %}
   <article class="stat"><span>Team members</span><strong>{{ staff }}</strong><small>Teaching &amp; support staff</small></article>
@@ -83,6 +89,38 @@
 </div>
 
 <div class="analytics-grid spaced">
+  {% if is_today %}
+  <section class="panel analytics-chart-card analytics-wide">
+    <div class="panel-heading">
+      <div>
+        <h2>Today’s attendance pulse</h2>
+        <p class="muted">{{ today|date:'l, d M Y' }} · {{ marked }} marked out of {{ students|add:staff }} active members</p>
+      </div>
+      <div class="actions">
+        {% if 'attendance' in permissions %}<a class="button secondary" href="{% url 'attendance' tenant.slug %}">{% if unmarked %}Mark {{ unmarked }} remaining →{% else %}Review roll call →{% endif %}</a>{% endif %}
+      </div>
+    </div>
+    <div class="att-gauge-layout">
+      <div class="att-gauge-ring-wrap" id="chart-att-gauge"></div>
+      <div class="att-breakdown-grid">
+        <div class="att-stat-box present"><span>Present</span><strong>{{ present }}</strong></div>
+        <div class="att-stat-box absent"><span>Absent</span><strong>{{ absent_count }}</strong></div>
+        <div class="att-stat-box late"><span>Late</span><strong>{{ late_count }}</strong></div>
+        <div class="att-stat-box unmarked"><span>Unmarked</span><strong>{{ unmarked }}</strong></div>
+        <div class="att-split-bars">
+          <div>
+            <div class="batch-health-meta"><span>Students attendance</span><strong>{{ student_att_pct }}%</strong></div>
+            <div class="progress-track"><span style="width:{{ student_att_pct }}%;background:#10b981;"></span></div>
+          </div>
+          <div>
+            <div class="batch-health-meta"><span>Teachers &amp; staff attendance</span><strong>{{ staff_att_pct }}%</strong></div>
+            <div class="progress-track"><span style="width:{{ staff_att_pct }}%;background:#6366f1;"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  {% else %}
   <section class="panel analytics-chart-card analytics-wide">
     <div class="panel-heading">
       <div>
@@ -97,6 +135,7 @@
     </div>
     <div class="analytics-chart-wrap" id="chart-att-trend"></div>
   </section>
+  {% endif %}
 
   <section class="panel analytics-chart-card">
     <div class="panel-heading">

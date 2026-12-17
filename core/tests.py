@@ -2414,6 +2414,9 @@ class ReviewFixesRegressionTests(TestCase):
     def test_overview_historic_analytics_ranges_and_batch_filter(self):
         b = Batch.objects.create(institute=self.t, name='Analytics Batch', course='Math')
         self.client.force_login(self.owner)
+        default_res = self.client.get(reverse('dashboard', kwargs={'slug': self.t.slug}))
+        self.assertEqual(default_res.status_code, 200)
+        self.assertContains(default_res, 'chart-att-gauge')
         for rk in ('today', '7d', '30d', 'month', '3m', '1y'):
             res = self.client.get(reverse('dashboard', kwargs={'slug': self.t.slug}), {'range': rk})
             self.assertEqual(res.status_code, 200)

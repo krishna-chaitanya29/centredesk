@@ -622,9 +622,9 @@ def dashboard(request):
     has_finance = 'finance' in request.permissions
     has_records = 'records' in request.permissions
 
-    range_key = request.GET.get('range', '30d').strip().lower()
+    range_key = request.GET.get('range', 'today').strip().lower()
     if range_key not in ('today', '7d', '30d', 'month', '3m', '1y', 'custom'):
-        range_key = '30d'
+        range_key = 'today'
 
     start_param = request.GET.get('start', '').strip()
     end_param = request.GET.get('end', '').strip()
@@ -902,6 +902,15 @@ def dashboard(request):
         sessions_qs = sessions_qs.filter(batch=selected_batch)
 
     analytics_payload = {
+        'is_today': range_key == 'today',
+        'att_percent': attendance_percent,
+        'student_att_pct': student_att_pct,
+        'staff_att_pct': staff_att_pct,
+        'marked': marked,
+        'present': present,
+        'absent': absent_count,
+        'late': late_count,
+        'excused': excused_count,
         'has_finance': has_finance,
         'fee_series': fee_series,
         'method_mix': method_mix,
@@ -911,6 +920,7 @@ def dashboard(request):
     return render(request, 'core/dashboard.html', {
         'title': 'Overview',
         'today': today,
+        'is_today': range_key == 'today',
         'range_key': range_key,
         'range_label': range_label,
         'start_date': start_date,

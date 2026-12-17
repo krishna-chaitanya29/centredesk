@@ -1,7 +1,7 @@
 # Architecture decisions
 
 ## ADR-035 — Historic-mouldable Overview analytics dashboard (accepted 2026-12-17)
-Upgraded `/i/<slug>/overview/` (`dashboard` view and `templates/core/dashboard.html`) into a historic-mouldable analytics workspace supporting `today`, `7d`, `30d`, `month`, `3m`, `1y`, and `custom` date windows plus optional `batch` filtering. Prioritizes Attendance first (KPI card, Student vs. Staff Attendance Trend chart, and Batch Performance), followed by Active Strength and Admissions Funnel, with Fee Collections vs. Billed and Payment Method Mix placed last and gated behind `'finance' in request.permissions`.
+Upgraded `/i/<slug>/overview/` (`dashboard` view and `templates/core/dashboard.html`) into a Today-first, historic-mouldable analytics cockpit supporting `today` (default), `7d`, `30d`, `month`, `3m`, `1y`, and `custom` date windows plus optional `batch` filtering. Prioritizes Today's live radial Attendance Gauge and Student vs. Staff breakdown (or area-filled Attendance Trend in historic views), followed by Batch Performance, Active Strength, and Admissions Funnel, with Fee Collections vs. Billed and Payment Method Mix placed last and gated behind `'finance' in request.permissions`.
 
 ## ADR-034 — Shared Django UI component partials (accepted 2026-12-17)
 Extracted repeated UI components (`person_avatar.html`, `empty_state.html`, `due_student_row.html`, `student_search_row.html`, `member_row.html`) into `templates/core/partials/` alongside `fees_modals.html`, so avatar, chip, due-row, search-row, and empty-state updates propagate across `fees`, `fees_collect`, `fees_due`, `fees_approvals`, `people`, `batch_detail`, and `enquiries` from one source of truth instead of page-by-page edits.

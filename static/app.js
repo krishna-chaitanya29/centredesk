@@ -840,6 +840,36 @@ if (analyticsDataEl) {
     };
   };
 
+  // 0. Today's Attendance Radial Gauge
+  const gaugeWrap = document.getElementById('chart-att-gauge');
+  if (gaugeWrap) {
+    const pct = Math.max(0, Math.min(100, Number(data.att_percent) || 0));
+    const r = 54, c = 2 * Math.PI * r;
+    const dash = (pct / 100) * c;
+    const svg = el('svg', { viewBox: '0 0 140 140', class: 'att-gauge-svg', role: 'img', 'aria-label': `Today attendance ${pct}%` });
+    const defs = el('defs');
+    const grad = el('linearGradient', { id: 'attGaugeGrad', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+    grad.appendChild(el('stop', { offset: '0%', 'stop-color': '#10b981' }));
+    grad.appendChild(el('stop', { offset: '100%', 'stop-color': '#34d399' }));
+    defs.appendChild(grad);
+    svg.appendChild(defs);
+    svg.appendChild(el('circle', { cx: 70, cy: 70, r, fill: 'none', stroke: 'var(--surface-subtle)', 'stroke-width': 13 }));
+    if (pct > 0) {
+      svg.appendChild(el('circle', {
+        cx: 70, cy: 70, r, fill: 'none', stroke: 'url(#attGaugeGrad)', 'stroke-width': 13,
+        'stroke-linecap': 'round', 'stroke-dasharray': `${dash} ${c - dash}`,
+        transform: 'rotate(-90 70 70)',
+      }));
+    }
+    const big = el('text', { x: 70, y: 72, 'text-anchor': 'middle', class: 'att-gauge-num' });
+    big.textContent = `${pct}%`;
+    const sub = el('text', { x: 70, y: 90, 'text-anchor': 'middle', class: 'att-gauge-sub' });
+    sub.textContent = 'PRESENT';
+    svg.appendChild(big);
+    svg.appendChild(sub);
+    gaugeWrap.appendChild(svg);
+  }
+
   // 1. Collections vs. Billed Bar Chart
   const feeWrap = document.getElementById('chart-fee-trend');
   if (feeWrap && Array.isArray(data.fee_series) && data.fee_series.length) {
@@ -956,7 +986,24 @@ if (analyticsDataEl) {
     };
     const stuPath = buildPath('student_pct');
     const stfPath = buildPath('staff_pct');
-    if (stuPath) svg.appendChild(el('path', { d: stuPath, fill: 'none', stroke: '#10b981', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    if (stuPath) {
+      const firstIdx = series.findIndex(pt => pt.student_pct !== null && pt.student_pct !== undefined);
+      let lastIdx = -1;
+      for (let i = series.length - 1; i >= 0; i--) { if (series[i].student_pct !== null && series[i].student_pct !== undefined) { lastIdx = i; break; } }
+      if (firstIdx >= 0 && lastIdx > firstIdx) {
+        const xFirst = padL + firstIdx * stepX;
+        const xLast = padL + lastIdx * stepX;
+        const yBase = padT + plotH;
+        const defs = el('defs');
+        const ag = el('linearGradient', { id: 'attAreaGrad', x1: '0', y1: '0', x2: '0', y2: '1' });
+        ag.appendChild(el('stop', { offset: '0%', 'stop-color': '#10b981', 'stop-opacity': '0.26' }));
+        ag.appendChild(el('stop', { offset: '100%', 'stop-color': '#10b981', 'stop-opacity': '0.02' }));
+        defs.appendChild(ag);
+        svg.appendChild(defs);
+        svg.appendChild(el('path', { d: `${stuPath} L${xLast.toFixed(1)},${yBase} L${xFirst.toFixed(1)},${yBase} Z`, fill: 'url(#attAreaGrad)' }));
+      }
+      svg.appendChild(el('path', { d: stuPath, fill: 'none', stroke: '#10b981', 'stroke-width': 2.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    }
     if (stfPath) svg.appendChild(el('path', { d: stfPath, fill: 'none', stroke: '#6366f1', 'stroke-width': 2.2, 'stroke-dasharray': '5 4', 'stroke-linecap': 'round' }));
 
     const labelEvery = Math.max(1, Math.ceil(series.length / 6));
