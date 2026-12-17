@@ -29,6 +29,7 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from .models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
+from .spreadsheet import build_xlsx_bytes
 from .forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from .access import tenant_view
 from .services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
@@ -649,7 +650,7 @@ def people(request):
     rows = []
     page_obj = None
     if requested:
-        qs = base_qs.defer('photo_jpeg').prefetch_related('status_events', 'enrollments__batch', 'teaching_batches', 'additional_teaching_batches', 'staff_batches')
+        qs = base_qs.defer('photo_jpeg').annotate(has_photo_flag=_person_has_photo_annotation()).prefetch_related('status_events', 'enrollments__batch', 'teaching_batches', 'additional_teaching_batches', 'staff_batches')
         if q:
             qs = qs.filter(
                 Q(name__icontains=q) | Q(code__icontains=q) | Q(email__icontains=q)
@@ -3104,28 +3105,61 @@ def convert_enquiry(request, pk):
 
 @tenant_view('records')
 def student_import(request):
-    form = StudentImportForm(request.POST or None, request.FILES or None)
+    initial = {}
+    batch_param = request.GET.get('batch', '').strip()
+    if batch_param.isdigit():
+        b = Batch.objects.filter(institute=request.tenant, pk=int(batch_param), active=True).first()
+        if b:
+            initial['target_batch'] = b
+    form = StudentImportForm(request.POST or None, request.FILES or None, tenant=request.tenant, initial=initial)
     skipped_rows = []
     if request.method == 'POST' and form.is_valid():
         try:
-            created, skipped_rows = import_students_csv(request.tenant, request.user, form.cleaned_data['csv_file'])
+            target_batch = form.cleaned_data.get('target_batch')
+            created, skipped_rows = import_students_csv(request.tenant, request.user, form.cleaned_data['csv_file'], target_batch=target_batch)
             if created:
-                messages.success(request, f'Imported {created} student(s) successfully.')
+                messages.success(request, f'Imported {created} member(s) successfully.')
             if not created and skipped_rows:
-                messages.warning(request, 'No students were imported. Review the skipped rows below.')
+                messages.warning(request, 'No members were imported. Review the skipped rows below.')
             elif not skipped_rows:
+                if target_batch:
+                    return redirect('batch_detail', slug=request.tenant.slug, batch_slug=target_batch.slug)
                 return redirect('people', slug=request.tenant.slug)
         except ValidationError as error:
             form.add_error(None, '; '.join(error.messages))
-    return render(request, 'core/people_import.html', {'title': 'Import students (CSV)', 'form': form, 'skipped_rows': skipped_rows})
+    back_url = reverse('batches', kwargs={'slug': request.tenant.slug}) if batch_param else reverse('people', kwargs={'slug': request.tenant.slug})
+    return render(request, 'core/people_import.html', {
+        'title': 'Bulk import (Excel / CSV)',
+        'form': form,
+        'skipped_rows': skipped_rows,
+        'back_url': back_url,
+    })
+
+_SAMPLE_HEADERS = ['role', 'roll_number', 'name', 'phone', 'email', 'guardian', 'qualification', 'standard_fee', 'batch']
+_SAMPLE_ROWS = [
+    ['student', 'S-201', 'Aarav Sharma', '+919876543210', 'aarav@example.com', 'Rajesh Sharma', '', '3500', 'Morning Batch'],
+    ['teacher', 'T-201', 'Meera Nair', '+919876543211', 'meera@example.com', '', 'M.Sc. Physics', '', 'Morning Batch'],
+    ['staff', 'ST-201', 'Kiran Das', '+919876543212', 'kiran@example.com', '', 'Front desk', '', 'Morning Batch'],
+]
 
 @tenant_view('records')
 def student_import_sample(request):
     response = HttpResponse(content_type='text/csv')
-    response['Content-Disposition'] = 'attachment; filename="centredesk-students-sample.csv"'
+    response['Content-Disposition'] = 'attachment; filename="centredesk-roster-sample.csv"'
     writer = csv.writer(response)
-    writer.writerow(['name', 'guardian', 'phone', 'email', 'school_roll_number', 'standard_fee', 'batch'])
-    writer.writerow(['Aarav Sharma', 'Rajesh Sharma', '+919876543210', 'aarav@example.com', '101', '3500', 'Morning Batch'])
+    writer.writerow(_SAMPLE_HEADERS)
+    for row in _SAMPLE_ROWS:
+        writer.writerow(row)
+    return response
+
+@tenant_view('records')
+def student_import_sample_xlsx(request):
+    xlsx_bytes = build_xlsx_bytes(_SAMPLE_HEADERS, _SAMPLE_ROWS, sheet_name='CentreDesk Roster')
+    response = HttpResponse(
+        xlsx_bytes,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = 'attachment; filename="centredesk-roster-sample.xlsx"'
     return response
 
 @tenant_view()

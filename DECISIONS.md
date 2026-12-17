@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-033 — Bulk Excel (.xlsx) & CSV roster import with custom roll numbers and modernized People directory (accepted 2026-12-17)
+Added zero-dependency `.xlsx` and UTF-8 `.csv` parsing/generation (`core/spreadsheet.py`) so institutes can export from Google Sheets or Excel and bulk-import students, teachers, and staff from `/batches/`, `/batches/<slug>/`, or `/people/import/`. Rows support custom `roll_number`/`code` values for students, teachers, and staff (checked for institute-scoped uniqueness) alongside automatic sequential code generation when blank, optional `target_batch` fallback, and downloadable `.xlsx` + `.csv` sample templates. Modernized `/people/` (`templates/core/people.html`) with photo/initial avatars, colored role/code/status pills, and responsive action cards.
+
 ## ADR-032 — Month-level due chips and cross-page UI/QR polish (accepted 2026-12-16)
 Due queues (`fees_collect`, `fees_due`, `fees` search, and `batch_detail` `?tab=fees`) extract explicit short month labels (`Nov due`, `Dec due`, `Jan 2027 due`) via `_invoice_due_month_tags` from `period_start`/`period_end`, description month tokens, or `due_date`, replacing generic invoice descriptions on quick-collect cards. QR endpoints (`subscription_upi_qr`, `payment_qr`, `office_upi_qr`, `public_upi_qr`) share `_qr_svg_response`, outputting XML-declared SVGs with an explicit white backdrop and `#0f172a` fill so `<img>` previews never render blank. Cross-page layout polish resolved desktop ledger column clipping, mobile enquiry card overflow, `.stats` corner pinching, desktop `.topbar-more-panel` icon parity, and `<select>` multi-line wrapping.
 

@@ -2359,3 +2359,54 @@ class ReviewFixesRegressionTests(TestCase):
             res = self.client.get(reverse(route_name, kwargs={'slug': self.t.slug}))
             self.assertContains(res, 'Nov due')
             self.assertContains(res, 'Dec due')
+
+    def test_bulk_excel_import_with_custom_roll_numbers_and_modern_people_ui(self):
+        from .spreadsheet import build_xlsx_bytes
+        target_batch = Batch.objects.create(institute=self.t, name='Excel Batch', course='Physics')
+        self.client.force_login(self.owner)
+        # Sample CSV and XLSX downloads
+        csv_sample = self.client.get(reverse('student_import_sample', kwargs={'slug': self.t.slug}))
+        self.assertEqual(csv_sample.status_code, 200)
+        self.assertIn(b'roll_number', csv_sample.content)
+        xlsx_sample = self.client.get(reverse('student_import_sample_xlsx', kwargs={'slug': self.t.slug}))
+        self.assertEqual(xlsx_sample.status_code, 200)
+        self.assertTrue(xlsx_sample.content.startswith(b'PK\x03\x04'))
+
+        # Batches page exposes Bulk import CTA
+        batches_res = self.client.get(reverse('batches', kwargs={'slug': self.t.slug}))
+        self.assertContains(batches_res, reverse('student_import', kwargs={'slug': self.t.slug}))
+
+        # Upload .xlsx containing Student, Teacher, Staff with custom roll numbers and default batch
+        xlsx_bytes = build_xlsx_bytes(
+            ['role', 'roll_number', 'name', 'phone', 'email', 'guardian', 'qualification', 'standard_fee', 'batch'],
+            [
+                ['student', 'S-501', 'Excel Student', '+919876511101', 'es@example.com', 'Parent One', '', '2800', ''],
+                ['teacher', 'T-501', 'Excel Teacher', '+919876511102', 'et@example.com', '', 'M.Sc. Math', '', ''],
+                ['staff', 'ST-501', 'Excel Staff', '+919876511103', '', '', 'Admin', '', ''],
+            ],
+        )
+        imp_res = self.client.post(reverse('student_import', kwargs={'slug': self.t.slug}), {
+            'csv_file': SimpleUploadedFile('roster.xlsx', xlsx_bytes, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+            'target_batch': str(target_batch.pk),
+        })
+        self.assertRedirects(imp_res, reverse('batch_detail', kwargs={'slug': self.t.slug, 'batch_slug': target_batch.slug}))
+        s_imp = Person.objects.get(institute=self.t, code='S-501', kind='student')
+        t_imp = Person.objects.get(institute=self.t, code='T-501', kind='teacher')
+        st_imp = Person.objects.get(institute=self.t, code='ST-501', kind='staff')
+        self.assertTrue(Enrollment.objects.filter(institute=self.t, batch=target_batch, student=s_imp).exists())
+        target_batch.refresh_from_db()
+        self.assertTrue(target_batch.additional_teachers.filter(pk=t_imp.pk).exists() or target_batch.teacher_id == t_imp.pk)
+        self.assertTrue(target_batch.staff_members.filter(pk=st_imp.pk).exists())
+
+        # Duplicate custom roll number is skipped cleanly
+        dup_bytes = build_xlsx_bytes(['role', 'roll_number', 'name'], [['student', 'S-501', 'Dup Roll']])
+        dup_res = self.client.post(reverse('student_import', kwargs={'slug': self.t.slug}), {
+            'csv_file': SimpleUploadedFile('dup.xlsx', dup_bytes, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+        })
+        self.assertContains(dup_res, 'already exists')
+
+        # Modernized People UI
+        people_res = self.client.get(reverse('people', kwargs={'slug': self.t.slug}))
+        self.assertContains(people_res, 'people-desktop-list')
+        self.assertContains(people_res, 'people-compact')
+        self.assertContains(people_res, 'S-501')

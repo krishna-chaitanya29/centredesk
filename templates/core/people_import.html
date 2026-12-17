@@ -1,25 +1,26 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading">
   <div>
-    <h1>Import students (CSV)</h1>
-    <p class="muted">Upload a UTF-8 CSV file to register multiple students at once and assign batches automatically.</p>
+    <h1>Bulk import (Excel / Google Sheets / CSV)</h1>
+    <p class="muted">Upload an Excel (<code>.xlsx</code>) or UTF-8 <code>.csv</code> file to add students, teachers, and staff with their own roll numbers and batch assignments.</p>
   </div>
   <div class="actions">
+    <a class="button secondary" href="{% url 'student_import_sample_xlsx' tenant.slug %}">Download sample Excel (.xlsx)</a>
     <a class="button secondary" href="{% url 'student_import_sample' tenant.slug %}">Download sample CSV</a>
-    <a class="button secondary" href="{% url 'people' tenant.slug %}">← Back to people</a>
+    <a class="button secondary" href="{% url 'batches' tenant.slug %}">← Batches</a>
   </div>
 </div>
 
 <div class="dashboard-grid">
   <section class="panel form-panel">
     <div class="panel-heading">
-      <h2>Upload CSV file</h2>
-      <span class="fee-chip info">Bulk import</span>
+      <h2>Upload spreadsheet</h2>
+      <span class="fee-chip info">.xlsx or .csv</span>
     </div>
     <form method="post" enctype="multipart/form-data" class="stack-form">
       {% csrf_token %}
       {% include 'core/form_fields.html' %}
-      <button class="button full">Import students</button>
+      <button class="button full">Import members</button>
     </form>
     {% if skipped_rows %}
     <div class="notice warning spaced">
@@ -32,16 +33,20 @@
   </section>
 
   <aside class="panel">
-    <h2>CSV format guide</h2>
-    <p class="muted">Use the sample CSV template for best results. Supported columns:</p>
-    <div class="fee-chip-row" style="margin:10px 0;">
-      <span class="fee-chip info">name</span>
+    <h2>Template &amp; Google Sheets guide</h2>
+    <p class="muted">Using <strong>Google Sheets</strong>? Go to <em>File → Download → Microsoft Excel (.xlsx)</em> or <em>Comma Separated Values (.csv)</em>, then upload it here.</p>
+    <div class="fee-chip-row" style="margin:12px 0;">
+      <span class="fee-chip info">role (student / teacher / staff)</span>
+      <span class="fee-chip info">roll_number (custom ID)</span>
+      <span class="fee-chip info">name *</span>
       <span class="fee-chip neutral">phone</span>
+      <span class="fee-chip neutral">email</span>
       <span class="fee-chip neutral">guardian</span>
-      <span class="fee-chip neutral">batch</span>
+      <span class="fee-chip neutral">qualification</span>
       <span class="fee-chip neutral">standard_fee</span>
+      <span class="fee-chip neutral">batch</span>
     </div>
-    <p class="muted">Student centre codes (e.g. <code>{{ tenant.person_code_prefix }}001</code>) are generated automatically if omitted.</p>
+    <p class="muted">Include your own <code>roll_number</code> for students and teachers (for example <code>S-201</code>, <code>T-201</code>), or leave it blank to auto-generate sequential codes.</p>
   </aside>
 </div>
 {% endblock %}

@@ -1,3 +1,149 @@
 {% extends 'base.html' %}{% block content %}
-<div class="page-heading"><div><h1>People</h1><p class="muted">Students, teachers and staff, including inactive members and their status history.</p></div>{% if 'records' in permissions %}<div class="actions"><a class="button secondary" href="{% url 'bulk_id_cards' tenant.slug %}">Print ID cards</a><a class="button secondary" href="{% url 'student_import' tenant.slug %}">Import CSV</a><a class="button secondary" href="{% url 'add' tenant.slug 'teacher' %}">+ Add teacher / staff</a><a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add student</a></div>{% endif %}</div><form class="filters" method="get" data-live-get="people-live-results"><div><label for="q">Search people</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="Name, roll code, or phone..."></div><div><label for="kind">Type</label><select id="kind" name="kind"><option value="">All people</option>{% for value,label in kinds %}<option value="{{ value }}" {% if kind == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div><div><label for="status">Status</label><select id="status" name="status"><option value="">All statuses</option><option value="active" {% if status == 'active' %}selected{% endif %}>Active</option><option value="inactive" {% if status == 'inactive' %}selected{% endif %}>Inactive</option></select></div><button class="button secondary">Search</button></form><div id="people-live-results">{% if requested %}{% if show_all %}<div class="activity-toolbar"><p class="muted">Showing all {{ rows|length }} people.</p><a class="button secondary" href="{% url 'people' tenant.slug %}">Hide list</a></div>{% endif %}<div class="table-wrap people-table"><table><thead><tr><th>Name</th><th>Centre code</th><th>Type / batches</th><th>Contact</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>{% for p in rows %}<tr><td><strong><a href="{% url 'person_detail' tenant.slug p.pk %}">{{ p.name }}</a></strong>{% if p.guardian or p.father_name %}<small>Father / guardian: {{ p.guardian|default:p.father_name }}</small>{% endif %}{% if p.standard_fee %}<small>Agreed fee: ₹{{ p.standard_fee|floatformat:2 }}</small>{% endif %}</td><td>{{ p.code }}</td><td>{{ p.get_kind_display }}<small>{% include "core/person_batch_names.html" %}</small></td><td>{{ p.email|default:'—' }}<small>{{ p.phone }}</small></td><td><span class="badge {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span><details class="status-history"><summary>History</summary>{% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Inactive{% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}</details></td><td><div class="actions">{% if p.kind == 'student' %}<a href="{% url 'student_id_card' tenant.slug p.pk %}">ID card</a>{% if 'finance' in permissions %}<a href="{% url 'student_fees' tenant.slug p.pk %}">Fees</a>{% endif %}{% endif %}{% if 'records' in permissions %}<a href="{% url 'edit' tenant.slug 'person' p.pk %}">Edit</a>{% endif %}</div></td></tr>{% empty %}<tr><td colspan="6" class="empty"><p>No people found. Add a person or adjust your search.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div><div class="compact-records people-compact" aria-label="People list">{% for p in rows %}<article class="compact-record"><div class="compact-record-heading"><div><strong><a href="{% url 'person_detail' tenant.slug p.pk %}">{{ p.name }}</a></strong><small class="person-code-kind">{{ p.code }} · {{ p.get_kind_display }}</small><span class="compact-record-batches"><span>Batch</span> {% include "core/person_batch_names.html" %}</span></div><span class="badge {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span></div><details><summary>Details and history</summary><dl>{% if p.guardian or p.father_name %}<div><dt>Father / guardian</dt><dd>{{ p.guardian|default:p.father_name }}</dd></div>{% endif %}{% if p.standard_fee %}<div><dt>Agreed fee</dt><dd>₹{{ p.standard_fee|floatformat:2 }}</dd></div>{% endif %}<div><dt>Batches</dt><dd>{% include "core/person_batch_names.html" %}</dd></div>{% if p.phone %}<div><dt>Phone</dt><dd>{{ p.phone }}</dd></div>{% endif %}{% if p.email %}<div><dt>Email</dt><dd>{{ p.email }}</dd></div>{% endif %}</dl><div class="compact-record-history"><strong>Status history</strong>{% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Inactive{% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}</div><div class="actions">{% if p.kind == 'student' %}<a class="button secondary" href="{% url 'student_id_card' tenant.slug p.pk %}">ID card</a>{% if 'finance' in permissions %}<a class="button secondary" href="{% url 'student_fees' tenant.slug p.pk %}">View fees</a>{% endif %}{% endif %}{% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'person' p.pk %}">Edit person</a>{% endif %}</div></details></article>{% empty %}<div class="empty"><p>No people found. Add a person or adjust your search.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}</div>{% endfor %}</div>{% if page_obj.has_other_pages %}<div class="actions spaced">{% if page_obj.has_previous %}<a class="button secondary" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if kind %}kind={{ kind }}&amp;{% endif %}{% if status %}status={{ status }}&amp;{% endif %}{% if show_all %}show=1&amp;{% endif %}page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}<span class="muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>{% if page_obj.has_next %}<a class="button secondary" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if kind %}kind={{ kind }}&amp;{% endif %}{% if status %}status={{ status }}&amp;{% endif %}{% if show_all %}show=1&amp;{% endif %}page={{ page_obj.next_page_number }}">Next</a>{% endif %}</div>{% endif %}{% else %}<section class="activity-prompt"><div><h2>{% if total_people %}Find or browse people{% else %}No people added yet{% endif %}</h2><p class="muted">{% if total_people %}{{ total_people }} people recorded. Search by name, code, phone, or guardian above, or tap below to load the full list.{% else %}Add your first student, teacher, or staff member to get started.{% endif %}</p></div>{% if total_people %}<a class="button secondary" href="?show=1">Show all people ({{ total_people }})</a>{% elif 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}</section>{% endif %}</div>
+<div class="page-heading">
+  <div>
+    <h1>People <span class="fee-chip info" style="vertical-align:middle;margin-left:6px;">{{ total_people }}</span></h1>
+    <p class="muted">Students, teachers, and staff directory with batches, roll codes, and quick links.</p>
+  </div>
+  {% if 'records' in permissions %}
+  <div class="actions">
+    <a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add student</a>
+    <a class="button secondary" href="{% url 'add' tenant.slug 'teacher' %}">+ Add teacher / staff</a>
+    <a class="button secondary" href="{% url 'student_import' tenant.slug %}">Bulk import</a>
+    <a class="button secondary" href="{% url 'bulk_id_cards' tenant.slug %}">ID cards</a>
+  </div>
+  {% endif %}
+</div>
+
+<section class="panel spaced">
+  <form class="filters" method="get" data-live-get="people-live-results">
+    <div>
+      <label for="q">Search people</label>
+      <input id="q" type="search" name="q" value="{{ q }}" placeholder="Name, roll code, guardian or phone...">
+    </div>
+    <div>
+      <label for="kind">Type</label>
+      <select id="kind" name="kind">
+        <option value="">All people</option>
+        {% for value,label in kinds %}<option value="{{ value }}" {% if kind == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="status">Status</label>
+      <select id="status" name="status">
+        <option value="">All statuses</option>
+        <option value="active" {% if status == 'active' %}selected{% endif %}>Active</option>
+        <option value="inactive" {% if status == 'inactive' %}selected{% endif %}>Inactive</option>
+      </select>
+    </div>
+    <button class="button secondary">Search</button>
+    {% if q or kind or status %}<a class="text-button" href="{% url 'people' tenant.slug %}">Clear</a>{% endif %}
+  </form>
+
+  <div id="people-live-results" class="spaced">
+    {% if requested %}
+      {% if show_all %}
+      <div class="activity-toolbar">
+        <p class="muted">Showing {{ rows|length }} of {{ total_people }} member(s).</p>
+        <a class="button secondary" href="{% url 'people' tenant.slug %}">Reset view</a>
+      </div>
+      {% endif %}
+
+      <div class="batch-member-list people-desktop-list">
+        {% for p in rows %}
+        <div class="batch-member-row">
+          <div class="batch-member-main">
+            {% if p.has_photo %}
+              <img class="student-result-photo" src="{% url 'attendance_person_photo' tenant.slug p.pk %}" alt="" loading="lazy">
+            {% else %}
+              <span class="photo-placeholder" aria-hidden="true">{{ p.name|first|upper }}</span>
+            {% endif %}
+            <div>
+              <a href="{% url 'person_detail' tenant.slug p.pk %}"><strong>{{ p.name }}</strong></a>
+              <div class="fee-chip-row">
+                <span class="fee-chip info">{{ p.code }}</span>
+                <span class="fee-chip {% if p.kind == 'student' %}tone-batch{% elif p.kind == 'teacher' %}tone-period{% else %}neutral{% endif %}">{{ p.get_kind_display }}</span>
+                <span class="fee-chip {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span>
+                {% if p.phone %}<span class="fee-chip neutral">{{ p.phone }}</span>{% endif %}
+              </div>
+              <small class="muted" style="display:block;margin-top:4px;">
+                Batches: {% include "core/person_batch_names.html" %}
+                {% if p.guardian or p.father_name %} · Guardian: {{ p.guardian|default:p.father_name }}{% endif %}
+                {% if p.standard_fee %} · Agreed fee: ₹{{ p.standard_fee|floatformat:0 }}{% endif %}
+              </small>
+            </div>
+          </div>
+          <div class="actions">
+            {% if p.kind == 'student' %}
+              {% if 'finance' in permissions %}<a class="button secondary" href="{% url 'student_fees' tenant.slug p.pk %}">Fees</a>{% endif %}
+              <a class="button secondary" href="{% url 'student_id_card' tenant.slug p.pk %}">ID card</a>
+            {% endif %}
+            {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'person' p.pk %}">Edit</a>{% endif %}
+            <a class="button secondary" href="{% url 'person_detail' tenant.slug p.pk %}">Profile →</a>
+            <details class="status-history"><summary>History</summary>{% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Inactive{% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}</details>
+          </div>
+        </div>
+        {% empty %}
+        <div class="empty">
+          <h3>No matching people</h3>
+          <p>Try clearing your filters or add a new student, teacher, or staff member.</p>
+          {% if 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add student</a>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="compact-records people-compact" aria-label="People list">
+        {% for p in rows %}
+        <article class="compact-record">
+          <div class="compact-record-heading">
+            <div>
+              <strong><a href="{% url 'person_detail' tenant.slug p.pk %}">{{ p.name }}</a></strong>
+              <div class="fee-chip-row" style="margin-top:6px;">
+                <span class="fee-chip info">{{ p.code }}</span>
+                <span class="fee-chip {% if p.kind == 'student' %}tone-batch{% elif p.kind == 'teacher' %}tone-period{% else %}neutral{% endif %}">{{ p.get_kind_display }}</span>
+                <span class="fee-chip {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span>
+              </div>
+              <small class="muted" style="display:block;margin-top:6px;">
+                Batch: {% include "core/person_batch_names.html" %}
+                {% if p.phone %} · {{ p.phone }}{% endif %}
+              </small>
+            </div>
+            <div class="actions">
+              {% if p.kind == 'student' and 'finance' in permissions %}<a class="button secondary" href="{% url 'student_fees' tenant.slug p.pk %}">Fees</a>{% endif %}
+              {% if p.kind == 'student' %}<a class="button secondary" href="{% url 'student_id_card' tenant.slug p.pk %}">ID card</a>{% endif %}
+              {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'person' p.pk %}">Edit</a>{% endif %}
+            </div>
+          </div>
+          <details><summary>Details and history</summary>
+            <div class="compact-record-history">
+              <strong>Status history</strong>
+              {% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Inactive{% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}
+            </div>
+          </details>
+        </article>
+        {% empty %}
+        <div class="empty">
+          <p>No people found. Add a person or adjust your search.</p>
+          {% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      {% if page_obj.has_other_pages %}
+      <div class="actions spaced">
+        {% if page_obj.has_previous %}<a class="button secondary" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if kind %}kind={{ kind }}&amp;{% endif %}{% if status %}status={{ status }}&amp;{% endif %}{% if show_all %}show=1&amp;{% endif %}page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}
+        <span class="muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        {% if page_obj.has_next %}<a class="button secondary" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if kind %}kind={{ kind }}&amp;{% endif %}{% if status %}status={{ status }}&amp;{% endif %}{% if show_all %}show=1&amp;{% endif %}page={{ page_obj.next_page_number }}">Next</a>{% endif %}
+      </div>
+      {% endif %}
+    {% else %}
+      <section class="activity-prompt">
+        <div>
+          <h2>{% if total_people %}Find or browse people{% else %}No people added yet{% endif %}</h2>
+          <p class="muted">{% if total_people %}{{ total_people }} people recorded. Search by name, code, phone, or guardian above, or tap below to load the full list.{% else %}Add your first student, teacher, or staff member to get started.{% endif %}</p>
+        </div>
+        {% if total_people %}<a class="button secondary" href="?show=1">Show all people ({{ total_people }})</a>{% elif 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'person' %}">+ Add person</a>{% endif %}
+      </section>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}

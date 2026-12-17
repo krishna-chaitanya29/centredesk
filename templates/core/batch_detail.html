@@ -13,6 +13,7 @@
   <div class="actions">
     {% if 'attendance' in permissions %}<a class="button" href="{% url 'attendance' tenant.slug %}?batch={{ batch.pk }}&amp;kind=student">Take attendance</a>{% endif %}
     {% if 'records' in permissions %}<button type="button" class="button secondary" onclick="document.getElementById('batch-quick-add-panel').toggleAttribute('hidden')">+ Add member</button>{% endif %}
+    {% if 'records' in permissions %}<a class="button secondary" href="{% url 'student_import' tenant.slug %}?batch={{ batch.pk }}">Bulk import</a>{% endif %}
     {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'batch' batch.pk %}">Edit batch</a>{% endif %}
     <a class="button secondary" href="{% url 'batch_export' tenant.slug batch.slug %}">Export CSV</a>
   </div>

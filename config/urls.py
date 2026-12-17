@@ -45,6 +45,7 @@ urlpatterns = [
     path('i/<slug:slug>/people/<int:pk>/', views.person_detail, name='person_detail'),
     path('i/<slug:slug>/people/import/', views.student_import, name='student_import'),
     path('i/<slug:slug>/people/import/sample.csv', views.student_import_sample, name='student_import_sample'),
+    path('i/<slug:slug>/people/import/sample.xlsx', views.student_import_sample_xlsx, name='student_import_sample_xlsx'),
     path('i/<slug:slug>/people/<int:pk>/id-card/', views.student_id_card, name='student_id_card'),
     path('i/<slug:slug>/add/<str:kind>/', views.record_form, name='add'),
     path('i/<slug:slug>/edit/<str:kind>/<int:pk>/', views.record_form, name='edit'),

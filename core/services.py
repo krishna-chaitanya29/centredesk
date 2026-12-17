@@ -11,6 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
 from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
+from .spreadsheet import read_spreadsheet_rows
 from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready, get_active_connection, is_connection_ready
 
 def add_months(first, count):
@@ -634,38 +635,54 @@ def _norm_phone(value):
     return digits
 
 @transaction.atomic
-def import_students_csv(tenant, user, csv_file):
+def import_students_csv(tenant, user, uploaded_file, *, target_batch=None):
+    """Import students, teachers, or staff from an .xlsx (Excel/Google Sheets) or UTF-8 .csv file."""
     lock_writable(tenant)
-    raw = csv_file.read()
-    try:
-        text = raw.decode('utf-8-sig')
-    except UnicodeDecodeError:
-        raise ValidationError('Upload a UTF-8 CSV file.')
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames:
-        raise ValidationError('The CSV file is empty or missing a header row.')
+    headers, dict_rows = read_spreadsheet_rows(uploaded_file)
+    if not headers:
+        raise ValidationError('The spreadsheet is empty or missing a header row.')
     existing_pairs = {
         (p.name.strip().lower(), _norm_phone(p.phone))
         for p in Person.objects.filter(institute=tenant).exclude(phone='')
     }
+    existing_codes = {
+        c.strip().lower()
+        for c in Person.objects.filter(institute=tenant).values_list('code', flat=True)
+    }
     batches_by_name = {b.name.strip().lower(): b for b in Batch.objects.filter(institute=tenant, active=True)}
     created = 0
     skipped = []
-    for idx, row in enumerate(reader, start=2):
+    for idx, row in enumerate(dict_rows, start=2):
         if idx > 502:
             skipped.append(f'Row {idx}: limit of 500 rows per upload reached.')
             break
         norm_row = {(k or '').strip().lower(): (v or '').strip() for k, v in row.items()}
-        name = norm_row.get('name', '')
+        name = norm_row.get('name') or norm_row.get('full_name') or ''
+        role_raw = (norm_row.get('role') or norm_row.get('kind') or norm_row.get('type') or 'student').strip().lower()
+        if role_raw in ('teacher', 'teaching staff', 'teaching_staff', 'tutor', 'faculty'):
+            kind = 'teacher'
+        elif role_raw in ('staff', 'other staff', 'other_staff', 'support'):
+            kind = 'staff'
+        else:
+            kind = 'student'
+        custom_code = (norm_row.get('roll_number') or norm_row.get('code') or norm_row.get('centre_code') or norm_row.get('roll') or '').strip()
         guardian = norm_row.get('guardian') or norm_row.get('father_name') or ''
-        phone = norm_row.get('phone', '')
+        phone = norm_row.get('phone') or norm_row.get('mobile') or ''
         email = norm_row.get('email', '')
-        roll = norm_row.get('school_roll_number') or norm_row.get('roll') or ''
+        school_roll = norm_row.get('school_roll_number', '')
+        qualification = norm_row.get('qualification', '')
         fee_raw = norm_row.get('standard_fee') or norm_row.get('fee') or ''
         batch_name = norm_row.get('batch') or norm_row.get('batch_name') or ''
-        if not name or not guardian:
-            skipped.append(f'Row {idx}: name and guardian are required.')
+        if not name:
+            skipped.append(f'Row {idx}: name is required.')
             continue
+        if custom_code:
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,23}', custom_code):
+                skipped.append(f'Row {idx} ({name}): invalid roll number "{custom_code}" (use letters, digits, - or _).')
+                continue
+            if custom_code.lower() in existing_codes:
+                skipped.append(f'Row {idx} ({name}): roll number "{custom_code}" already exists.')
+                continue
         if phone and not re.fullmatch(r'^\+?[0-9][0-9 ()-]{7,23}$', phone):
             skipped.append(f'Row {idx} ({name}): invalid phone "{phone}".')
             continue
@@ -674,7 +691,7 @@ def import_students_csv(tenant, user, csv_file):
             skipped.append(f'Row {idx} ({name}): duplicate name and phone.')
             continue
         fee = None
-        if fee_raw:
+        if fee_raw and kind == 'student':
             try:
                 fee = Decimal(fee_raw)
                 if fee <= 0:
@@ -684,19 +701,33 @@ def import_students_csv(tenant, user, csv_file):
                 continue
         person = Person(
             institute=tenant,
-            kind='student',
+            kind=kind,
+            code=custom_code[:24] if custom_code else '',
             name=name[:120],
-            guardian=guardian[:120],
+            guardian=guardian[:120] if kind == 'student' else '',
             phone=phone[:24],
             email=email[:254],
-            school_roll_number=roll[:40],
+            qualification=qualification[:120] if kind in ('teacher', 'staff') else '',
+            school_roll_number=school_roll[:40],
             standard_fee=fee,
         )
-        save_record(person, tenant, user, code_prefix=tenant.person_code_prefix)
+        prefix = None if custom_code else (tenant.person_code_prefix if kind == 'student' else ('T' if kind == 'teacher' else 'ST'))
+        save_record(person, tenant, user, code_prefix=prefix)
+        existing_codes.add(person.code.lower())
         if norm_p:
             existing_pairs.add((name.lower(), norm_p))
-        if batch_name and batch_name.lower() in batches_by_name:
-            Enrollment.objects.get_or_create(institute=tenant, student=person, batch=batches_by_name[batch_name.lower()])
+        batch_obj = batches_by_name.get(batch_name.lower()) if batch_name else target_batch
+        if batch_obj:
+            if kind == 'student':
+                Enrollment.objects.get_or_create(institute=tenant, student=person, batch=batch_obj)
+            elif kind == 'teacher':
+                if batch_obj.teacher_id is None:
+                    batch_obj.teacher = person
+                    batch_obj.save(update_fields=['teacher'])
+                else:
+                    batch_obj.additional_teachers.add(person)
+            elif kind == 'staff':
+                batch_obj.staff_members.add(person)
         created += 1
     return created, skipped
 

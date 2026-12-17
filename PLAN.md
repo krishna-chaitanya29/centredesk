@@ -1,5 +1,12 @@
 # Implementation plan
 
+## Bulk Excel/CSV import & modernized People directory — 2026-12-17
+
+- [x] Add stdlib `.xlsx` + `.csv` reader/writer (`core/spreadsheet.py`) supporting Google Sheets / Excel exports.
+- [x] Support importing Students, Teachers, and Staff with custom `roll_number` / `code` values and optional default batch assignment (`core/services.py`, `core/forms.py`).
+- [x] Expose `Bulk import (Excel / CSV)` on `/batches/` and `/batches/<slug>/` plus downloadable `.xlsx` and `.csv` sample templates.
+- [x] Modernize `/people/` UI with avatars, colored role/code/status chips, and responsive member cards.
+
 ## Month-level due chips & cross-page UI polish — 2026-12-16
 
 - [x] Highlight due months (`Dec due`, `Nov due`) on `fees_collect`, `fees_due`, `fees` live search, and `batch_detail` Fee status tab via `_invoice_due_month_tags`.

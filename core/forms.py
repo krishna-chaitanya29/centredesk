@@ -494,7 +494,22 @@ class EnquiryUpdateForm(forms.ModelForm):
         }
 
 class StudentImportForm(forms.Form):
-    csv_file = forms.FileField(label='Student CSV file', widget=forms.ClearableFileInput(attrs={'accept': '.csv,text/csv'}), help_text='UTF-8 CSV with columns: name, guardian, phone, email, school_roll_number, standard_fee, batch')
+    csv_file = forms.FileField(
+        label='Excel (.xlsx) or CSV file',
+        widget=forms.ClearableFileInput(attrs={'accept': '.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),
+        help_text='Upload .xlsx (Excel / Google Sheets export) or UTF-8 .csv. Supports students, teachers, staff, and custom roll numbers.',
+    )
+    target_batch = forms.ModelChoiceField(
+        queryset=Batch.objects.none(),
+        required=False,
+        label='Assign to batch (optional default)',
+        help_text='Used when a row leaves the batch column blank.',
+    )
+
+    def __init__(self, *args, tenant=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if tenant is not None:
+            self.fields['target_batch'].queryset = Batch.objects.filter(institute=tenant, active=True).order_by('name')
 
 class WeeklyScheduleForm(forms.Form):
     WEEKDAYS = [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')]

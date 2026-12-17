@@ -4,7 +4,12 @@
     <h1>Batches</h1>
     <p class="muted">Browse your batches at a glance. Open a batch to view its students, teachers, or fee status.</p>
   </div>
-  {% if 'records' in permissions %}<a class="button" href="{% url 'add' tenant.slug 'batch' %}">+ Add batch</a>{% endif %}
+  {% if 'records' in permissions %}
+  <div class="actions">
+    <a class="button secondary" href="{% url 'student_import' tenant.slug %}">Bulk import (Excel / CSV)</a>
+    <a class="button" href="{% url 'add' tenant.slug 'batch' %}">+ Add batch</a>
+  </div>
+  {% endif %}
 </div>
 
 <form method="get" class="filters batch-filters">
