@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Vibrant Modern EdTech UI & Batches Redesign — 2026-12-18
+
+- [x] Transform `.page-heading` headers across all pages into vibrant gradient hero banners with white/frosted-glass CTA buttons (`static/app.css`).
+- [x] Redesign `/i/<slug>/batches/` (`core/views.py`, `templates/core/batches.html`) with a 4-card KPI strip and EdTech batch cards (top gradient bar, monogram badge, colored chips, teacher avatar row, compact actions).
+
 ## Liquid Glass & Frosted SaaS UI System — 2026-12-18
 
 - [x] Add ambient mesh backdrop (`body`), frosted translucent `.topbar` and `.mobile-bottom-nav`, and `backdrop-filter` glass cards/panels/dropdowns with specular rim lighting in `static/app.css` (light + dark mode).

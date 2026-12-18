@@ -5026,6 +5026,179 @@ html[data-theme="dark"] .button.secondary {
   }
 }
 
+/* ==========================================================================
+   Vibrant Modern EdTech Aesthetic (Hero Banners, Icon Tiles, Chips, Depth)
+   ========================================================================== */
+.page-heading:not(.dashboard-hero) {
+  position: relative;
+  overflow: hidden;
+  align-items: center;
+  padding: 24px 28px;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 88% 15%, rgba(167, 139, 250, 0.34), transparent 36%),
+    radial-gradient(circle at 14% 92%, rgba(56, 189, 248, 0.20), transparent 34%),
+    linear-gradient(125deg, #131c38 0%, #1e3168 54%, #4338ca 100%);
+  color: #fff;
+  box-shadow: 0 12px 28px rgba(15, 23, 66, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  margin-bottom: 22px;
+}
+.page-heading:not(.dashboard-hero) > * {
+  position: relative;
+  z-index: 1;
+}
+.page-heading:not(.dashboard-hero) h1 {
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin-bottom: 4px;
+}
+.page-heading:not(.dashboard-hero) h1::before {
+  display: none;
+}
+.page-heading:not(.dashboard-hero) p.muted {
+  color: #dbeafe;
+  opacity: 0.92;
+}
+.page-heading:not(.dashboard-hero) .button:not(.secondary):not(.danger):not(.wa-btn-green) {
+  background: #ffffff;
+  color: #1e293b;
+  box-shadow: 0 6px 18px rgba(8, 14, 42, 0.22);
+}
+.page-heading:not(.dashboard-hero) .button:not(.secondary):not(.danger):not(.wa-btn-green):hover {
+  background: #eef2ff;
+  color: #1e1b4b;
+}
+.page-heading:not(.dashboard-hero) .button.secondary {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  box-shadow: none;
+}
+.page-heading:not(.dashboard-hero) .button.secondary:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+.page-heading:not(.dashboard-hero) .fee-chip {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+
+/* Vibrant App Launcher Tiles */
+.app-tile {
+  padding: 18px;
+  border-radius: 16px;
+}
+.app-tile-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+/* Vibrant EdTech Batch Cards */
+.batch-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+@media (max-width: 820px) {
+  .batch-list { grid-template-columns: 1fr; }
+}
+.batch-card {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 22px;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.batch-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #4f46e5 0%, #7c3aed 50%, #06b6d4 100%);
+}
+.batch-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.batch-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.batch-monogram {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  color: #fff;
+  font-weight: 800;
+  font-size: 1.1rem;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 6px 14px rgba(79, 70, 229, 0.24);
+}
+.batch-card-identity h2 {
+  margin: 0;
+  font-size: 1.12rem;
+  letter-spacing: -0.02em;
+}
+.batch-card-identity p {
+  margin: 2px 0 0;
+  font-size: 0.84rem;
+}
+.batch-card-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.batch-teacher-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--surface-subtle);
+  font-size: 0.86rem;
+}
+.batch-teacher-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.batch-card-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  .page-heading:not(.dashboard-hero) {
+    padding: 20px 18px;
+    border-radius: 15px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .button,
   .batch-card,

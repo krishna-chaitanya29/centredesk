@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-043 — Vibrant Modern EdTech UI & Batches Redesign (accepted 2026-12-18)
+Upgraded all workspace `.page-heading` headers into bold indigo-violet gradient hero banners with high-contrast white/frosted-glass actions (`static/app.css`), and redesigned `/i/<slug>/batches/` (`batches` view in `core/views.py` + `templates/core/batches.html`) with a 4-card KPI strip (`Active batches`, `Enrolled students`, `Teaching staff`, `Quick action`) and modern EdTech batch cards featuring gradient top accent bars, rounded monogram icons, colored stat/fee chips, lead-teacher avatar rows, and compact action buttons.
+
 ## ADR-042 — Liquid Glass & Frosted SaaS UI System (accepted 2026-12-18)
 Upgraded `static/app.css` with a cross-app Liquid Glass & Frosted SaaS UI system (inspired by 21st.dev glassmorphism patterns): subtle multi-stop ambient mesh backdrop in light and dark modes, frosted translucent `.topbar` and `.mobile-bottom-nav`, `backdrop-filter: blur(14px)` glass surfaces with specular top-rim highlights across `.panel`, `.stats`, `.app-tile`, `.batch-card`, `.export-card`, `.auth-card`, `.filters`, and 3-line overflow menus, plus glass lens hover depth and specular-rimmed primary/secondary buttons.
 

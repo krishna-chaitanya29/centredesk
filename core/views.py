@@ -1186,8 +1186,15 @@ def batches(request):
         qs = qs.filter(active=False)
 
     rows = []
+    active_batches_count = 0
+    total_enrolled = 0
+    total_teachers = 0
     for batch in qs:
         teacher_count = batch.extra_teacher_count + (1 if batch.teacher_id else 0)
+        if batch.active:
+            active_batches_count += 1
+        total_enrolled += batch.student_count
+        total_teachers += teacher_count
         rows.append({
             'batch': batch,
             'student_count': batch.student_count,
@@ -1199,6 +1206,9 @@ def batches(request):
         'rows': rows,
         'query': query,
         'status_filter': status_filter,
+        'active_batches_count': active_batches_count,
+        'total_enrolled': total_enrolled,
+        'total_teachers': total_teachers,
     })
 
 @tenant_view()
