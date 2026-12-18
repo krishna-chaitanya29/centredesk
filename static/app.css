@@ -5199,6 +5199,96 @@ html[data-theme="dark"] .button.secondary {
   }
 }
 
+/* Global EdTech KPI Strips, Roster Cards, Member Rows & Pills */
+.stats {
+  border-radius: 18px;
+}
+.stats .stat {
+  position: relative;
+  transition: background-color 0.16s ease;
+}
+.stats .stat.accent::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #4f46e5, #7c3aed);
+}
+.stats .stat > strong {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.panel.attendance-panel,
+.panel.form-panel,
+.panel.current-plan-panel,
+.panel.team-access-panel,
+.panel.wa-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+}
+.panel.attendance-panel::before,
+.panel.form-panel::before,
+.panel.current-plan-panel::before,
+.panel.team-access-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #4f46e5 0%, #7c3aed 55%, #06b6d4 100%);
+}
+.batch-tab.active,
+.batch-tab[aria-current="page"] {
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+}
+.batch-member-row,
+.due-queue-row,
+.team-member-card {
+  border-radius: 14px;
+  transition: transform 0.16s ease, box-shadow 0.18s ease, border-color 0.16s ease;
+}
+.batch-member-row:hover,
+.due-queue-row:hover,
+.team-member-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(79, 70, 229, 0.34);
+  box-shadow: var(--shadow-sm);
+}
+.attendance-person {
+  border-radius: 15px;
+  transition: transform 0.15s ease, box-shadow 0.18s ease, border-color 0.15s ease;
+}
+.attendance-person:hover {
+  box-shadow: var(--shadow-sm);
+  border-color: var(--border-strong);
+}
+.attendance-person[data-status="present"] {
+  border-left: 4px solid #10b981;
+}
+.attendance-person[data-status="absent"] {
+  border-left: 4px solid #ef4444;
+}
+.attendance-person[data-status="late"] {
+  border-left: 4px solid #f59e0b;
+}
+.attendance-person[data-status="excused"] {
+  border-left: 4px solid #3b82f6;
+}
+@media (prefers-reduced-motion: reduce) {
+  .batch-member-row:hover,
+  .due-queue-row:hover,
+  .team-member-card:hover {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .button,
   .batch-card,

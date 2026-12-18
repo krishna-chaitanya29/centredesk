@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-044 — EdTech KPI strips & card polish across Attendance, People & all workspace panels (accepted 2026-12-18)
+Extended the Vibrant Modern EdTech layout to `templates/core/attendance.html` (live Roll-Call / Overview 4-card KPI strip), `templates/core/people.html` (Directory 4-card KPI strip with `students_count` / `staff_count` in `core/views.py`), and global `static/app.css` rules (top gradient accents on `.stats`, `.attendance-panel`, `.form-panel`, `.current-plan-panel`, and `.team-access-panel`, vibrant active `.batch-tab` pills, status-accented `.attendance-person` cards, and hover-elevated member/due/team rows).
+
 ## ADR-043 — Vibrant Modern EdTech UI & Batches Redesign (accepted 2026-12-18)
 Upgraded all workspace `.page-heading` headers into bold indigo-violet gradient hero banners with high-contrast white/frosted-glass actions (`static/app.css`), and redesigned `/i/<slug>/batches/` (`batches` view in `core/views.py` + `templates/core/batches.html`) with a 4-card KPI strip (`Active batches`, `Enrolled students`, `Teaching staff`, `Quick action`) and modern EdTech batch cards featuring gradient top accent bars, rounded monogram icons, colored stat/fee chips, lead-teacher avatar rows, and compact action buttons.
 

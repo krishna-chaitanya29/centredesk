@@ -1,5 +1,20 @@
 {% extends 'base.html' %}{% block content %}
 <div class="page-heading"><div><h1>Attendance</h1><p class="muted">Choose a date and roster to review or record attendance. All teachers appear until you choose a batch.</p></div><a class="button secondary" href="{% url 'attendance_history' tenant.slug %}">View attendance history</a></div>
+{% if requested %}
+<section class="stats" aria-label="Roll call summary">
+  <div class="stat accent"><span>In roster</span><strong>{{ rows|length }}</strong><small>{{ day|date:'d M Y' }}</small></div>
+  <div class="stat"><span>Present / Late</span><strong>{{ counts.present|add:counts.late }}</strong><small>{{ counts.present }} present · {{ counts.late }} late</small></div>
+  <div class="stat"><span>Absent / Leave</span><strong>{{ counts.absent|add:counts.excused }}</strong><small>{{ counts.absent }} absent · {{ counts.excused }} leave</small></div>
+  <div class="stat {% if unmarked_count %}warning{% endif %}"><span>{% if unmarked_count %}To review{% else %}Status{% endif %}</span><strong>{% if unmarked_count %}{{ unmarked_count }}{% else %}Done{% endif %}</strong><small>{% if unmarked_count %}Unmarked in roster{% else %}Everyone marked{% endif %}</small></div>
+</section>
+{% else %}
+<section class="stats" aria-label="Attendance overview">
+  <div class="stat accent"><span>Active people</span><strong>{{ total_active }}</strong><small>Ready for roll call</small></div>
+  <div class="stat"><span>Quick batches</span><strong>{{ today_batches|length }}</strong><small>Tap a batch chip below</small></div>
+  <div class="stat"><span>Selected date</span><strong>{{ day|date:'d M' }}</strong><small>{{ day|date:'Y' }} · IST</small></div>
+  <div class="stat"><span>History</span><strong><a href="{% url 'attendance_history' tenant.slug %}">Reports →</a></strong><small>Weekly &amp; monthly logs</small></div>
+</section>
+{% endif %}
 <section class="panel attendance-panel">
   <form method="get" class="filters attendance-filters">{% include 'core/form_fields.html' %}<button class="button secondary">Show roster</button></form>
   {% if today_batches %}

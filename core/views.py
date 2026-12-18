@@ -1003,6 +1003,8 @@ def people(request):
     requested = True
     base_qs = Person.objects.filter(institute=request.tenant)
     total_people = base_qs.count()
+    students_count = base_qs.filter(kind='student').count()
+    staff_count = total_people - students_count
     rows = []
     page_obj = None
     if requested:
@@ -1025,7 +1027,7 @@ def people(request):
         rows = page_obj.object_list
     else:
         status = ''
-    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'page_obj': page_obj, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people})
+    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'page_obj': page_obj, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people, 'students_count': students_count, 'staff_count': staff_count})
 
 @tenant_view()
 def person_detail(request, pk):

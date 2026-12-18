@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Cross-app EdTech KPI strips & card polish — 2026-12-18
+
+- [x] Add 4-card KPI strips to `templates/core/attendance.html` and `templates/core/people.html` (`core/views.py`).
+- [x] Apply global top-accent panel bars, vibrant active `.batch-tab` pills, status-bordered `.attendance-person` cards, and hover-elevated member/due/team cards in `static/app.css`.
+
 ## Vibrant Modern EdTech UI & Batches Redesign — 2026-12-18
 
 - [x] Transform `.page-heading` headers across all pages into vibrant gradient hero banners with white/frosted-glass CTA buttons (`static/app.css`).
