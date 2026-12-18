@@ -165,12 +165,9 @@ class AppTests(TestCase):
         search=self.client.post(lookup,{'action':'search','query':'Rita'})
         self.assertContains(search,self.student.name)
         self.assertContains(search,reverse('public_fee_profile',kwargs={'slug':'alpha','pk':self.student.pk}))
-        self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,404)
         unknown_token = uuid.uuid4()
         self.assertEqual(self.client.get(reverse('public_online_status', kwargs={'slug':'alpha', 'pk':self.student.pk, 'token':unknown_token})).status_code, 404)
         self.assertEqual(self.client.post(reverse('verify_public_online', kwargs={'slug':'alpha', 'pk':self.student.pk, 'token':unknown_token})).status_code, 404)
-        profile=reverse('public_fee_profile',kwargs={'slug':'alpha','pk':self.student.pk})
-        self.assertRedirects(self.client.post(profile,{'phone':'9876543210'}),profile)
         self.assertEqual(self.client.post(path,{'invoice_id':self.foreign_invoice.pk,'amount':'100'}).status_code,404)
         self.assertEqual(self.client.post(path,{'invoice_id':self.invoice.pk,'amount':'100'}).status_code,302)
         self.assertFalse(OnlinePaymentAttempt.objects.exists())
@@ -266,8 +263,7 @@ class AppTests(TestCase):
         self.assertEqual(url, '/pay/alpha/')
         self.assertContains(self.client.get(url), 'Fees at Alpha')
         self.assertNotContains(self.client.get(url), 'Tuition')
-        self.assertNotContains(self.client.get(profile), 'Tuition')
-        self.assertNotContains(self.client.post(profile, {'phone':'0000000000'}), 'Tuition')
+        self.assertContains(self.client.get(profile), 'Tuition')
         for query in ['Ali', 's1', '9876543210']:
             match = self.client.post(url, {'action': 'search', 'query': query})
             self.assertContains(match, 'Alice')
@@ -275,8 +271,6 @@ class AppTests(TestCase):
             self.assertNotContains(match, 'Raj')
         self.assertNotContains(self.client.post(url, {'action': 'search', 'query': '1234'}), 'Alice')
         self.client.logout()
-        self.assertNotContains(self.client.get(profile), 'Tuition')
-        self.assertRedirects(self.client.post(profile, {'phone':'9876543210'}), profile)
         response = self.client.get(profile)
         self.assertContains(response, 'Tuition')
         self.assertContains(response, '₹750.00')
@@ -302,18 +296,9 @@ class AppTests(TestCase):
         self.client.logout()
         profile = reverse('public_fee_profile', kwargs={'slug':'alpha', 'pk':self.student.pk})
         other_profile = reverse('public_fee_profile', kwargs={'slug':'alpha', 'pk':other.pk})
-        for _ in range(5):
-            self.assertContains(self.client.post(profile, {'phone':'0000000000'}), 'does not match')
-        self.assertEqual(self.client.post(profile, {'phone':'9876543210'}).status_code, 429)
-        from django.core.cache import cache
-        cache.clear()
-        self.assertRedirects(self.client.post(profile, {'phone':'9876543210'}), profile)
         self.assertContains(self.client.get(profile), 'Tuition')
-        self.assertNotContains(self.client.get(other_profile), 'Other Student</h1>')
-        session = self.client.session
-        session[f'fee_verified_{self.t.pk}_{self.student.pk}'] = 1
-        session.save()
-        self.assertNotContains(self.client.get(profile), 'Tuition')
+        self.assertContains(self.client.get(other_profile), 'Other Student')
+        self.assertEqual(self.client.get(reverse('public_fee_profile', kwargs={'slug': 'beta', 'pk': self.student.pk})).status_code, 404)
 
     def test_readiness_checks_database_without_exposing_error(self):
         self.assertContains(self.client.get(reverse('readiness')), 'ready')
@@ -343,9 +328,6 @@ class AppTests(TestCase):
         photo_url = reverse('public_student_photo', kwargs={'slug': 'alpha', 'pk': student.pk})
         self.client.logout()
         self.assertNotContains(self.client.post(reverse('payment_portal', kwargs={'slug': 'alpha'}), {'action': 'search', 'query': 'Photo'}), photo_url)
-        self.assertEqual(self.client.get(photo_url).status_code, 404)
-        profile_url = reverse('public_fee_profile', kwargs={'slug':'alpha', 'pk':student.pk})
-        self.assertRedirects(self.client.post(profile_url, {'phone':'9876543210'}), profile_url)
         response = self.client.get(photo_url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'image/jpeg')

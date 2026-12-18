@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-046 — Direct public fee profile on /pay/<slug>/ without phone confirmation (accepted 2026-12-18)
+Removed the registered-phone confirmation gate on `/pay/<slug>/student/<pk>/` (`_public_student_verified` and `public_fee_profile` in `core/views/public.py`) per explicit owner request so parents/students go straight to the fee profile, UPI QR, and payment actions immediately upon selecting a student. Tenant isolation (`institute=institute`), search throttling, gateway throttles, and `noindex`/`no-store` headers remain active.
+
 ## ADR-045 — Modularize core/views.py into domain package core/views/ (accepted 2026-12-18)
 Split the 3,937-line `core/views.py` monolith into focused domain modules under `core/views/`: `common.py`, `public.py`, `platform.py`, `centre.py`, `people.py`, `attendance.py`, `fees.py`, and `messaging.py`, with `core/views/__init__.py` re-exporting all views and helpers for 100% URL and test compatibility.
 

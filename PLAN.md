@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Direct public fee profile on /pay/<slug>/ — 2026-12-18
+
+- [x] Remove the registered-phone confirmation gate in `core/views/public.py` so selecting a student on `/pay/<slug>/` opens their fee profile and payment options directly.
+- [x] Update public portal regression tests (`core/tests.py`) and `AGENTS.md` / `DECISIONS.md` (`137` tests passing, `OK (skipped=2)` on SQLite).
+
 ## Modularize core/views.py into core/views/ package — 2026-12-18
 
 - [x] Split `core/views.py` into `core/views/{common,public,platform,centre,people,attendance,fees,messaging}.py` with `core/views/__init__.py` re-exporting all symbols.

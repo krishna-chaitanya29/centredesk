@@ -355,32 +355,13 @@ def _public_verification_key(institute, student):
 
 
 def _public_student_verified(request, institute, student):
-    expires = request.session.get(_public_verification_key(institute, student), 0)
-    return isinstance(expires, (int, float)) and expires > timezone.now().timestamp()
+    return True
 
 
 @never_cache
 def public_fee_profile(request, slug, pk):
     institute = get_object_or_404(Institute, slug=slug)
     student = _public_student(institute, pk)
-    if not _public_student_verified(request, institute, student):
-        error = None
-        if request.method == 'POST':
-            throttle_key = f'public-fee-verify:{institute.pk}:{student.pk}:{_client_ip(request)}'
-            attempts = cache.get(throttle_key, 0)
-            if attempts >= 5:
-                return HttpResponse('Too many attempts. Try again in 15 minutes.', status=429)
-            cache.set(throttle_key, attempts + 1, 900)
-            entered = _indian_phone(request.POST.get('phone', ''))
-            registered = _indian_phone(student.phone)
-            if entered and registered and secrets.compare_digest(entered, registered):
-                request.session[_public_verification_key(institute, student)] = int(timezone.now().timestamp()) + 900
-                cache.delete(throttle_key)
-                return redirect('public_fee_profile', slug=slug, pk=student.pk)
-            error = 'The phone number does not match this student. Ask the centre to check its records.'
-        return _private_portal_response(request, 'core/public_fee_verify.html', {
-            'title': 'Confirm registered phone', 'institute': institute, 'student': student, 'error': error,
-        })
     if request.method == 'POST' and request.POST.get('action') == 'submit_utr':
         conn = get_active_connection(institute)
         if not conn or conn.provider not in ('upi_direct', 'custom_link') or not is_connection_ready(conn):
