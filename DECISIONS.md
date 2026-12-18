@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-045 — Modularize core/views.py into domain package core/views/ (accepted 2026-12-18)
+Split the 3,937-line `core/views.py` monolith into focused domain modules under `core/views/`: `common.py`, `public.py`, `platform.py`, `centre.py`, `people.py`, `attendance.py`, `fees.py`, and `messaging.py`, with `core/views/__init__.py` re-exporting all views and helpers for 100% URL and test compatibility.
+
 ## ADR-044 — EdTech KPI strips & card polish across Attendance, People & all workspace panels (accepted 2026-12-18)
 Extended the Vibrant Modern EdTech layout to `templates/core/attendance.html` (live Roll-Call / Overview 4-card KPI strip), `templates/core/people.html` (Directory 4-card KPI strip with `students_count` / `staff_count` in `core/views.py`), and global `static/app.css` rules (top gradient accents on `.stats`, `.attendance-panel`, `.form-panel`, `.current-plan-panel`, and `.team-access-panel`, vibrant active `.batch-tab` pills, status-accented `.attendance-person` cards, and hover-elevated member/due/team rows).
 

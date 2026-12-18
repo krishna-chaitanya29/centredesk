@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Modularize core/views.py into core/views/ package — 2026-12-18
+
+- [x] Split `core/views.py` into `core/views/{common,public,platform,centre,people,attendance,fees,messaging}.py` with `core/views/__init__.py` re-exporting all symbols.
+- [x] Verify all 137 tests pass (`OK (skipped=2)` on SQLite) and `manage.py check` reports zero issues.
+
 ## Cross-app EdTech KPI strips & card polish — 2026-12-18
 
 - [x] Add 4-card KPI strips to `templates/core/attendance.html` and `templates/core/people.html` (`core/views.py`).
