@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Admission & fee collection click-reduction pass — 2026-12-18
+
+- [x] Remove redundant `admission_start_billing` from `PersonForm` (`core/forms.py`) and let `fee_start_month` drive billing start automatically.
+- [x] Add live batch fee/cycle/due-day preview and auto-fill on `/add/person/` (`core/views.py`, `templates/core/form.html`, `static/app.js`).
+- [x] Add 1-tap `Cash paid` button on due rows (`templates/core/partials/due_student_row.html`) and desktop auto-focus on primary search inputs (`static/app.js`).
+
 ## Fee start month & due day on admission & bulk import — 2026-12-18
 
 - [x] Add `fee_start_month` (`YYYY-MM`) and `fee_due_day` (`1–28`) to `PersonForm` and `StudentImportForm` (`core/forms.py`), with student-field visibility in `templates/core/form_fields.html`.

@@ -2300,7 +2300,6 @@ class ReviewFixesRegressionTests(TestCase):
             'guardian': 'Mehta Ji',
             'standard_fee': '1500.00',
             'admission_fee_cycle': '1',
-            'admission_start_billing': 'this_month',
             'joined_on': self.today.isoformat(),
             'active': 'on',
         })
@@ -2503,7 +2502,6 @@ class ReviewFixesRegressionTests(TestCase):
             'standard_fee': '2500',
             'joined_on': self.today.isoformat(),
             'admission_fee_cycle': '1',
-            'admission_start_billing': 'this_month',
             'fee_start_month': cur_ym,
             'fee_due_day': '12',
             'active': 'on',
@@ -2525,7 +2523,6 @@ class ReviewFixesRegressionTests(TestCase):
             'standard_fee': '3000',
             'joined_on': self.today.isoformat(),
             'admission_fee_cycle': '1',
-            'admission_start_billing': 'this_month',
             'fee_start_month': next_m.strftime('%Y-%m'),
             'fee_due_day': '18',
             'active': 'on',
@@ -2554,3 +2551,11 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertEqual(sched_neha.amount, Decimal('4000'))
         inv_neha = Invoice.objects.get(institute=self.t, student=neha)
         self.assertEqual(inv_neha.due_date.day, 15)
+
+        Batch.objects.create(institute=self.t, name='Batch Fee Hint', course='Chem', fee_cycle='monthly', default_fee=Decimal('3200'), due_day=7)
+        add_get = self.client.get(add_url)
+        self.assertNotContains(add_get, 'admission_start_billing')
+        self.assertContains(add_get, 'batch-fee-meta')
+
+        collect_get = self.client.get(reverse('fees_collect', kwargs={'slug': self.t.slug}))
+        self.assertContains(collect_get, 'Cash paid')

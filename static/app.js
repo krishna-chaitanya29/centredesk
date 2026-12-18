@@ -1032,3 +1032,56 @@ if (analyticsDataEl) {
     attWrap.innerHTML = '<p class="muted">No attendance records marked in this period.</p>';
   }
 }
+
+// Auto-fill & live-preview batch fee, cycle, and due day on Add Student
+(() => {
+  const metaEl = document.getElementById('batch-fee-meta');
+  const hintEl = document.getElementById('batch-fee-live-hint');
+  if (!metaEl || !hintEl) return;
+  let meta = {};
+  try { meta = JSON.parse(metaEl.textContent || '{}'); } catch { return; }
+  const feeInput = document.getElementById('id_standard_fee');
+  const cycleSelect = document.getElementById('id_admission_fee_cycle');
+  const dueDayInput = document.getElementById('id_fee_due_day');
+  const batchBoxes = document.querySelectorAll('input[name="batches"]');
+  if (!batchBoxes.length) return;
+
+  const syncBatchHint = () => {
+    const picked = Array.from(batchBoxes).filter(b => b.checked && meta[b.value]).map(b => meta[b.value]);
+    if (!picked.length) {
+      hintEl.hidden = true;
+      hintEl.textContent = '';
+      return;
+    }
+    const first = picked[0];
+    hintEl.hidden = false;
+    hintEl.textContent = `Batch default (${first.name}): ₹${first.fee} · ${first.cycle_label} · Due day ${first.due_day}`;
+    if (feeInput && (!feeInput.value || feeInput.dataset.autofilled === '1')) {
+      feeInput.value = first.fee;
+      feeInput.dataset.autofilled = '1';
+    }
+    if (dueDayInput && (!dueDayInput.value || dueDayInput.dataset.autofilled === '1')) {
+      dueDayInput.value = String(first.due_day);
+      dueDayInput.dataset.autofilled = '1';
+    }
+    if (cycleSelect && first.cycle_val && (cycleSelect.dataset.autofilled === '1' || !cycleSelect.dataset.userChanged)) {
+      cycleSelect.value = first.cycle_val;
+      cycleSelect.dataset.autofilled = '1';
+    }
+  };
+  if (feeInput) feeInput.addEventListener('input', () => { delete feeInput.dataset.autofilled; });
+  if (dueDayInput) dueDayInput.addEventListener('input', () => { delete dueDayInput.dataset.autofilled; });
+  if (cycleSelect) cycleSelect.addEventListener('change', () => { cycleSelect.dataset.userChanged = '1'; delete cycleSelect.dataset.autofilled; });
+  batchBoxes.forEach(b => b.addEventListener('change', syncBatchHint));
+})();
+
+// Desktop auto-focus for primary search bars on Collect, People, and Attendance
+(() => {
+  if (!window.matchMedia || !window.matchMedia('(pointer: fine)').matches) return;
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  const searchEl = document.querySelector('#student-search, #people-search, #attendance-search, form.filters input[type="search"]');
+  if (searchEl && !searchEl.value) {
+    searchEl.focus({ preventScroll: true });
+  }
+})();

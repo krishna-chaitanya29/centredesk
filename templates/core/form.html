@@ -13,6 +13,7 @@
   <form method="post"{% if multipart %} enctype="multipart/form-data"{% endif %} class="stack-form">
     {% csrf_token %}
     {% if person_code %}<div class="notice">Centre code: <strong>{{ person_code }}</strong>. The code stays with this person.</div>{% endif %}
+    {% if batch_fee_meta %}{{ batch_fee_meta|json_script:"batch-fee-meta" }}<div id="batch-fee-live-hint" class="notice info" hidden></div>{% endif %}
     {% include 'core/form_fields.html' %}
     {% if multipart %}
     <div id="photo-processing-status" class="photo-status-box" hidden>

@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-041 — Admission & fee collection click-reduction pass (accepted 2026-12-18)
+Removed redundant `admission_start_billing` from `PersonForm` (`core/forms.py`) so `fee_start_month` (`YYYY-MM`) drives immediate vs. future billing automatically; added live batch-fee/due-day preview and auto-fill on `/add/person/` (`batch_fee_meta` in `core/views.py`, `templates/core/form.html`, `static/app.js`); added a 1-tap `Cash paid` POST action directly on due rows in `templates/core/partials/due_student_row.html`; and enabled desktop (`pointer: fine`) auto-focus on primary search bars (`static/app.js`).
+
 ## ADR-040 — Fee start month & due day on student admission and bulk import (accepted 2026-12-18)
 Added `fee_start_month` (`YYYY-MM`) and `fee_due_day` (`1–28`) to `PersonForm` (`core/forms.py`) and `StudentImportForm` (`default_fee_start_month`, `default_fee_due_day`), plus optional `fee_start_month` and `fee_due_day` columns in bulk `.xlsx`/`.csv` imports (`import_students_csv` in `core/services.py` and sample templates in `core/views.py`). `setup_admission_billing` now accepts explicit `starts_on` and `due_day` overrides (defaulting to batch `due_day` / current month when omitted) and automatically generates the first invoice when `starts_on <= today`.
 

@@ -1110,7 +1110,6 @@ def record_form(request, kind, pk=None):
                     sync_person_batches(obj, batches_picked, request.tenant, request.user)
                     if not pk and obj.kind == 'student':
                         adm_cycle = form.cleaned_data.get('admission_fee_cycle', '')
-                        adm_start = form.cleaned_data.get('admission_start_billing') or 'this_month'
                         eff_fee = obj.standard_fee
                         if not eff_fee and batches_picked:
                             first_priced = next((b.default_fee for b in batches_picked if b.fee_cycle != 'none' and b.default_fee), None)
@@ -1118,7 +1117,6 @@ def record_form(request, kind, pk=None):
                         if adm_cycle in ('1', '3') and eff_fee and eff_fee > 0:
                             setup_admission_billing(
                                 request.tenant, request.user, obj, eff_fee, int(adm_cycle),
-                                start_mode=adm_start,
                                 starts_on=form.cleaned_data.get('fee_start_month'),
                                 due_day=form.cleaned_data.get('fee_due_day'),
                             )
@@ -1138,6 +1136,17 @@ def record_form(request, kind, pk=None):
             if kind == 'session': return redirect(f"{reverse('schedule', kwargs={'slug': request.tenant.slug})}?when=upcoming")
             return redirect(target, slug=request.tenant.slug)
     can_delete_batch = kind == 'batch' and instance and not instance.enrollments.exists() and not instance.sessions.exists()
+    batch_fee_meta = {}
+    if kind == 'person' and not pk:
+        for b in Batch.objects.filter(institute=request.tenant, active=True):
+            if b.fee_cycle != 'none' and b.default_fee:
+                batch_fee_meta[str(b.pk)] = {
+                    'name': b.name,
+                    'fee': f'{b.default_fee:.0f}',
+                    'cycle_label': b.get_fee_cycle_display(),
+                    'cycle_val': str(b.fee_interval_months or 1),
+                    'due_day': b.due_day or 1,
+                }
     return render(request, 'core/form.html', {
         'title': f'{"Edit" if pk else "Add"} {label.lower()}',
         'form': form,
@@ -1148,6 +1157,7 @@ def record_form(request, kind, pk=None):
         'multipart': is_person_like,
         'person_code': instance.code if is_person_like and instance else None,
         'person_form': kind == 'person',
+        'batch_fee_meta': batch_fee_meta,
         'editing_batch': kind == 'batch' and instance,
         'can_delete_batch': can_delete_batch,
     })

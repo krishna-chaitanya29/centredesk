@@ -86,10 +86,6 @@ class PersonForm(TenantForm):
         required=False, label='Fee billing cycle',
         help_text='Automatically sets up the student fee plan and first due bill on save.',
     )
-    admission_start_billing = forms.ChoiceField(
-        choices=[('this_month', 'Start charging this month'), ('next_month', 'Start charging next month')],
-        required=False, initial='this_month', label='First bill timing',
-    )
     fee_start_month = forms.CharField(
         required=False, label='First fee month',
         widget=forms.TextInput(attrs={'type': 'month'}),
@@ -124,7 +120,6 @@ class PersonForm(TenantForm):
         if self.instance.pk:
             self.fields.pop('code_prefix')
             self.fields.pop('admission_fee_cycle')
-            self.fields.pop('admission_start_billing')
             self.fields.pop('fee_start_month')
             self.fields.pop('fee_due_day')
             if self.instance.updated_at:
@@ -143,7 +138,7 @@ class PersonForm(TenantForm):
         if not self.instance.has_photo: self.fields.pop('remove_photo')
         field_order = ['name', 'kind', 'code_prefix', 'guardian', 'batches', 'standard_fee']
         if 'admission_fee_cycle' in self.fields:
-            field_order += ['admission_fee_cycle', 'admission_start_billing', 'fee_start_month', 'fee_due_day']
+            field_order += ['admission_fee_cycle', 'fee_start_month', 'fee_due_day']
         field_order += ['email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at']
         self.order_fields(field_order)
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
