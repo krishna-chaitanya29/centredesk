@@ -1116,7 +1116,12 @@ def record_form(request, kind, pk=None):
                             first_priced = next((b.default_fee for b in batches_picked if b.fee_cycle != 'none' and b.default_fee), None)
                             eff_fee = first_priced
                         if adm_cycle in ('1', '3') and eff_fee and eff_fee > 0:
-                            setup_admission_billing(request.tenant, request.user, obj, eff_fee, int(adm_cycle), start_mode=adm_start)
+                            setup_admission_billing(
+                                request.tenant, request.user, obj, eff_fee, int(adm_cycle),
+                                start_mode=adm_start,
+                                starts_on=form.cleaned_data.get('fee_start_month'),
+                                due_day=form.cleaned_data.get('fee_due_day'),
+                            )
                 if kind == 'batch':
                     form.save_m2m()
                     sync_batch_students(obj, list(form.cleaned_data['students']), request.tenant, request.user)
@@ -3473,7 +3478,14 @@ def student_import(request):
     if request.method == 'POST' and form.is_valid():
         try:
             target_batch = form.cleaned_data.get('target_batch')
-            created, skipped_rows = import_students_csv(request.tenant, request.user, form.cleaned_data['csv_file'], target_batch=target_batch)
+            created, skipped_rows = import_students_csv(
+                request.tenant,
+                request.user,
+                form.cleaned_data['csv_file'],
+                target_batch=target_batch,
+                default_fee_start_month=form.cleaned_data.get('default_fee_start_month'),
+                default_fee_due_day=form.cleaned_data.get('default_fee_due_day'),
+            )
             if created:
                 messages.success(request, f'Imported {created} member(s) successfully.')
             if not created and skipped_rows:
@@ -3492,11 +3504,11 @@ def student_import(request):
         'back_url': back_url,
     })
 
-_SAMPLE_HEADERS = ['role', 'roll_number', 'name', 'phone', 'email', 'guardian', 'qualification', 'standard_fee', 'batch']
+_SAMPLE_HEADERS = ['role', 'roll_number', 'name', 'phone', 'email', 'guardian', 'qualification', 'standard_fee', 'batch', 'fee_start_month', 'fee_due_day']
 _SAMPLE_ROWS = [
-    ['student', 'S-201', 'Aarav Sharma', '+919876543210', 'aarav@example.com', 'Rajesh Sharma', '', '3500', 'Morning Batch'],
-    ['teacher', 'T-201', 'Meera Nair', '+919876543211', 'meera@example.com', '', 'M.Sc. Physics', '', 'Morning Batch'],
-    ['staff', 'ST-201', 'Kiran Das', '+919876543212', 'kiran@example.com', '', 'Front desk', '', 'Morning Batch'],
+    ['student', 'S-201', 'Aarav Sharma', '+919876543210', 'aarav@example.com', 'Rajesh Sharma', '', '3500', 'Morning Batch', '2026-12', '10'],
+    ['teacher', 'T-201', 'Meera Nair', '+919876543211', 'meera@example.com', '', 'M.Sc. Physics', '', 'Morning Batch', '', ''],
+    ['staff', 'ST-201', 'Kiran Das', '+919876543212', 'kiran@example.com', '', 'Front desk', '', 'Morning Batch', '', ''],
 ]
 
 @tenant_view('records')

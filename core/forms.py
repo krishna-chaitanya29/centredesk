@@ -61,6 +61,19 @@ class TenantForm(forms.ModelForm):
         for field in self.fields.values():
             if isinstance(field, forms.ModelChoiceField): field.queryset = field.queryset.filter(institute=tenant)
 
+def _parse_month_input(value):
+    raw = (value or '').strip()
+    if not raw:
+        return None
+    m = re.fullmatch(r'(\d{4})-(\d{2})(?:-\d{2})?', raw)
+    if not m:
+        raise forms.ValidationError('Enter a valid month in YYYY-MM format (for example 2026-12).')
+    year, month = int(m.group(1)), int(m.group(2))
+    if not (2000 <= year <= 2100 and 1 <= month <= 12):
+        raise forms.ValidationError('Enter a valid month in YYYY-MM format.')
+    return timezone.localdate().replace(year=year, month=month, day=1)
+
+
 class PersonForm(TenantForm):
     code_prefix = forms.RegexField(r'^[A-Za-z]{1,8}$', max_length=8, label='Centre code prefix', help_text='Letters only. Codes are assigned in order, such as CD001, CD002.')
     batches = forms.ModelMultipleChoiceField(queryset=Batch.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Batches', help_text='Optional. Toggle each batch to assign this person.')
@@ -76,6 +89,16 @@ class PersonForm(TenantForm):
     admission_start_billing = forms.ChoiceField(
         choices=[('this_month', 'Start charging this month'), ('next_month', 'Start charging next month')],
         required=False, initial='this_month', label='First bill timing',
+    )
+    fee_start_month = forms.CharField(
+        required=False, label='First fee month',
+        widget=forms.TextInput(attrs={'type': 'month'}),
+        help_text='Month to start generating fees (defaults to current month).',
+    )
+    fee_due_day = forms.IntegerField(
+        min_value=1, max_value=28, required=False, label='Fee due day (1–28)',
+        widget=forms.NumberInput(attrs={'min': 1, 'max': 28, 'placeholder': 'Batch default (1–28)'}),
+        help_text='Day of each billing month when fees are due. Leave blank to use the selected batch due day.',
     )
     class Meta:
         model = Person
@@ -102,6 +125,8 @@ class PersonForm(TenantForm):
             self.fields.pop('code_prefix')
             self.fields.pop('admission_fee_cycle')
             self.fields.pop('admission_start_billing')
+            self.fields.pop('fee_start_month')
+            self.fields.pop('fee_due_day')
             if self.instance.updated_at:
                 self.fields['loaded_updated_at'].initial = self.instance.updated_at.isoformat()
             student_ids = Enrollment.objects.filter(student=self.instance).values_list('batch_id', flat=True)
@@ -114,13 +139,16 @@ class PersonForm(TenantForm):
             self.fields['code_prefix'].initial = tenant.person_code_prefix
             if not self.is_bound:
                 self.fields['admission_fee_cycle'].initial = '1'
+                self.fields['fee_start_month'].initial = timezone.localdate().strftime('%Y-%m')
         if not self.instance.has_photo: self.fields.pop('remove_photo')
         field_order = ['name', 'kind', 'code_prefix', 'guardian', 'batches', 'standard_fee']
         if 'admission_fee_cycle' in self.fields:
-            field_order += ['admission_fee_cycle', 'admission_start_billing']
+            field_order += ['admission_fee_cycle', 'admission_start_billing', 'fee_start_month', 'fee_due_day']
         field_order += ['email', 'phone', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at']
         self.order_fields(field_order)
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean_fee_start_month(self):
+        return _parse_month_input(self.cleaned_data.get('fee_start_month'))
     def clean_kind(self):
         return self.cleaned_data.get('kind') or (self.instance.kind if self.instance and self.instance.pk else 'student')
     def clean_phone(self):
@@ -227,6 +255,8 @@ class TeacherForm(TenantForm):
             self.fields.pop('remove_photo')
         self.order_fields(['name', 'kind', 'email', 'phone', 'address', 'qualification', 'code_prefix', 'batches', 'joined_on', 'active', 'photo_capture', 'photo_upload', 'remove_photo', 'loaded_updated_at'])
     def clean_code_prefix(self): return self.cleaned_data['code_prefix'].upper()
+    def clean_fee_start_month(self):
+        return _parse_month_input(self.cleaned_data.get('fee_start_month'))
     def clean_kind(self):
         return self.cleaned_data.get('kind') or 'teacher'
     def clean_phone(self):
@@ -505,11 +535,28 @@ class StudentImportForm(forms.Form):
         label='Assign to batch (optional default)',
         help_text='Used when a row leaves the batch column blank.',
     )
+    default_fee_start_month = forms.CharField(
+        required=False,
+        label='Default first fee month (optional)',
+        widget=forms.TextInput(attrs={'type': 'month'}),
+        help_text='Used when a spreadsheet row leaves fee_start_month blank (defaults to current month).',
+    )
+    default_fee_due_day = forms.IntegerField(
+        min_value=1, max_value=28, required=False,
+        label='Default fee due day (1–28, optional)',
+        widget=forms.NumberInput(attrs={'min': 1, 'max': 28, 'placeholder': 'Batch default (1–28)'}),
+        help_text='Used when a spreadsheet row leaves fee_due_day blank.',
+    )
 
     def __init__(self, *args, tenant=None, **kwargs):
         super().__init__(*args, **kwargs)
+        if not self.is_bound:
+            self.fields['default_fee_start_month'].initial = timezone.localdate().strftime('%Y-%m')
         if tenant is not None:
             self.fields['target_batch'].queryset = Batch.objects.filter(institute=tenant, active=True).order_by('name')
+
+    def clean_default_fee_start_month(self):
+        return _parse_month_input(self.cleaned_data.get('default_fee_start_month'))
 
 class WeeklyScheduleForm(forms.Form):
     WEEKDAYS = [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')]

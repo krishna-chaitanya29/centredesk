@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-040 — Fee start month & due day on student admission and bulk import (accepted 2026-12-18)
+Added `fee_start_month` (`YYYY-MM`) and `fee_due_day` (`1–28`) to `PersonForm` (`core/forms.py`) and `StudentImportForm` (`default_fee_start_month`, `default_fee_due_day`), plus optional `fee_start_month` and `fee_due_day` columns in bulk `.xlsx`/`.csv` imports (`import_students_csv` in `core/services.py` and sample templates in `core/views.py`). `setup_admission_billing` now accepts explicit `starts_on` and `due_day` overrides (defaulting to batch `due_day` / current month when omitted) and automatically generates the first invoice when `starts_on <= today`.
+
 ## ADR-039 — 14-day free trial, annual custom pricing & anti-clone security hardening (accepted 2026-12-17)
 Updated `OfficialSiteConfig` (`core/models.py` + migration `0033`) and `templates/core/landing.html` to offer a 14-day free trial and annual (year-wise) custom subscriptions negotiated with the team based on student strength and usability, displaying direct contact details (`kc.koti85131@gmail.com` and `+91 8309291184`). Added `SecurityHeadersMiddleware` (`core/middleware.py`) enforcing `Content-Security-Policy` (`frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`), `Permissions-Policy`, `X-Robots-Tag: noindex, nofollow, noarchive` and `Cache-Control: no-store, private` on private/authenticated routes, `/robots.txt`, and IP-based signup throttling (5 attempts/hour).
 

@@ -1,5 +1,11 @@
 # Implementation plan
 
+## Fee start month & due day on admission & bulk import — 2026-12-18
+
+- [x] Add `fee_start_month` (`YYYY-MM`) and `fee_due_day` (`1–28`) to `PersonForm` and `StudentImportForm` (`core/forms.py`), with student-field visibility in `templates/core/form_fields.html`.
+- [x] Update `setup_admission_billing` and `import_students_csv` (`core/services.py`) plus `_SAMPLE_HEADERS`/`_SAMPLE_ROWS` (`core/views.py`, `templates/core/people_import.html`) to create `BillingSchedule` and generate due invoices on admission or bulk import.
+- [x] Verify with `test_admission_and_bulk_import_fee_start_month_and_due_day` (`137` tests, `OK (skipped=2)` on SQLite).
+
 ## Landing page 14-day trial, annual custom pricing & security hardening — 2026-12-17
 
 - [x] Switch `OfficialSiteConfig` defaults and existing DB row via migration `0033` to 14-day free trial + `kc.koti85131@gmail.com` / `+91 8309291184`.

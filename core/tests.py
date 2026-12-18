@@ -2490,3 +2490,67 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertEqual(priv.status_code, 200)
         self.assertIn('noindex', priv['X-Robots-Tag'])
         self.assertIn('no-store', priv['Cache-Control'])
+
+    def test_admission_and_bulk_import_fee_start_month_and_due_day(self):
+        self.client.force_login(self.owner)
+        add_url = reverse('add', kwargs={'slug': self.t.slug, 'kind': 'person'})
+        cur_ym = self.today.strftime('%Y-%m')
+        res_cur = self.client.post(add_url, {
+            'name': 'Riya Sen',
+            'kind': 'student',
+            'code_prefix': 'CD',
+            'guardian': 'Mr. Sen',
+            'standard_fee': '2500',
+            'joined_on': self.today.isoformat(),
+            'admission_fee_cycle': '1',
+            'admission_start_billing': 'this_month',
+            'fee_start_month': cur_ym,
+            'fee_due_day': '12',
+            'active': 'on',
+        })
+        self.assertEqual(res_cur.status_code, 302)
+        riya = Person.objects.get(institute=self.t, name='Riya Sen')
+        sched_riya = BillingSchedule.objects.get(institute=self.t, student=riya)
+        self.assertEqual(sched_riya.due_day, 12)
+        self.assertEqual(sched_riya.starts_on, self.today.replace(day=1))
+        inv_riya = Invoice.objects.get(institute=self.t, student=riya)
+        self.assertEqual(inv_riya.due_date.day, 12)
+
+        next_m = (self.today.replace(day=28) + timedelta(days=5)).replace(day=1)
+        res_fut = self.client.post(add_url, {
+            'name': 'Kabir Mehta',
+            'kind': 'student',
+            'code_prefix': 'CD',
+            'guardian': 'Ms. Mehta',
+            'standard_fee': '3000',
+            'joined_on': self.today.isoformat(),
+            'admission_fee_cycle': '1',
+            'admission_start_billing': 'this_month',
+            'fee_start_month': next_m.strftime('%Y-%m'),
+            'fee_due_day': '18',
+            'active': 'on',
+        })
+        self.assertEqual(res_fut.status_code, 302)
+        kabir = Person.objects.get(institute=self.t, name='Kabir Mehta')
+        sched_kabir = BillingSchedule.objects.get(institute=self.t, student=kabir)
+        self.assertEqual(sched_kabir.starts_on, next_m)
+        self.assertEqual(sched_kabir.due_day, 18)
+        self.assertFalse(Invoice.objects.filter(institute=self.t, student=kabir).exists())
+
+        sample_csv = self.client.get(reverse('student_import_sample', kwargs={'slug': self.t.slug}))
+        self.assertContains(sample_csv, 'fee_start_month,fee_due_day')
+        csv_body = (
+            'role,roll_number,name,phone,email,guardian,qualification,standard_fee,batch,fee_start_month,fee_due_day\n'
+            f'student,S-881,Neha Verma,+919811122233,neha@example.com,Raj Verma,,4000,,{cur_ym},15\n'
+        ).encode('utf-8')
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        imp_res = self.client.post(reverse('student_import', kwargs={'slug': self.t.slug}), {
+            'csv_file': SimpleUploadedFile('roster.csv', csv_body, content_type='text/csv'),
+        })
+        self.assertEqual(imp_res.status_code, 302)
+        neha = Person.objects.get(institute=self.t, code='S-881')
+        sched_neha = BillingSchedule.objects.get(institute=self.t, student=neha)
+        self.assertEqual(sched_neha.due_day, 15)
+        self.assertEqual(sched_neha.amount, Decimal('4000'))
+        inv_neha = Invoice.objects.get(institute=self.t, student=neha)
+        self.assertEqual(inv_neha.due_date.day, 15)

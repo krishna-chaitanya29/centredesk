@@ -175,31 +175,38 @@ def sync_person_batches(person, batches, tenant, user):
         for batch in Batch.objects.filter(institute=tenant, pk__in=current - selected): batch.staff_members.remove(person)
 
 @transaction.atomic
-def setup_admission_billing(tenant, user, student, amount, interval_months, start_mode='this_month'):
+def setup_admission_billing(tenant, user, student, amount, interval_months, start_mode='this_month', *, starts_on=None, due_day=None):
     """Create or update an active BillingSchedule at student admission and generate due bill if starting now."""
     lock_writable(tenant)
     if not amount or amount <= 0 or interval_months not in (1, 2, 3):
         return None
     batches = list(Batch.objects.filter(institute=tenant, enrollments__student=student).order_by('pk'))
-    due_day = min(max(int(batches[0].due_day if batches else 1), 1), 28)
+    if due_day is not None:
+        resolved_due_day = min(max(int(due_day), 1), 28)
+    else:
+        resolved_due_day = min(max(int(batches[0].due_day if batches else 1), 1), 28)
     anchor = student.joined_on or timezone.localdate()
-    starts_on = add_months(anchor.replace(day=1), 1) if start_mode == 'next_month' else anchor.replace(day=1)
+    if starts_on is not None:
+        resolved_starts_on = starts_on.replace(day=1)
+    else:
+        resolved_starts_on = add_months(anchor.replace(day=1), 1) if start_mode == 'next_month' else anchor.replace(day=1)
     sched, created = BillingSchedule.objects.get_or_create(
         institute=tenant,
         student=student,
-        defaults={'amount': amount, 'interval_months': interval_months, 'starts_on': starts_on, 'due_day': due_day, 'active': True},
+        defaults={'amount': amount, 'interval_months': interval_months, 'starts_on': resolved_starts_on, 'due_day': resolved_due_day, 'active': True},
     )
     if not created:
         sched.amount = amount
         sched.interval_months = interval_months
-        sched.due_day = due_day
+        sched.starts_on = resolved_starts_on
+        sched.due_day = resolved_due_day
         sched.active = True
         sched.full_clean()
         sched.save()
     else:
         sched.full_clean()
         audit(tenant, user, 'fee plan created at admission', sched)
-    if start_mode != 'next_month' and starts_on <= timezone.localdate():
+    if resolved_starts_on <= timezone.localdate() and (starts_on is not None or start_mode != 'next_month'):
         generate_due_invoices(tenant, user, sched.pk)
     return sched
 
@@ -635,7 +642,7 @@ def _norm_phone(value):
     return digits
 
 @transaction.atomic
-def import_students_csv(tenant, user, uploaded_file, *, target_batch=None):
+def import_students_csv(tenant, user, uploaded_file, *, target_batch=None, default_fee_start_month=None, default_fee_due_day=None):
     """Import students, teachers, or staff from an .xlsx (Excel/Google Sheets) or UTF-8 .csv file."""
     lock_writable(tenant)
     headers, dict_rows = read_spreadsheet_rows(uploaded_file)
@@ -699,6 +706,29 @@ def import_students_csv(tenant, user, uploaded_file, *, target_batch=None):
             except (InvalidOperation, ValueError):
                 skipped.append(f'Row {idx} ({name}): invalid fee "{fee_raw}".')
                 continue
+        row_start_month = default_fee_start_month
+        start_month_raw = norm_row.get('fee_start_month') or norm_row.get('start_month') or norm_row.get('billing_start') or ''
+        if start_month_raw and kind == 'student':
+            m_match = re.fullmatch(r'(\d{4})-(\d{2})(?:-\d{2})?', start_month_raw)
+            if not m_match:
+                skipped.append(f'Row {idx} ({name}): invalid fee_start_month "{start_month_raw}" (use YYYY-MM).')
+                continue
+            sm_year, sm_month = int(m_match.group(1)), int(m_match.group(2))
+            if not (2000 <= sm_year <= 2100 and 1 <= sm_month <= 12):
+                skipped.append(f'Row {idx} ({name}): invalid fee_start_month "{start_month_raw}".')
+                continue
+            row_start_month = timezone.localdate().replace(year=sm_year, month=sm_month, day=1)
+        row_due_day = default_fee_due_day
+        due_day_raw = norm_row.get('fee_due_day') or norm_row.get('due_day') or norm_row.get('due_date') or ''
+        if due_day_raw and kind == 'student':
+            try:
+                parsed_day = int(due_day_raw)
+                if not (1 <= parsed_day <= 28):
+                    raise ValueError
+                row_due_day = parsed_day
+            except ValueError:
+                skipped.append(f'Row {idx} ({name}): invalid fee_due_day "{due_day_raw}" (use 1–28).')
+                continue
         person = Person(
             institute=tenant,
             kind=kind,
@@ -728,6 +758,14 @@ def import_students_csv(tenant, user, uploaded_file, *, target_batch=None):
                     batch_obj.additional_teachers.add(person)
             elif kind == 'staff':
                 batch_obj.staff_members.add(person)
+        if kind == 'student':
+            eff_fee = fee or (batch_obj.default_fee if batch_obj and batch_obj.fee_cycle != 'none' and batch_obj.default_fee else None)
+            eff_cycle = batch_obj.fee_interval_months if batch_obj and batch_obj.fee_interval_months in (1, 2, 3) else 1
+            if eff_fee and eff_fee > 0:
+                setup_admission_billing(
+                    tenant, user, person, eff_fee, eff_cycle,
+                    starts_on=row_start_month, due_day=row_due_day,
+                )
         created += 1
     return created, skipped
 
