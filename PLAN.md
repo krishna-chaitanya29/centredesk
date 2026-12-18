@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Liquid Glass & Frosted SaaS UI System — 2026-12-18
+
+- [x] Add ambient mesh backdrop (`body`), frosted translucent `.topbar` and `.mobile-bottom-nav`, and `backdrop-filter` glass cards/panels/dropdowns with specular rim lighting in `static/app.css` (light + dark mode).
+- [x] Add glass lens hover elevation on launcher tiles and cards, plus specular-rimmed primary/secondary glass buttons.
+
 ## Admission & fee collection click-reduction pass — 2026-12-18
 
 - [x] Remove redundant `admission_start_billing` from `PersonForm` (`core/forms.py`) and let `fee_start_month` drive billing start automatically.

@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-042 — Liquid Glass & Frosted SaaS UI System (accepted 2026-12-18)
+Upgraded `static/app.css` with a cross-app Liquid Glass & Frosted SaaS UI system (inspired by 21st.dev glassmorphism patterns): subtle multi-stop ambient mesh backdrop in light and dark modes, frosted translucent `.topbar` and `.mobile-bottom-nav`, `backdrop-filter: blur(14px)` glass surfaces with specular top-rim highlights across `.panel`, `.stats`, `.app-tile`, `.batch-card`, `.export-card`, `.auth-card`, `.filters`, and 3-line overflow menus, plus glass lens hover depth and specular-rimmed primary/secondary buttons.
+
 ## ADR-041 — Admission & fee collection click-reduction pass (accepted 2026-12-18)
 Removed redundant `admission_start_billing` from `PersonForm` (`core/forms.py`) so `fee_start_month` (`YYYY-MM`) drives immediate vs. future billing automatically; added live batch-fee/due-day preview and auto-fill on `/add/person/` (`batch_fee_meta` in `core/views.py`, `templates/core/form.html`, `static/app.js`); added a 1-tap `Cash paid` POST action directly on due rows in `templates/core/partials/due_student_row.html`; and enabled desktop (`pointer: fine`) auto-focus on primary search bars (`static/app.js`).
 
