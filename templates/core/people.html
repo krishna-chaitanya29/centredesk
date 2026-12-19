@@ -39,12 +39,18 @@
       <select id="status" name="status">
         <option value="">All statuses</option>
         <option value="active" {% if status == 'active' %}selected{% endif %}>Active</option>
-        <option value="inactive" {% if status == 'inactive' %}selected{% endif %}>Inactive</option>
+        <option value="inactive" {% if status == 'inactive' %}selected{% endif %}>Discontinued</option>
       </select>
     </div>
     <button class="button secondary">Search</button>
     {% if q or kind or status %}<a class="text-button" href="{% url 'people' tenant.slug %}">Clear</a>{% endif %}
   </form>
+
+  <div class="batch-tabs" style="margin-top:12px;" role="navigation" aria-label="People status filter">
+    <a class="batch-tab {% if not status %}active{% endif %}" href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}{% if kind %}kind={{ kind }}{% endif %}">All ({{ total_people }})</a>
+    <a class="batch-tab {% if status == 'active' %}active{% endif %}" href="?status=active{% if q %}&amp;q={{ q|urlencode }}{% endif %}{% if kind %}&amp;kind={{ kind }}{% endif %}">Active ({{ active_people_count }})</a>
+    <a class="batch-tab {% if status == 'inactive' %}active{% endif %}" href="?status=inactive{% if q %}&amp;q={{ q|urlencode }}{% endif %}{% if kind %}&amp;kind={{ kind }}{% endif %}">Discontinued ({{ discontinued_people_count }})</a>
+  </div>
 
   <div id="people-live-results" class="spaced">
     {% if requested %}
@@ -66,7 +72,7 @@
               <div class="fee-chip-row">
                 <span class="fee-chip info">{{ p.code }}</span>
                 <span class="fee-chip {% if p.kind == 'student' %}tone-batch{% elif p.kind == 'teacher' %}tone-period{% else %}neutral{% endif %}">{{ p.get_kind_display }}</span>
-                <span class="fee-chip {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span>
+                <span class="fee-chip {% if p.active %}success{% else %}danger{% endif %}">{% if p.active %}Active{% else %}Discontinued{% endif %}</span>
                 {% if p.phone %}<span class="fee-chip neutral">{{ p.phone }}</span>{% endif %}
                 {% if p.guardian or p.father_name %}<span class="fee-chip tone-muted">G: {{ p.guardian|default:p.father_name }}</span>{% endif %}
                 {% if p.standard_fee %}<span class="fee-chip warning">₹{{ p.standard_fee|floatformat:0 }}</span>{% endif %}
@@ -81,7 +87,7 @@
             {% endif %}
             {% if 'records' in permissions %}<a class="button secondary" href="{% url 'edit' tenant.slug 'person' p.pk %}">Edit</a>{% endif %}
             <a class="button secondary" href="{% url 'person_detail' tenant.slug p.pk %}">Profile →</a>
-            <details class="status-history"><summary>History</summary>{% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Inactive{% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}</details>
+            <details class="status-history"><summary>History</summary>{% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Discontinued{% endif %}{% if event.reason %} ({{ event.reason }}){% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}</details>
           </div>
         </div>
         {% empty %}
@@ -99,7 +105,7 @@
               <div class="fee-chip-row" style="margin-top:6px;">
                 <span class="fee-chip info">{{ p.code }}</span>
                 <span class="fee-chip {% if p.kind == 'student' %}tone-batch{% elif p.kind == 'teacher' %}tone-period{% else %}neutral{% endif %}">{{ p.get_kind_display }}</span>
-                <span class="fee-chip {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span>
+                <span class="fee-chip {% if p.active %}success{% else %}danger{% endif %}">{% if p.active %}Active{% else %}Discontinued{% endif %}</span>
               </div>
               <small class="muted" style="display:block;margin-top:6px;">
                 Batch: {% include "core/person_batch_names.html" %}
@@ -115,7 +121,7 @@
           <details><summary>Details and history</summary>
             <div class="compact-record-history">
               <strong>Status history</strong>
-              {% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Inactive{% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}
+              {% for event in p.status_events.all %}<small>{{ event.changed_at|date:'d M Y H:i' }} — {% if event.active %}Active{% else %}Discontinued{% endif %}{% if event.reason %} ({{ event.reason }}){% endif %}</small>{% empty %}<small>No changes recorded.</small>{% endfor %}
             </div>
           </details>
         </article>

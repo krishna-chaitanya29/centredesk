@@ -45,11 +45,17 @@
     <select id="batch-status" name="status">
       <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All batches</option>
       <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active only</option>
-      <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Inactive only</option>
+      <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Discontinued only</option>
     </select>
   </div>
   <button class="button secondary">Filter</button>
 </form>
+
+<div class="batch-tabs spaced" role="navigation" aria-label="Batch status filter">
+  <a class="batch-tab {% if status_filter == 'all' %}active{% endif %}" href="?status=all{% if query %}&amp;q={{ query|urlencode }}{% endif %}">All ({{ total_all_batches }})</a>
+  <a class="batch-tab {% if status_filter == 'active' %}active{% endif %}" href="?status=active{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Active ({{ all_active_batches_count }})</a>
+  <a class="batch-tab {% if status_filter == 'inactive' %}active{% endif %}" href="?status=inactive{% if query %}&amp;q={{ query|urlencode }}{% endif %}">Discontinued ({{ discontinued_batches_count }})</a>
+</div>
 
 <div class="batch-list spaced">
   {% for row in rows %}{% with b=row.batch %}
@@ -63,7 +69,7 @@
         </div>
       </div>
       <div class="actions" style="gap:6px;">
-        <span class="badge {% if b.active %}success{% else %}neutral{% endif %}"><span class="batch-status-dot" aria-hidden="true"></span>{% if b.active %}Active{% else %}Inactive{% endif %}</span>
+        <span class="badge {% if b.active %}success{% else %}danger{% endif %}"><span class="batch-status-dot" aria-hidden="true"></span>{% if b.active %}Active{% else %}Discontinued{% endif %}</span>
         {% if 'records' in permissions %}<a class="button secondary sm" href="{% url 'edit' tenant.slug 'batch' b.pk %}">Edit</a>{% endif %}
       </div>
     </div>

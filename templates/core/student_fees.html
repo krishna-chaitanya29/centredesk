@@ -18,6 +18,7 @@
       <h2>{{ student.name }}</h2>
       <div class="fee-chip-row" style="margin:6px 0;">
         <span class="fee-chip info">{{ student.code }}</span>
+        {% if not student.active %}<span class="fee-chip danger">Discontinued</span>{% endif %}
         {% for batch in batches %}<span class="fee-chip tone-batch">{{ batch.name }}</span>{% empty %}<span class="fee-chip warning">Not enrolled in a batch</span>{% endfor %}
         {% if student.phone %}<span class="fee-chip neutral">{{ student.phone }}</span>{% else %}<span class="fee-chip warning">No phone</span>{% endif %}
       </div>

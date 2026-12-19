@@ -32,7 +32,7 @@ from ..models import Institute, Membership, Subscription, Person, Batch, Enrollm
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
-from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, discontinue_person, reactivate_person, get_person_delete_impact, permanently_delete_person, discontinue_batch, reactivate_batch, get_batch_delete_impact, permanently_delete_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
@@ -61,7 +61,7 @@ _SAMPLE_ROWS = [
 ]
 
 
-__all__ = ['batch_detail', 'batch_export', 'batches', 'bulk_id_cards', 'people', 'person_detail', 'record_form', 'remove_record', 'student_id_card', 'student_import', 'student_import_sample', 'student_import_sample_xlsx']
+__all__ = ['batch_detail', 'batch_export', 'batch_lifecycle', 'batches', 'bulk_id_cards', 'people', 'person_detail', 'person_lifecycle', 'record_form', 'remove_record', 'student_id_card', 'student_import', 'student_import_sample', 'student_import_sample_xlsx']
 
 @tenant_view()
 def people(request):
@@ -72,6 +72,8 @@ def people(request):
     requested = True
     base_qs = Person.objects.filter(institute=request.tenant)
     total_people = base_qs.count()
+    active_people_count = base_qs.filter(active=True).count()
+    discontinued_people_count = total_people - active_people_count
     students_count = base_qs.filter(kind='student').count()
     staff_count = total_people - students_count
     rows = []
@@ -88,7 +90,8 @@ def people(request):
             qs = qs.filter(kind=kind)
         if status == 'active':
             qs = qs.filter(active=True)
-        elif status == 'inactive':
+        elif status in ('inactive', 'discontinued'):
+            status = 'inactive'
             qs = qs.filter(active=False)
         else:
             status = ''
@@ -96,7 +99,7 @@ def people(request):
         rows = page_obj.object_list
     else:
         status = ''
-    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'page_obj': page_obj, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people, 'students_count': students_count, 'staff_count': staff_count})
+    return render(request, 'core/people.html', {'title': 'People', 'rows': rows, 'page_obj': page_obj, 'q': q, 'kind': kind, 'status': status, 'kinds': Person.KINDS, 'requested': requested, 'show_all': show_all, 'total_people': total_people, 'active_people_count': active_people_count, 'discontinued_people_count': discontinued_people_count, 'students_count': students_count, 'staff_count': staff_count})
 
 
 @tenant_view()
@@ -116,12 +119,22 @@ def person_detail(request, pk):
     invoices = []
     fee_billed = fee_paid = fee_pending = Decimal('0')
     has_billing_setup = False
+    unpaid_invoices_count = 0
     if person.kind == 'student' and 'finance' in request.permissions:
-        invoices = list(Invoice.objects.filter(institute=request.tenant, student=person).prefetch_related('payments').order_by('-due_date', '-pk')[:10])
-        fee_billed = sum((i.amount for i in invoices if not i.waived), Decimal('0'))
-        fee_paid = sum((i.paid for i in invoices), Decimal('0'))
-        fee_pending = sum((i.balance for i in invoices), Decimal('0'))
-        has_billing_setup = bool(invoices) or BillingSchedule.objects.filter(institute=request.tenant, student=person).exists()
+        all_student_invoices = list(Invoice.objects.filter(institute=request.tenant, student=person).prefetch_related('payments').order_by('-due_date', '-pk'))
+        invoices = all_student_invoices[:10]
+        fee_billed = sum((i.amount for i in all_student_invoices if not i.waived), Decimal('0'))
+        fee_paid = sum((i.paid for i in all_student_invoices), Decimal('0'))
+        fee_pending = sum((i.balance for i in all_student_invoices), Decimal('0'))
+        unpaid_invoices_count = sum(1 for i in all_student_invoices if not i.waived and i.balance > 0)
+        has_billing_setup = bool(all_student_invoices) or BillingSchedule.objects.filter(institute=request.tenant, student=person).exists()
+    elif person.kind == 'student':
+        unpaid_invoices_count = sum(
+            1 for i in Invoice.objects.filter(institute=request.tenant, student=person, waived=False).prefetch_related('payments')
+            if i.balance > 0
+        )
+    delete_impact = get_person_delete_impact(request.tenant, person)
+    discontinued_event = next((e for e in person.status_events.all() if not e.active), None)
     wa_url = None
     if person.phone:
         try:
@@ -141,10 +154,65 @@ def person_detail(request, pk):
         'fee_paid': fee_paid,
         'fee_pending': fee_pending,
         'has_billing_setup': has_billing_setup,
+        'unpaid_invoices_count': unpaid_invoices_count,
+        'delete_impact': delete_impact,
+        'discontinued_event': discontinued_event,
+        'is_owner': request.membership.role == 'owner',
         'wa_url': wa_url,
         'back_url': reverse('people', kwargs={'slug': request.tenant.slug}),
         'back_label': 'Back to people',
     })
+
+
+@require_POST
+@tenant_view('records')
+def person_lifecycle(request, pk):
+    person = get_object_or_404(Person, pk=pk, institute=request.tenant)
+    action = request.POST.get('action', '')
+    if action == 'discontinue':
+        reason = request.POST.get('reason', '')
+        unenroll = bool(request.POST.get('unenroll_batches'))
+        waive = bool(request.POST.get('waive_unpaid')) and ('finance' in request.permissions)
+        revoke_login = bool(request.POST.get('revoke_team_login'))
+        try:
+            discontinue_person(
+                request.tenant,
+                request.user,
+                person.pk,
+                reason=reason,
+                unenroll_batches=unenroll,
+                waive_unpaid=waive,
+                revoke_team_login=revoke_login,
+            )
+            messages.success(request, f'{person.name} ({person.code}) marked as Discontinued.')
+        except ValidationError as err:
+            messages.error(request, '; '.join(err.messages))
+        return redirect('person_detail', slug=request.tenant.slug, pk=person.pk)
+    if action == 'reactivate':
+        reason = request.POST.get('reason', '')
+        try:
+            reactivate_person(request.tenant, request.user, person.pk, reason=reason)
+            messages.success(request, f'{person.name} ({person.code}) reactivated.')
+        except ValidationError as err:
+            messages.error(request, '; '.join(err.messages))
+        return redirect('person_detail', slug=request.tenant.slug, pk=person.pk)
+    if action == 'permanent_delete':
+        if request.membership.role != 'owner':
+            raise PermissionDenied
+        try:
+            label = permanently_delete_person(
+                request.tenant,
+                request.user,
+                person.pk,
+                confirm_text=request.POST.get('confirm_text', ''),
+                confirm_purge=bool(request.POST.get('confirm_purge')),
+            )
+            messages.success(request, f'Permanently deleted {label} and all linked records.')
+            return redirect('people', slug=request.tenant.slug)
+        except ValidationError as err:
+            messages.error(request, '; '.join(err.messages))
+            return redirect('person_detail', slug=request.tenant.slug, pk=person.pk)
+    raise Http404
 
 
 @tenant_view()
@@ -225,6 +293,8 @@ def record_form(request, kind, pk=None):
         'batch_fee_meta': batch_fee_meta,
         'editing_batch': kind == 'batch' and instance,
         'can_delete_batch': can_delete_batch,
+        'batch_delete_impact': get_batch_delete_impact(request.tenant, instance) if kind == 'batch' and instance else None,
+        'is_owner': request.membership.role == 'owner',
     })
 
 
@@ -248,8 +318,16 @@ def batches(request):
         qs = qs.filter(Q(name__icontains=query) | Q(course__icontains=query))
     if status_filter == 'active':
         qs = qs.filter(active=True)
-    elif status_filter == 'inactive':
+    elif status_filter in ('inactive', 'discontinued'):
+        status_filter = 'inactive'
         qs = qs.filter(active=False)
+    else:
+        status_filter = 'all'
+
+    all_batches_qs = Batch.objects.filter(institute=request.tenant)
+    total_all_batches = all_batches_qs.count()
+    all_active_batches_count = all_batches_qs.filter(active=True).count()
+    discontinued_batches_count = total_all_batches - all_active_batches_count
 
     rows = []
     active_batches_count = 0
@@ -273,6 +351,9 @@ def batches(request):
         'query': query,
         'status_filter': status_filter,
         'active_batches_count': active_batches_count,
+        'total_all_batches': total_all_batches,
+        'all_active_batches_count': all_active_batches_count,
+        'discontinued_batches_count': discontinued_batches_count,
         'total_enrolled': total_enrolled,
         'total_teachers': total_teachers,
     })
@@ -509,7 +590,54 @@ def batch_detail(request, batch_slug):
         'quick_person_form': quick_person_form,
         'fee_conflicts': fee_conflicts,
         'other_batches': other_batches,
+        'delete_impact': get_batch_delete_impact(request.tenant, batch),
+        'future_sessions_count': ClassSession.objects.filter(institute=request.tenant, batch=batch, ends_at__gt=timezone.now()).count(),
+        'is_owner': request.membership.role == 'owner',
     })
+
+
+@require_POST
+@tenant_view('records')
+def batch_lifecycle(request, batch_slug):
+    batch = get_object_or_404(Batch, institute=request.tenant, slug=batch_slug)
+    action = request.POST.get('action', '')
+    if action == 'discontinue':
+        try:
+            discontinue_batch(
+                request.tenant,
+                request.user,
+                batch.pk,
+                remove_future_sessions=bool(request.POST.get('remove_future_sessions')),
+                unenroll_students=bool(request.POST.get('unenroll_students')),
+            )
+            messages.success(request, f'Batch "{batch.name}" marked as Discontinued.')
+        except ValidationError as err:
+            messages.error(request, '; '.join(err.messages))
+        return redirect('batch_detail', slug=request.tenant.slug, batch_slug=batch.slug)
+    if action == 'reactivate':
+        try:
+            reactivate_batch(request.tenant, request.user, batch.pk)
+            messages.success(request, f'Batch "{batch.name}" reactivated.')
+        except ValidationError as err:
+            messages.error(request, '; '.join(err.messages))
+        return redirect('batch_detail', slug=request.tenant.slug, batch_slug=batch.slug)
+    if action == 'permanent_delete':
+        if request.membership.role != 'owner':
+            raise PermissionDenied
+        try:
+            name = permanently_delete_batch(
+                request.tenant,
+                request.user,
+                batch.pk,
+                confirm_name=request.POST.get('confirm_name', ''),
+                confirm_purge=bool(request.POST.get('confirm_purge')),
+            )
+            messages.success(request, f'Permanently deleted batch "{name}".')
+            return redirect('batches', slug=request.tenant.slug)
+        except ValidationError as err:
+            messages.error(request, '; '.join(err.messages))
+            return redirect('batch_detail', slug=request.tenant.slug, batch_slug=batch.slug)
+    raise Http404
 
 
 @tenant_view()

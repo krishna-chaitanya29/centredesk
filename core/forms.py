@@ -99,8 +99,8 @@ class PersonForm(TenantForm):
     class Meta:
         model = Person
         fields = ['name', 'kind', 'email', 'phone', 'guardian', 'standard_fee', 'joined_on', 'active']
-        labels = {'guardian': 'Father / mother / guardian', 'standard_fee': 'Monthly / cycle fee (INR)'}
-        help_texts = {'standard_fee': 'Leave blank to use the selected batch default fee.'}
+        labels = {'guardian': 'Father / mother / guardian', 'standard_fee': 'Monthly / cycle fee (INR)', 'active': 'Active'}
+        help_texts = {'standard_fee': 'Leave blank to use the selected batch default fee.', 'active': 'Uncheck to mark as Discontinued without erasing attendance or fee receipts.'}
         widgets = {
             'kind': forms.HiddenInput(),
             'joined_on': forms.DateInput(attrs={'type': 'date'}),
@@ -227,6 +227,7 @@ class TeacherForm(TenantForm):
     class Meta:
         model = Person
         fields = ['name', 'kind', 'email', 'phone', 'address', 'qualification', 'joined_on', 'active']
+        help_texts = {'active': 'Uncheck to mark as Discontinued without erasing batch or attendance history.'}
         widgets = {'joined_on': forms.DateInput(attrs={'type': 'date'})}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -296,6 +297,7 @@ class BatchForm(TenantForm):
         help_texts = {
             'default_fee': 'Applied to newly enrolled students without a conflicting schedule.',
             'due_day': 'Day of each billing month/term when fees are due (1–28).',
+            'active': 'Uncheck to mark as Discontinued while keeping student fee & roster history.',
         }
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

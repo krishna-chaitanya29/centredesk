@@ -268,6 +268,221 @@ def delete_empty_batch(tenant, user, batch_id):
     audit(tenant, user, 'deleted', batch)
     batch.delete()
 
+
+def get_person_delete_impact(tenant, person):
+    """Summarize linked records that would be permanently deleted with this person."""
+    inv_qs = Invoice.objects.filter(institute=tenant, student=person)
+    inv_ids = list(inv_qs.values_list('pk', flat=True))
+    payments_count = Payment.objects.filter(institute=tenant, invoice_id__in=inv_ids).count() if inv_ids else 0
+    enrollments_count = Enrollment.objects.filter(institute=tenant, student=person).count()
+    attendance_count = Attendance.objects.filter(institute=tenant, person=person).count()
+    schedule_count = BillingSchedule.objects.filter(institute=tenant, student=person).count()
+    teaching_batches_count = Batch.objects.filter(institute=tenant, teacher=person).count()
+    extra_teaching_count = person.additional_teaching_batches.filter(institute=tenant).count()
+    staff_batches_count = person.staff_batches.filter(institute=tenant).count()
+    team_logins_count = Membership.objects.filter(institute=tenant, person=person).exclude(role='owner').count()
+    has_history = bool(inv_ids or payments_count or attendance_count or schedule_count or teaching_batches_count)
+    return {
+        'enrollments': enrollments_count,
+        'attendance': attendance_count,
+        'invoices': len(inv_ids),
+        'payments': payments_count,
+        'billing_schedules': schedule_count,
+        'teaching_batches': teaching_batches_count,
+        'extra_teaching_batches': extra_teaching_count,
+        'staff_batches': staff_batches_count,
+        'team_logins': team_logins_count,
+        'has_history': has_history,
+    }
+
+
+@transaction.atomic
+def discontinue_person(
+    tenant, user, person_id, *,
+    reason='', unenroll_batches=True, waive_unpaid=False, revoke_team_login=True,
+):
+    """Mark a student, teacher, or staff member discontinued with optional batch, fee, and login cleanup."""
+    lock_writable(tenant)
+    person = Person.objects.select_for_update().get(pk=person_id, institute=tenant)
+    clean_reason = (reason or '').strip()[:200]
+    was_active = person.active
+    person.active = False
+    person.save(update_fields=['active', 'updated_at'])
+    if was_active or clean_reason:
+        PersonStatusEvent.objects.create(
+            institute=tenant,
+            person=person,
+            active=False,
+            reason=clean_reason,
+            changed_by=user,
+        )
+    if person.kind == 'student':
+        BillingSchedule.objects.filter(institute=tenant, student=person, active=True).update(active=False)
+        if unenroll_batches:
+            for enr in list(Enrollment.objects.filter(institute=tenant, student=person)):
+                audit(tenant, user, 'unenrolled', enr)
+                enr.delete()
+        if waive_unpaid:
+            for inv in Invoice.objects.filter(institute=tenant, student=person, waived=False).prefetch_related('payments'):
+                if inv.balance > 0:
+                    waive_invoice(tenant, user, inv.pk, clean_reason or 'Student discontinued')
+    else:
+        if unenroll_batches:
+            Batch.objects.filter(institute=tenant, teacher=person).update(teacher=None)
+            person.additional_teaching_batches.clear()
+            person.staff_batches.clear()
+        elif person.teaching_batches.filter(active=True, sessions__ends_at__gt=timezone.now()).exists():
+            raise ValidationError('Reassign future batch sessions or allow unassigning from batches before discontinuing.')
+        if revoke_team_login:
+            revoked = Membership.objects.filter(institute=tenant, person=person).exclude(role='owner')
+            for mem in list(revoked):
+                audit(tenant, user, f'revoked login ({mem.user.username})', mem)
+                mem.delete()
+    audit(tenant, user, f'discontinued {person.name}', person)
+    return person
+
+
+@transaction.atomic
+def reactivate_person(tenant, user, person_id, *, reason=''):
+    """Restore a discontinued person back to active status."""
+    lock_writable(tenant)
+    person = Person.objects.select_for_update().get(pk=person_id, institute=tenant)
+    if person.kind == 'student' and not person.active:
+        count = Person.objects.filter(institute=tenant, kind='student', active=True).exclude(pk=person.pk).count()
+        if count >= tenant.subscription.student_limit:
+            raise ValidationError('Active student limit reached for this plan.')
+    clean_reason = (reason or '').strip()[:200]
+    was_active = person.active
+    person.active = True
+    person.save(update_fields=['active', 'updated_at'])
+    if not was_active or clean_reason:
+        PersonStatusEvent.objects.create(
+            institute=tenant,
+            person=person,
+            active=True,
+            reason=clean_reason,
+            changed_by=user,
+        )
+    audit(tenant, user, f'reactivated {person.name}', person)
+    return person
+
+
+@transaction.atomic
+def permanently_delete_person(tenant, user, person_id, *, confirm_text='', confirm_purge=False):
+    """Permanently delete a person and all linked records (owner-only action)."""
+    from .storage import delete_local_photo_key
+
+    lock_writable(tenant)
+    person = Person.objects.select_for_update().get(pk=person_id, institute=tenant)
+    impact = get_person_delete_impact(tenant, person)
+    if impact['has_history']:
+        entered = (confirm_text or '').strip().lower()
+        allowed = {person.code.strip().lower(), person.name.strip().lower()}
+        if entered not in allowed or not confirm_purge:
+            raise ValidationError(f'Type "{person.code}" (or full name) and confirm the permanent-delete checkbox to proceed.')
+    person_pk = str(person.pk)
+    person_label = f'{person.code} · {person.name}'
+    photo_key = person.photo_object_key
+    inv_ids = list(Invoice.objects.filter(institute=tenant, student=person).values_list('pk', flat=True))
+    if inv_ids:
+        attempt_ids = list(OnlinePaymentAttempt.objects.filter(institute=tenant, invoice_id__in=inv_ids).values_list('pk', flat=True))
+        if attempt_ids:
+            GatewayWebhookEvent.objects.filter(institute=tenant, attempt_id__in=attempt_ids).delete()
+            OnlinePaymentAttempt.objects.filter(institute=tenant, pk__in=attempt_ids).delete()
+        Payment.objects.filter(institute=tenant, invoice_id__in=inv_ids).delete()
+        Invoice.objects.filter(institute=tenant, pk__in=inv_ids).delete()
+    BillingWaiver.objects.filter(institute=tenant, schedule__student=person).delete()
+    BillingSchedule.objects.filter(institute=tenant, student=person).delete()
+    Attendance.objects.filter(institute=tenant, person=person).delete()
+    Enrollment.objects.filter(institute=tenant, student=person).delete()
+    Batch.objects.filter(institute=tenant, teacher=person).update(teacher=None)
+    person.additional_teaching_batches.clear()
+    person.staff_batches.clear()
+    Membership.objects.filter(institute=tenant, person=person).exclude(role='owner').delete()
+    Enquiry.objects.filter(institute=tenant, converted_person=person).update(converted_person=None)
+    AuditEvent.objects.create(
+        institute=tenant,
+        actor=user,
+        action=f'permanently deleted {person_label}',
+        object_type='Person',
+        object_id=person_pk,
+    )
+    person.delete()
+    if photo_key:
+        transaction.on_commit(lambda key=photo_key: delete_local_photo_key(key))
+    return person_label
+
+
+def get_batch_delete_impact(tenant, batch):
+    """Summarize linked records for a batch before permanent deletion."""
+    enrollments = Enrollment.objects.filter(institute=tenant, batch=batch).count()
+    sessions = ClassSession.objects.filter(institute=tenant, batch=batch).count()
+    attendance = Attendance.objects.filter(institute=tenant, batch=batch).count()
+    invoices = Invoice.objects.filter(institute=tenant, batch=batch).count()
+    return {
+        'enrollments': enrollments,
+        'sessions': sessions,
+        'attendance': attendance,
+        'invoices': invoices,
+        'has_history': bool(enrollments or sessions),
+    }
+
+
+@transaction.atomic
+def discontinue_batch(tenant, user, batch_id, *, remove_future_sessions=True, unenroll_students=False):
+    """Mark a batch discontinued/closed while preserving historical student data."""
+    lock_writable(tenant)
+    batch = Batch.objects.select_for_update().get(pk=batch_id, institute=tenant)
+    future_sessions = ClassSession.objects.filter(institute=tenant, batch=batch, ends_at__gt=timezone.now())
+    if future_sessions.exists():
+        if remove_future_sessions:
+            future_sessions.delete()
+        else:
+            raise ValidationError('Remove future sessions or check the option to clear upcoming sessions first.')
+    if unenroll_students:
+        for enr in list(Enrollment.objects.filter(institute=tenant, batch=batch)):
+            audit(tenant, user, 'unenrolled', enr)
+            enr.delete()
+    batch.active = False
+    batch.save(update_fields=['active'])
+    audit(tenant, user, f'discontinued {batch.name}', batch)
+    return batch
+
+
+@transaction.atomic
+def reactivate_batch(tenant, user, batch_id):
+    """Restore a discontinued batch back to active status."""
+    lock_writable(tenant)
+    batch = Batch.objects.select_for_update().get(pk=batch_id, institute=tenant)
+    batch.active = True
+    batch.save(update_fields=['active'])
+    audit(tenant, user, f'reactivated {batch.name}', batch)
+    return batch
+
+
+@transaction.atomic
+def permanently_delete_batch(tenant, user, batch_id, *, confirm_name='', confirm_purge=False):
+    """Permanently delete a batch, its enrollments, and its class sessions (owner-only when non-empty)."""
+    lock_writable(tenant)
+    batch = Batch.objects.select_for_update().get(pk=batch_id, institute=tenant)
+    impact = get_batch_delete_impact(tenant, batch)
+    if impact['has_history']:
+        if (confirm_name or '').strip().lower() != batch.name.strip().lower() or not confirm_purge:
+            raise ValidationError(f'Type "{batch.name}" and confirm the permanent-delete checkbox to proceed.')
+    batch_pk = str(batch.pk)
+    batch_name = batch.name
+    ClassSession.objects.filter(institute=tenant, batch=batch).delete()
+    Enrollment.objects.filter(institute=tenant, batch=batch).delete()
+    AuditEvent.objects.create(
+        institute=tenant,
+        actor=user,
+        action=f'permanently deleted {batch_name}',
+        object_type='Batch',
+        object_id=batch_pk,
+    )
+    batch.delete()
+    return batch_name
+
 @transaction.atomic
 def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, require_confirmation=False):
     lock_writable(tenant)

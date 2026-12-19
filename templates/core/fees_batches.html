@@ -15,7 +15,7 @@
     {% for entry in batch_overview %}
     <a class="batch-strip-card" href="{% url 'batch_fees' tenant.slug entry.batch.pk %}">
       <div class="batch-strip-top">
-        <strong>{{ entry.batch.name }}</strong>
+        <strong>{{ entry.batch.name }}{% if not entry.batch.active %} <span class="fee-chip danger" style="margin-left:4px;">Discontinued</span>{% endif %}</strong>
         <span class="badge {% if entry.pending > 0 %}warning{% elif entry.billed > 0 %}success{% else %}neutral{% endif %}">{{ entry.collection_pct }}%</span>
       </div>
       <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:{{ entry.collection_pct }}%"></div></div>

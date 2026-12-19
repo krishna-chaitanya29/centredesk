@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from cryptography.fernet import Fernet
-from .models import Institute, Subscription, Membership, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, Enquiry, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage
+from .models import Institute, Subscription, Membership, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, Enquiry, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage
 from .services import save_record, record_payment, generate_due_invoices, add_months, create_online_attempt, close_inactive_online_attempt
 from .online_gateway import encrypt_secret
 from .forms import InvoiceForm, BatchForm, EnrollmentForm, PersonForm
@@ -2857,3 +2857,126 @@ class TeamAccessProductionTests(TestCase):
         self.assertEqual(self.client.get(reverse('password_change')).status_code, 403)
         self.client.force_login(self.owner)
         self.assertEqual(self.client.get(reverse('password_change')).status_code, 200)
+
+
+class DiscontinueAndDeleteLifecycleTests(TestCase):
+    def setUp(self):
+        self.today = timezone.localdate()
+        self.inst = Institute.objects.create(name='Bright Future', slug='bright-future')
+        Subscription.objects.create(institute=self.inst, valid_until=self.today + timedelta(days=30))
+        self.owner = User.objects.create_user('bf_owner', password='Strong-test!2026')
+        Membership.objects.create(institute=self.inst, user=self.owner, role='owner')
+        self.manager = User.objects.create_user('bf_mgr', password='Strong-test!2026')
+        Membership.objects.create(institute=self.inst, user=self.manager, role='manager')
+        self.teacher_user = User.objects.create_user('bf_teacher_login', password='Strong-test!2026')
+        self.teacher = Person.objects.create(institute=self.inst, name='Meera Teacher', code='T001', kind='teacher', email='meera@example.com', phone='+919876543210')
+        Membership.objects.create(institute=self.inst, user=self.teacher_user, role='teacher', person=self.teacher)
+        self.batch = Batch.objects.create(institute=self.inst, name='Morning Batch', course='Math', teacher=self.teacher, fee_cycle='monthly', default_fee=Decimal('1500'), due_day=5)
+        self.student = Person.objects.create(institute=self.inst, name='Aarav Student', code='S001', kind='student', phone='+919811112222', guardian='Rajesh')
+        Enrollment.objects.create(institute=self.inst, batch=self.batch, student=self.student)
+        self.schedule = BillingSchedule.objects.create(institute=self.inst, student=self.student, amount=Decimal('1500'), interval_months=1, starts_on=self.today.replace(day=1), due_day=5, active=True)
+        self.invoice_paid = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch, description='Paid month', amount=Decimal('1500'), due_date=self.today - timedelta(days=10))
+        record_payment(self.inst, self.owner, self.invoice_paid.pk, Decimal('1500'), 'cash', 'Ref1', uuid.uuid4())
+        self.invoice_due = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch, description='Open month', amount=Decimal('1500'), due_date=self.today)
+        Attendance.objects.create(institute=self.inst, person=self.student, batch=self.batch, date=self.today, status='present', recorded_by=self.owner)
+        self.client.force_login(self.owner)
+
+    def test_student_discontinue_waive_and_reactivate_and_owner_delete(self):
+        lifecycle_url = reverse('person_lifecycle', kwargs={'slug': self.inst.slug, 'pk': self.student.pk})
+        # Discontinue with unenroll + waive remaining open bills + reason
+        res = self.client.post(lifecycle_url, {
+            'action': 'discontinue',
+            'reason': 'Shifted city',
+            'unenroll_batches': '1',
+            'waive_unpaid': '1',
+        })
+        self.assertEqual(res.status_code, 302)
+        self.student.refresh_from_db()
+        self.schedule.refresh_from_db()
+        self.invoice_due.refresh_from_db()
+        self.assertFalse(self.student.active)
+        self.assertFalse(self.schedule.active)
+        self.assertTrue(self.invoice_due.waived)
+        self.assertFalse(Enrollment.objects.filter(student=self.student).exists())
+        ev = PersonStatusEvent.objects.filter(person=self.student, active=False).first()
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.reason, 'Shifted city')
+
+        # Visible under People -> Discontinued filter
+        disc_res = self.client.get(reverse('people', kwargs={'slug': self.inst.slug}), {'status': 'discontinued'})
+        self.assertContains(disc_res, 'Aarav Student')
+        self.assertContains(disc_res, 'Discontinued')
+        self.assertContains(disc_res, 'Shifted city')
+
+        # Reactivate back to Active
+        self.client.post(lifecycle_url, {'action': 'reactivate', 'reason': 'Returned'})
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.active)
+
+        # Non-owner manager cannot permanently delete
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.post(lifecycle_url, {'action': 'permanent_delete'}).status_code, 403)
+        self.assertTrue(Person.objects.filter(pk=self.student.pk).exists())
+
+        # Owner without confirmation code cannot purge a student with invoices/attendance
+        self.client.force_login(self.owner)
+        self.client.post(lifecycle_url, {'action': 'permanent_delete', 'confirm_text': 'WRONG', 'confirm_purge': '1'})
+        self.assertTrue(Person.objects.filter(pk=self.student.pk).exists())
+
+        # Owner with matching code + checkbox permanently deletes student & PROTECTed rows
+        del_res = self.client.post(lifecycle_url, {'action': 'permanent_delete', 'confirm_text': 'S001', 'confirm_purge': '1'})
+        self.assertRedirects(del_res, reverse('people', kwargs={'slug': self.inst.slug}))
+        self.assertFalse(Person.objects.filter(pk=self.student.pk).exists())
+        self.assertFalse(Invoice.objects.filter(institute=self.inst, student_id=self.student.pk).exists())
+        self.assertFalse(Attendance.objects.filter(institute=self.inst, person_id=self.student.pk).exists())
+        self.assertTrue(AuditEvent.objects.filter(institute=self.inst, object_type='Person', object_id=str(self.student.pk), action__icontains='permanently deleted').exists())
+
+        # Clean student (no history) deletes in 1 click without confirm_text
+        clean_student = Person.objects.create(institute=self.inst, name='Typo Entry', code='S099', kind='student')
+        self.client.post(reverse('person_lifecycle', kwargs={'slug': self.inst.slug, 'pk': clean_student.pk}), {'action': 'permanent_delete'})
+        self.assertFalse(Person.objects.filter(pk=clean_student.pk).exists())
+
+    def test_teacher_discontinue_revokes_team_login_and_batch_lifecycle(self):
+        teacher_url = reverse('person_lifecycle', kwargs={'slug': self.inst.slug, 'pk': self.teacher.pk})
+        starts = timezone.now() + timedelta(days=2)
+        ClassSession.objects.create(institute=self.inst, batch=self.batch, starts_at=starts, ends_at=starts + timedelta(hours=1), room='R1')
+        res = self.client.post(teacher_url, {
+            'action': 'discontinue',
+            'reason': 'Resigned',
+            'unenroll_batches': '1',
+            'revoke_team_login': '1',
+        })
+        self.assertEqual(res.status_code, 302)
+        self.teacher.refresh_from_db()
+        self.batch.refresh_from_db()
+        self.assertFalse(self.teacher.active)
+        self.assertIsNone(self.batch.teacher_id)
+        self.assertFalse(Membership.objects.filter(institute=self.inst, user=self.teacher_user).exists())
+
+        # Discontinue batch clears upcoming sessions while preserving student invoice & attendance
+        batch_url = reverse('batch_lifecycle', kwargs={'slug': self.inst.slug, 'batch_slug': self.batch.slug})
+        self.client.post(batch_url, {'action': 'discontinue', 'remove_future_sessions': '1'})
+        self.batch.refresh_from_db()
+        self.assertFalse(self.batch.active)
+        self.assertFalse(ClassSession.objects.filter(batch=self.batch).exists())
+
+        batches_disc = self.client.get(reverse('batches', kwargs={'slug': self.inst.slug}), {'status': 'discontinued'})
+        self.assertContains(batches_disc, 'Morning Batch')
+        self.assertContains(batches_disc, 'Discontinued')
+
+        # Reactivate batch
+        self.client.post(batch_url, {'action': 'reactivate'})
+        self.batch.refresh_from_db()
+        self.assertTrue(self.batch.active)
+
+        # Owner permanently deletes non-empty batch (keeps student's invoices & attendance unlinked)
+        del_res = self.client.post(batch_url, {
+            'action': 'permanent_delete',
+            'confirm_name': 'Morning Batch',
+            'confirm_purge': '1',
+        })
+        self.assertRedirects(del_res, reverse('batches', kwargs={'slug': self.inst.slug}))
+        self.assertFalse(Batch.objects.filter(pk=self.batch.pk).exists())
+        self.invoice_due.refresh_from_db()
+        self.assertIsNone(self.invoice_due.batch_id)
+        self.assertTrue(Attendance.objects.filter(person=self.student).exists())

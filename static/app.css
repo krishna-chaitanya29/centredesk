@@ -6706,3 +6706,48 @@ select:not([multiple]),
 .team-bulk-col-email { min-width: 220px; }
 .team-bulk-col-user { min-width: 170px; }
 .team-bulk-col-pw { min-width: 150px; }
+
+/* Lifecycle (Discontinue / Reactivate / Owner Permanent Delete) */
+.lifecycle-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lifecycle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+.lifecycle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-alt, rgba(148, 163, 184, 0.06));
+}
+.lifecycle-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.lifecycle-card p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.lifecycle-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.danger-zone-card {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+.danger-zone-card h3 {
+  color: var(--danger-ink);
+}
+

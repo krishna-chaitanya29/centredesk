@@ -36,8 +36,11 @@
     {% csrf_token %}<button class="button danger" type="submit">Delete batch</button>
   </form>
   {% else %}
-  <p class="muted">This batch has enrollments or class sessions. Remove those records first to keep their history from being erased by a batch deletion.</p>
+  <p class="muted">This batch has enrollments or class sessions. Remove those records first to keep their history from being erased by a standard batch deletion.</p>
   <button class="button danger" type="button" disabled aria-describedby="delete-batch-heading">Delete batch unavailable</button>
+  {% if is_owner %}
+  <p class="muted" style="margin-top:10px;">Want to close this batch as <strong>Discontinued</strong> or force-delete it permanently as the Owner? <a href="{% url 'batch_detail' tenant.slug editing_batch.slug %}#batch-lifecycle-heading">Manage batch status &amp; permanent delete →</a></p>
+  {% endif %}
   {% endif %}
 </section>
 {% endif %}

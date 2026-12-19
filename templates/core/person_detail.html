@@ -5,7 +5,7 @@
     <div class="fee-chip-row" style="margin-top:8px;">
       <span class="fee-chip info">{{ person.code }}</span>
       <span class="fee-chip neutral">{{ person.get_kind_display }}</span>
-      <span class="fee-chip {% if person.active %}success{% else %}neutral{% endif %}">{% if person.active %}Active{% else %}Inactive{% endif %}</span>
+      <span class="fee-chip {% if person.active %}success{% else %}danger{% endif %}">{% if person.active %}Active{% else %}Discontinued{% endif %}</span>
       {% if person.kind == 'student' and not person.phone %}<span class="fee-chip warning">Phone missing (parent portal needs phone)</span>{% endif %}
       {% if person.kind == 'student' and not has_billing_setup %}<span class="fee-chip warning">Fee setup incomplete</span>{% endif %}
     </div>
@@ -39,6 +39,25 @@
   </div>
 </section>
 
+{% if not person.active %}
+<div class="notice warning spaced lifecycle-banner">
+  <div>
+    <strong>Discontinued {{ person.get_kind_display|lower }}</strong>
+    {% if discontinued_event %}
+      <span> · Since {{ discontinued_event.changed_at|date:'d M Y' }}{% if discontinued_event.reason %} — {{ discontinued_event.reason }}{% endif %}</span>
+    {% endif %}
+    <small class="muted" style="display:block;margin-top:2px;">Excluded from attendance, WhatsApp reminders, student portal, and active billing.</small>
+  </div>
+  {% if 'records' in permissions %}
+  <form method="post" action="{% url 'person_lifecycle' tenant.slug person.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="reactivate">
+    <button class="button sm" type="submit">Reactivate</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if person.kind == 'student' and 'finance' in permissions and not has_billing_setup %}
 <div class="notice warning spaced" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
   <span><strong>Fee setup incomplete:</strong> {% if person.standard_fee %}Agreed fee ₹{{ person.standard_fee|floatformat:0 }} is saved as a reference, but no billing schedule or invoice has been created yet.{% else %}No billing schedule or invoice has been created for this student yet.{% endif %}</span>
@@ -67,4 +86,86 @@
   </section>
   {% endif %}
 </div>
+
+{% if 'records' in permissions %}
+<section class="panel spaced lifecycle-panel" aria-labelledby="person-lifecycle-heading">
+  <div class="panel-heading">
+    <div>
+      <h2 id="person-lifecycle-heading">Status &amp; permanent delete</h2>
+      <p class="muted">Discontinue to keep past attendance and fee receipts, or delete permanently (owner only).</p>
+    </div>
+    <span class="fee-chip {% if person.active %}success{% else %}danger{% endif %}">{% if person.active %}Active{% else %}Discontinued{% endif %}</span>
+  </div>
+
+  <div class="lifecycle-grid">
+    {% if person.active %}
+    <form method="post" action="{% url 'person_lifecycle' tenant.slug person.pk %}" class="lifecycle-card">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="discontinue">
+      <h3>Mark as Discontinued (Recommended)</h3>
+      <p class="muted">Stops daily attendance, WhatsApp, and future bills while keeping all history so they can rejoin later.</p>
+      <div class="field">
+        <label for="discontinue-reason">Reason (optional)</label>
+        <input id="discontinue-reason" type="text" name="reason" maxlength="200" placeholder="e.g. Completed course, relocated, left mid-term">
+      </div>
+      <div class="lifecycle-checks">
+        {% if person.kind == 'student' %}
+        <label class="multi-collect-hold"><input type="checkbox" name="unenroll_batches" value="1" checked> Remove from active batches ({{ delete_impact.enrollments }})</label>
+        {% if 'finance' in permissions and unpaid_invoices_count %}
+        <label class="multi-collect-hold"><input type="checkbox" name="waive_unpaid" value="1"> Waive {{ unpaid_invoices_count }} open unpaid bill(s) as discontinued</label>
+        {% endif %}
+        {% else %}
+        <label class="multi-collect-hold"><input type="checkbox" name="unenroll_batches" value="1" checked> Unassign from batches</label>
+        {% if delete_impact.team_logins %}
+        <label class="multi-collect-hold"><input type="checkbox" name="revoke_team_login" value="1" checked> Revoke Team portal login ({{ delete_impact.team_logins }})</label>
+        {% endif %}
+        {% endif %}
+      </div>
+      <button class="button secondary" type="submit" data-confirm="Mark {{ person.name }} as Discontinued? You can reactivate them anytime.">Mark as Discontinued</button>
+    </form>
+    {% else %}
+    <form method="post" action="{% url 'person_lifecycle' tenant.slug person.pk %}" class="lifecycle-card">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="reactivate">
+      <h3>Reactivate / Rejoin</h3>
+      <p class="muted">Restore {{ person.name }} to Active so they appear in attendance, WhatsApp, and batch enrollment again.</p>
+      <div class="field">
+        <label for="reactivate-reason">Note (optional)</label>
+        <input id="reactivate-reason" type="text" name="reason" maxlength="200" placeholder="e.g. Rejoined for new term">
+      </div>
+      <button class="button" type="submit">Reactivate {{ person.get_kind_display|lower }}</button>
+    </form>
+    {% endif %}
+
+    <div class="lifecycle-card danger-zone-card">
+      <h3>Delete permanently</h3>
+      {% if is_owner %}
+        {% if delete_impact.has_history %}
+        <p class="muted">This removes <strong>{{ person.name }} ({{ person.code }})</strong> and permanently erases: <strong>{{ delete_impact.invoices }}</strong> invoice(s), <strong>{{ delete_impact.payments }}</strong> receipt(s), <strong>{{ delete_impact.attendance }}</strong> attendance mark(s), and <strong>{{ delete_impact.enrollments }}</strong> enrollment(s).</p>
+        <form method="post" action="{% url 'person_lifecycle' tenant.slug person.pk %}" class="stack-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="permanent_delete">
+          <div class="field">
+            <label for="confirm-person-delete">Type <strong>{{ person.code }}</strong> to confirm</label>
+            <input id="confirm-person-delete" type="text" name="confirm_text" placeholder="{{ person.code }}" autocomplete="off" required>
+          </div>
+          <label class="multi-collect-hold"><input type="checkbox" name="confirm_purge" value="1" required> I understand all linked records &amp; receipts will be permanently erased.</label>
+          <button class="button danger" type="submit">Delete permanently</button>
+        </form>
+        {% else %}
+        <p class="muted">No invoices, receipts, or attendance records exist yet. Safe to delete if added by mistake.</p>
+        <form method="post" action="{% url 'person_lifecycle' tenant.slug person.pk %}" data-confirm="Permanently delete {{ person.name }} ({{ person.code }})? This cannot be undone.">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="permanent_delete">
+          <button class="button danger" type="submit">Delete permanently</button>
+        </form>
+        {% endif %}
+      {% else %}
+      <p class="muted">Only the centre owner can permanently delete a person. Staff can still mark records as Discontinued on the left.</p>
+      <button class="button danger" type="button" disabled>Owner access required</button>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

@@ -208,6 +208,7 @@ class Person(TenantModel):
 class PersonStatusEvent(TenantModel):
     person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='status_events')
     active = models.BooleanField()
+    reason = models.CharField(max_length=200, blank=True, default='')
     changed_at = models.DateTimeField(default=timezone.now)
     changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     class Meta: ordering = ['-changed_at', '-pk']
