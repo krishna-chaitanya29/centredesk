@@ -12,6 +12,11 @@
       </div>
       <button type="button" class="button secondary" id="qc-close-btn" aria-label="Close">✕</button>
     </div>
+    <div class="qc-mode-row" role="group" aria-label="Quick payment option">
+      <button type="button" class="qc-mode-btn is-active" data-qc-mode="full-cash">Full cash</button>
+      <button type="button" class="qc-mode-btn" data-qc-mode="part-cash">Part cash</button>
+      <button type="button" class="qc-mode-btn" data-qc-mode="upi">UPI</button>
+    </div>
     <div class="field">
       <label for="qc-amount">Amount received (₹)</label>
       <input id="qc-amount" name="amount" type="number" step="0.01" min="1" required>

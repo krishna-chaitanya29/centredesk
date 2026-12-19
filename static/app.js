@@ -677,7 +677,42 @@ if (qcModal) {
     const isCash = qcMethod.value === 'cash';
     qcRefWrap.hidden = isCash;
   };
-  qcMethod?.addEventListener('change', syncQcRefVisibility);
+  const qcModeBtns = [...qcModal.querySelectorAll('[data-qc-mode]')];
+  const setQcMode = (mode, focusInput = false) => {
+    qcModeBtns.forEach(b => b.classList.toggle('is-active', b.dataset.qcMode === mode));
+    const fullBal = qcModal.dataset.fullBalance || '';
+    if (mode === 'full-cash') {
+      if (qcMethod) qcMethod.value = 'cash';
+      if (qcAmount) qcAmount.value = fullBal;
+      if (qcRef) qcRef.value = '';
+    } else if (mode === 'part-cash') {
+      if (qcMethod) qcMethod.value = 'cash';
+      if (qcAmount) {
+        qcAmount.value = '';
+        if (focusInput) qcAmount.focus();
+      }
+      if (qcRef) qcRef.value = '';
+    } else if (mode === 'upi') {
+      if (qcMethod) qcMethod.value = 'upi';
+      if (qcAmount && !qcAmount.value) qcAmount.value = fullBal;
+    }
+    syncQcRefVisibility();
+    if (mode === 'upi' && focusInput && qcRef) qcRef.focus();
+  };
+  qcModeBtns.forEach(btn => btn.addEventListener('click', () => setQcMode(btn.dataset.qcMode, true)));
+  qcMethod?.addEventListener('change', () => {
+    syncQcRefVisibility();
+    if (qcMethod.value === 'upi') {
+      qcModeBtns.forEach(b => b.classList.toggle('is-active', b.dataset.qcMode === 'upi'));
+    } else if (qcMethod.value === 'cash') {
+      const fullBal = parseFloat(qcModal.dataset.fullBalance || '0');
+      const cur = parseFloat(qcAmount?.value || '0');
+      const mode = (fullBal > 0 && cur > 0 && cur < fullBal) ? 'part-cash' : 'full-cash';
+      qcModeBtns.forEach(b => b.classList.toggle('is-active', b.dataset.qcMode === mode));
+    } else {
+      qcModeBtns.forEach(b => b.classList.remove('is-active'));
+    }
+  });
 
   document.addEventListener('click', e => {
     const stuBtn = e.target.closest('[data-student-collect]');
@@ -687,13 +722,9 @@ if (qcModal) {
       if (qcInvoiceId) qcInvoiceId.value = '';
       if (qcIdemKey) qcIdemKey.value = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
       if (qcSubtitle) qcSubtitle.textContent = `${stuBtn.dataset.studentName || ''} · ${stuBtn.dataset.monthsSummary || 'Auto-applied oldest dues first'}`;
-      if (qcAmount) {
-        qcAmount.value = stuBtn.dataset.balance || '';
-        qcAmount.max = stuBtn.dataset.balance || '';
-      }
-      if (qcMethod) qcMethod.value = 'cash';
-      if (qcRef) qcRef.value = '';
-      syncQcRefVisibility();
+      qcModal.dataset.fullBalance = stuBtn.dataset.balance || '';
+      if (qcAmount) qcAmount.max = stuBtn.dataset.balance || '';
+      setQcMode('full-cash', false);
       if (qcFullLink) qcFullLink.href = stuBtn.dataset.fullUrl || '#';
       if (typeof qcModal.showModal === 'function') qcModal.showModal();
       return;
@@ -705,13 +736,9 @@ if (qcModal) {
     if (qcStudentId) qcStudentId.value = '';
     if (qcIdemKey) qcIdemKey.value = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
     if (qcSubtitle) qcSubtitle.textContent = `${trigger.dataset.studentName || ''} · ${trigger.dataset.invoiceNumber || ''}`;
-    if (qcAmount) {
-      qcAmount.value = trigger.dataset.balance || '';
-      qcAmount.max = trigger.dataset.balance || '';
-    }
-    if (qcMethod) qcMethod.value = 'cash';
-    if (qcRef) qcRef.value = '';
-    syncQcRefVisibility();
+    qcModal.dataset.fullBalance = trigger.dataset.balance || '';
+    if (qcAmount) qcAmount.max = trigger.dataset.balance || '';
+    setQcMode('full-cash', false);
     if (qcFullLink) qcFullLink.href = trigger.dataset.fullUrl || '#';
     if (typeof qcModal.showModal === 'function') qcModal.showModal();
   });

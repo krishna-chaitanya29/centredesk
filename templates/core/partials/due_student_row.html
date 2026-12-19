@@ -12,15 +12,7 @@
   <div class="actions">
     <strong>₹{{ entry.pending_display }}</strong>
     {% if entry.available_total > 0 %}
-    <form method="post" action="{% url 'fees_collect' tenant.slug %}" data-confirm="Mark ₹{{ entry.available_total|floatformat:0 }} as Cash paid for {{ entry.student.name }}?">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="collect_student">
-      <input type="hidden" name="student_id" value="{{ entry.student.pk }}">
-      <input type="hidden" name="amount" value="{{ entry.available_total|floatformat:2 }}">
-      <input type="hidden" name="method" value="cash">
-      <button class="button sm" type="submit">Cash paid</button>
-    </form>
-    <button type="button" class="button secondary sm" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
+    <button type="button" class="button sm" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
     {% endif %}
     {% if show_whatsapp and entry.whatsapp_url %}
     <a class="button wa-btn-green sm" href="{{ entry.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>

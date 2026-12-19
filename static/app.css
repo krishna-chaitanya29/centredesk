@@ -6149,3 +6149,43 @@ html[data-theme="dark"] .cd-cmd-item:hover {
     grid-column: 1 / -1;
   }
 }
+
+/* Quick Collect 3-Mode Selector (Full cash / Part cash / UPI) */
+.qc-mode-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.qc-mode-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 9px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.14s var(--cd-ease-spring);
+}
+.qc-mode-btn:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.55);
+}
+html[data-theme="dark"] .qc-mode-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.qc-mode-btn:active {
+  transform: scale(0.96);
+}
+.qc-mode-btn.is-active {
+  background: var(--accent-gradient);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+}

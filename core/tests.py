@@ -2540,7 +2540,10 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertContains(add_get, 'batch-fee-meta')
 
         collect_get = self.client.get(reverse('fees_collect', kwargs={'slug': self.t.slug}))
-        self.assertContains(collect_get, 'Cash paid')
+        self.assertNotContains(collect_get, 'Cash paid')
+        self.assertContains(collect_get, 'data-qc-mode="full-cash"')
+        self.assertContains(collect_get, 'data-qc-mode="part-cash"')
+        self.assertContains(collect_get, 'data-qc-mode="upi"')
 
     def test_pwa_manifest_icons_service_worker_and_head_tags(self):
         self.client.logout()
