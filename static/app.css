@@ -6500,3 +6500,107 @@ select:not([multiple])::picker-icon {
   min-width: 140px;
   flex-shrink: 0;
 }
+
+/* Production Team & Access Permission Matrix */
+.team-member-card-v2 {
+  display: block;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  margin-bottom: 10px;
+}
+.team-member-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.team-member-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.team-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: #ffffff;
+  background: var(--accent-gradient);
+  flex-shrink: 0;
+}
+.team-manage-drawer {
+  margin-top: 10px;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+.team-manage-drawer summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--teal);
+  list-style: none;
+}
+.team-manage-drawer summary::-webkit-details-marker { display: none; }
+.team-manage-drawer summary::before { content: "▸ "; }
+.team-manage-drawer[open] summary::before { content: "▾ "; }
+.team-manage-body {
+  margin-top: 12px;
+  display: grid;
+  gap: 12px;
+}
+.team-perm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.team-perm-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.team-perm-item:hover {
+  border-color: rgba(79, 70, 229, 0.4);
+}
+.team-perm-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: #4f46e5;
+}
+.team-perm-item span {
+  display: grid;
+  gap: 1px;
+}
+.team-perm-item strong {
+  font-size: 0.82rem;
+  line-height: 1.2;
+}
+.team-perm-item small {
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.25;
+}
+.team-pw-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.team-pw-form input[type="password"] {
+  flex: 1 1 180px;
+}

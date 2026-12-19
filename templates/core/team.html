@@ -1,83 +1,221 @@
 {% extends 'base.html' %}{% block content %}
+{{ staff_meta|json_script:"team-staff-meta" }}
+{{ role_defaults|json_script:"team-role-defaults" }}
+
 <div class="page-heading">
   <div>
     <h1>Team &amp; access</h1>
-    <p class="muted">Login accounts are separate from student and staff records. Assign role-based permissions for your centre.</p>
+    <p class="muted">Create logins for existing teachers &amp; staff and control exactly which actions and views each member can access.</p>
   </div>
   <div class="actions">
+    <a class="button secondary" href="{% url 'people' tenant.slug %}?kind=teacher">Teachers directory</a>
     <a class="button secondary" href="{% url 'centre_home' tenant.slug %}">← Home</a>
   </div>
 </div>
 
-<div class="dashboard-grid">
+<section class="stats spaced" aria-label="Team summary">
+  <div class="stat accent"><span>Team logins</span><strong>{{ team_count }}</strong><small>Active workspace accounts</small></div>
+  <div class="stat"><span>Linked profiles</span><strong>{{ linked_count }}</strong><small>Tied to teacher/staff records</small></div>
+  <div class="stat"><span>Custom access</span><strong>{{ custom_count }}</strong><small>Using tailored permissions</small></div>
+  <div class="stat {% if unlinked_staff %}warning{% endif %}"><span>Unlinked staff</span><strong>{{ unlinked_staff|length }}</strong><small>{% if unlinked_staff %}Ready to grant login access{% else %}All active staff linked{% endif %}</small></div>
+</section>
+
+<div class="dashboard-grid spaced">
   <section class="panel team-access-panel">
     <div class="panel-heading">
       <div>
-        <h2>Workspace access</h2>
-        <p class="muted">{{ team_count }} team account(s) configured.</p>
+        <h2>Workspace accounts</h2>
+        <p class="muted">Server-enforced permissions for every login in {{ tenant.name }}.</p>
       </div>
-      <span class="fee-chip info">{{ team_count }} member(s)</span>
+      <span class="fee-chip info">{{ team_count }} member{{ team_count|pluralize }}</span>
     </div>
 
-    {% if requested %}
-      <div class="activity-toolbar">
-        <p class="muted">Showing all workspace logins</p>
-        <a class="button secondary" href="{% url 'team' tenant.slug %}">Hide list</a>
-      </div>
-      <div class="team-member-list">
-        {% for m in rows %}
-        <div class="team-member-card">
-          <div>
-            <strong>{{ m.user.username }}</strong>
-            <div class="fee-chip-row" style="margin-top:4px;">
-              <span class="fee-chip {% if m.role == 'owner' %}success{% elif m.role == 'manager' %}info{% else %}neutral{% endif %}">{{ m.get_role_display }}</span>
-              {% if m.user.email %}<span class="fee-chip neutral">{{ m.user.email }}</span>{% endif %}
+    <div class="team-member-list spaced">
+      {% for m in rows %}
+      <article class="team-member-card team-member-card-v2">
+        <div class="team-member-top">
+          <div class="team-member-id">
+            <span class="team-avatar" aria-hidden="true">{{ m.person.name|default:m.user.username|slice:':1'|upper }}</span>
+            <div>
+              <strong>{{ m.person.name|default:m.user.username }}</strong>
+              <small class="muted" style="display:block;">@{{ m.user.username }}{% if m.user.email %} · {{ m.user.email }}{% endif %}</small>
             </div>
           </div>
-          {% if m.role != 'owner' %}
-          <form method="post" action="{% url 'revoke_member' tenant.slug m.pk %}" data-confirm="Revoke this user’s access to this institute?">
-            {% csrf_token %}
-            <button class="button secondary danger-ghost">Revoke</button>
-          </form>
+          <div class="fee-chip-row">
+            <span class="fee-chip {% if m.role == 'owner' %}success{% elif m.role == 'manager' %}info{% else %}neutral{% endif %}">{{ m.get_role_display }}</span>
+            {% if m.use_custom_permissions and m.role != 'owner' %}<span class="fee-chip warning">Custom</span>{% endif %}
+          </div>
+        </div>
+
+        <div class="fee-chip-row" style="margin:10px 0 6px;">
+          {% if m.person %}
+            <span class="fee-chip tone-batch">Linked: {{ m.person.code }} · {{ m.person.get_kind_display }}</span>
           {% endif %}
+          {% for chip in m.perm_chips %}
+            <span class="fee-chip {% if chip == 'Attendance' %}success{% elif chip == 'Fees & reports' %}warning{% elif chip == 'WhatsApp' %}tone-period{% elif chip == 'Records & ops' %}info{% else %}neutral{% endif %}">{{ chip }}</span>
+          {% empty %}
+            <span class="fee-chip neutral">Read-only (no write actions)</span>
+          {% endfor %}
         </div>
-        {% endfor %}
-      </div>
-    {% else %}
-      <section class="activity-prompt">
-        <div>
-          <h3>{{ team_count }} team account(s)</h3>
-          <p class="muted">Tap to load the list of staff logins and roles.</p>
-        </div>
-        <a class="button secondary" href="?show=1">Show team members ({{ team_count }})</a>
-      </section>
-    {% endif %}
+
+        {% if m.role != 'owner' and m.user_id != request.user.pk %}
+        <details class="team-manage-drawer">
+          <summary>Manage permissions, link profile &amp; password</summary>
+          <div class="team-manage-body">
+            <form method="post" action="{% url 'update_member' tenant.slug m.pk %}" class="stack-form">
+              {% csrf_token %}
+              <div class="dashboard-grid" style="gap:10px;">
+                <div class="field">
+                  <label for="role-{{ m.pk }}">Role preset</label>
+                  <select id="role-{{ m.pk }}" name="role" data-role-preset-select="{{ m.pk }}">
+                    {% for rval, rlbl in editable_roles %}
+                      <option value="{{ rval }}" {% if m.role == rval %}selected{% endif %}>{{ rlbl }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="person-{{ m.pk }}">Linked teacher / staff</label>
+                  <select id="person-{{ m.pk }}" name="person_id">
+                    <option value="">— Not linked —</option>
+                    {% for p in staff_options %}
+                      <option value="{{ p.pk }}" {% if m.person_id == p.pk %}selected{% endif %}>{{ p.name }} ({{ p.code }} · {{ p.get_kind_display }})</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <label class="multi-collect-hold">
+                <input type="checkbox" name="use_custom_permissions" value="1" {% if m.use_custom_permissions %}checked{% endif %} data-custom-toggle="{{ m.pk }}">
+                Use custom permissions (override role preset)
+              </label>
+
+              <div class="team-perm-grid" data-perm-group="{{ m.pk }}">
+                {% for pkey, plabel, pdesc in assignable_permissions %}
+                <label class="team-perm-item">
+                  <input type="checkbox" name="custom_permissions" value="{{ pkey }}" {% if pkey in m.effective_perms %}checked{% endif %}>
+                  <span><strong>{{ plabel }}</strong><small>{{ pdesc }}</small></span>
+                </label>
+                {% endfor %}
+              </div>
+
+              <div class="actions">
+                <button type="submit" class="button sm">Save permissions</button>
+              </div>
+            </form>
+
+            <form method="post" action="{% url 'reset_team_password' tenant.slug m.pk %}" class="team-pw-form">
+              {% csrf_token %}
+              <input type="password" name="new_password" minlength="8" placeholder="New password (min 8 chars)" required autocomplete="new-password" aria-label="New password for {{ m.user.username }}">
+              <button type="submit" class="button secondary sm">Reset password</button>
+            </form>
+
+            <form method="post" action="{% url 'revoke_member' tenant.slug m.pk %}" data-confirm="Revoke {{ m.user.username }}’s access to {{ tenant.name }}?" style="margin-top:8px;">
+              {% csrf_token %}
+              <button type="submit" class="button secondary sm danger-ghost">Revoke access</button>
+            </form>
+          </div>
+        </details>
+        {% elif m.role == 'owner' %}
+        <small class="muted">Owner retains full control including Team, Billing &amp; API credentials.</small>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
 
     <div class="sandbox-box spaced">
-      <h3>Role permissions guide</h3>
-      <div class="fee-chip-row" style="margin:8px 0;">
-        <span class="fee-chip success">Owner: Full + billing</span>
-        <span class="fee-chip info">Manager: Ops + finance</span>
-        <span class="fee-chip neutral">Teacher: Attendance</span>
-        <span class="fee-chip neutral">Accountant: Finance</span>
-        <span class="fee-chip neutral">Viewer: Read-only</span>
-      </div>
-      <p class="muted">Only owners can manage team access, payment gateway credentials, and subscription plans.</p>
+      <h3>Security boundary</h3>
+      <p class="muted">Non-owner accounts can <strong>never</strong> be granted access to <strong>Team &amp; access</strong>, <strong>Subscription billing</strong>, or <strong>WhatsApp API credentials</strong> — those remain strictly owner-only on the server.</p>
     </div>
   </section>
 
   <section class="panel team-login-panel">
     <div class="panel-heading">
       <div>
-        <h2>Create a team login</h2>
-        <p class="muted">Use a unique username and share the temporary password securely.</p>
+        <h2>Create team login</h2>
+        <p class="muted">Pick an existing teacher/staff member to auto-fill their details, or create a brand-new login.</p>
       </div>
       <span class="fee-chip success">Instant access</span>
     </div>
-    <form method="post" class="stack-form">
+
+    {% if form.non_field_errors %}<div class="notice error">{{ form.non_field_errors }}</div>{% endif %}
+
+    <form method="post" class="stack-form spaced" id="team-create-form">
       {% csrf_token %}
-      {% include 'core/form_fields.html' %}
-      <button class="button full">Create account</button>
+      <div class="wa-target-box">
+        <div class="field" style="margin:0;">
+          <label for="{{ form.existing_person.id_for_label }}">{{ form.existing_person.label }}</label>
+          {{ form.existing_person }}
+          {{ form.existing_person.errors }}
+          <small class="muted">Selecting a teacher auto-fills name, email, phone &amp; links the account without creating a duplicate profile.</small>
+        </div>
+      </div>
+
+      <div class="dashboard-grid" style="gap:10px;">
+        <div class="field">
+          <label for="{{ form.username.id_for_label }}">Username *</label>
+          {{ form.username }}
+          {{ form.username.errors }}
+        </div>
+        <div class="field">
+          <label for="{{ form.role.id_for_label }}">Role preset *</label>
+          {{ form.role }}
+          {{ form.role.errors }}
+        </div>
+      </div>
+
+      <div class="dashboard-grid" style="gap:10px;">
+        <div class="field">
+          <label for="{{ form.full_name.id_for_label }}">Full name</label>
+          {{ form.full_name }}
+          {{ form.full_name.errors }}
+        </div>
+        <div class="field">
+          <label for="{{ form.phone.id_for_label }}">Phone</label>
+          {{ form.phone }}
+          {{ form.phone.errors }}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="{{ form.email.id_for_label }}">Email *</label>
+        {{ form.email }}
+        {{ form.email.errors }}
+      </div>
+
+      <label class="multi-collect-hold" id="create-staff-profile-wrap">
+        {{ form.create_staff_profile }}
+        <span>{{ form.create_staff_profile.label }}</span>
+      </label>
+
+      <div class="wa-target-box">
+        <label class="multi-collect-hold" style="margin-bottom:8px;">
+          {{ form.use_custom_permissions }}
+          <span>Customize exact permissions for this login</span>
+        </label>
+        <div class="team-perm-grid" id="create-perm-grid">
+          {% for pkey, plabel, pdesc in assignable_permissions %}
+          <label class="team-perm-item">
+            <input type="checkbox" name="custom_permissions" value="{{ pkey }}" data-create-perm="{{ pkey }}" {% if pkey == 'attendance' %}checked{% endif %}>
+            <span><strong>{{ plabel }}</strong><small>{{ pdesc }}</small></span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="dashboard-grid" style="gap:10px;">
+        <div class="field">
+          <label for="{{ form.password1.id_for_label }}">Temporary password *</label>
+          {{ form.password1 }}
+          {{ form.password1.errors }}
+        </div>
+        <div class="field">
+          <label for="{{ form.password2.id_for_label }}">Confirm password *</label>
+          {{ form.password2 }}
+          {{ form.password2.errors }}
+        </div>
+      </div>
+
+      <button class="button full" type="submit">Create team account</button>
     </form>
   </section>
 </div>

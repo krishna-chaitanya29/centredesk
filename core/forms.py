@@ -450,14 +450,36 @@ class OnlineAmountForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, label='Online amount (INR)')
 
 class MemberForm(UserCreationForm):
+    existing_person = forms.ModelChoiceField(
+        queryset=Person.objects.none(),
+        required=False,
+        empty_label='— Create new / don’t link —',
+        label='Use existing teacher / staff profile (optional)',
+    )
     role = forms.ChoiceField(choices=[r for r in Membership.ROLES if r[0] != 'owner'], initial='teacher')
     email = forms.EmailField(required=True)
     full_name = forms.CharField(max_length=120, required=False, label='Full name (for People / Batches)')
     phone = forms.RegexField(PHONE_REGEX, max_length=24, required=False, label='Phone (optional)', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
     create_staff_profile = forms.BooleanField(required=False, initial=True, label='Also create a People profile so they can be assigned to batches')
+    use_custom_permissions = forms.BooleanField(required=False, initial=False, label='Customize exact permissions below')
+    custom_permissions = forms.MultipleChoiceField(
+        required=False,
+        choices=[('attendance', 'Attendance'), ('records', 'Records & ops'), ('finance', 'Fees & reports'), ('messaging', 'WhatsApp'), ('audit', 'Activity log')],
+        widget=forms.CheckboxSelectMultiple,
+        label='Allowed actions & views',
+    )
+
     class Meta:
         model = User
-        fields = ['username', 'email', 'role', 'full_name', 'phone', 'create_staff_profile', 'password1', 'password2']
+        fields = ['existing_person', 'username', 'email', 'role', 'full_name', 'phone', 'create_staff_profile', 'use_custom_permissions', 'custom_permissions', 'password1', 'password2']
+
+    def __init__(self, *args, tenant=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.tenant = tenant
+        if tenant is not None:
+            self.fields['existing_person'].queryset = Person.objects.filter(
+                institute=tenant, kind__in=('teacher', 'staff'), active=True
+            ).order_by('kind', 'name')
 
 class PlanForm(forms.Form):
     plan = forms.ChoiceField(choices=Subscription.PLANS)

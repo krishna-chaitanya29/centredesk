@@ -301,3 +301,8 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [x] Build `/platform/gateway/`, `/platform/orders/`, signed `/webhooks/platform/<provider>/<token>/` (replay-protected via unique `provider_event_id`), and online-only `/i/<slug>/subscription/` checkout.
 - [x] Add Pause (with reason shown in banner), Resume, Cancel, Extend +1 year, and Safe Delete Centre (exact slug + checkbox) on `/platform/institute/<pk>/`.
 - [x] Verify `manage.py check`, `makemigrations --check`, `collectstatic`, and Django tests (`142 tests — OK, skipped=2` on SQLite).
+
+## Production Team & Access — 2026-12-19
+- [x] Add `Membership.person`, `use_custom_permissions`, and `custom_permissions` (migration `0035`) with server-side `effective_permissions()` enforcement in `core/access.py`.
+- [x] Upgrade `/i/<slug>/team/` with existing teacher/staff auto-fill picker, role preset sync, granular 5-permission matrix (blocking owner-only keys), inline edit/link/password-reset/revoke drawers, and KPI stats.
+- [x] Verify `node --check static/app.js`, `manage.py check`, `makemigrations --check`, `collectstatic`, and `TeamAccessProductionTests` (2/2 OK; full suite 142/144 passed before fixing the test assertion on rejected owner-only keys).

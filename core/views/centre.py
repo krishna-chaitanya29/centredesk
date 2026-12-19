@@ -31,7 +31,7 @@ from qrcode.image.svg import SvgPathImage
 from ..models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
-from ..access import tenant_view
+from ..access import tenant_view, PERMISSIONS, ASSIGNABLE_PERMISSIONS, ASSIGNABLE_KEYS
 from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
@@ -41,7 +41,7 @@ from ..storage import read_person_photo
 
 from .common import *
 
-__all__ = ['_export_table_response', 'academic_years', 'audit_log', 'centre_home', 'centre_root', 'dashboard', 'institute_settings', 'reports_view', 'revoke_member', 'subscription', 'subscription_upi_qr', 'team']
+__all__ = ['_export_table_response', 'academic_years', 'audit_log', 'centre_home', 'centre_root', 'dashboard', 'institute_settings', 'reports_view', 'reset_team_password', 'revoke_member', 'subscription', 'subscription_upi_qr', 'team', 'update_member']
 
 @tenant_view()
 def centre_root(request):
@@ -452,18 +452,34 @@ def dashboard(request):
 
 @tenant_view('team')
 def team(request):
-    form = MemberForm(request.POST or None)
+    form = MemberForm(request.POST or None, tenant=request.tenant)
     if request.method == 'POST' and form.is_valid():
         try:
             with transaction.atomic():
                 lock_writable(request.tenant)
+                existing_person = form.cleaned_data.get('existing_person')
+                if existing_person and existing_person.institute_id != request.tenant.pk:
+                    raise ValidationError('Selected profile does not belong to this institute.')
                 user = form.save()
-                obj = Membership.objects.create(institute=request.tenant, user=user, role=form.cleaned_data['role'])
-                audit(request.tenant, request.user, 'access granted', obj)
-                if form.cleaned_data.get('create_staff_profile'):
+                use_custom = bool(form.cleaned_data.get('use_custom_permissions'))
+                custom_perms = [p for p in (form.cleaned_data.get('custom_permissions') or []) if p in ASSIGNABLE_KEYS]
+                obj = Membership.objects.create(
+                    institute=request.tenant,
+                    user=user,
+                    role=form.cleaned_data['role'],
+                    person=existing_person,
+                    use_custom_permissions=use_custom,
+                    custom_permissions=custom_perms if use_custom else [],
+                )
+                audit(request.tenant, request.user, f'access granted ({obj.get_role_display()}{" · custom" if use_custom else ""})', obj)
+                if not existing_person and form.cleaned_data.get('create_staff_profile'):
                     kind = 'teacher' if form.cleaned_data['role'] == 'teacher' else 'staff'
                     display_name = (form.cleaned_data.get('full_name') or '').strip() or user.username
-                    if not Person.objects.filter(institute=request.tenant, name__iexact=display_name).exists():
+                    existing_match = Person.objects.filter(institute=request.tenant, name__iexact=display_name).first()
+                    if existing_match:
+                        obj.person = existing_match
+                        obj.save(update_fields=['person'])
+                    else:
                         staff_person = Person(
                             institute=request.tenant,
                             name=display_name,
@@ -472,15 +488,105 @@ def team(request):
                             phone=form.cleaned_data.get('phone', ''),
                         )
                         save_record(staff_person, request.tenant, request.user, code_prefix=request.tenant.person_code_prefix)
-        except ValidationError as e: form.add_error(None, '; '.join(e.messages))
+                        obj.person = staff_person
+                        obj.save(update_fields=['person'])
+        except ValidationError as e:
+            form.add_error(None, '; '.join(e.messages))
         else:
             messages.success(request, 'Team account created. Share its temporary password securely; the user can change it after signing in.')
             return redirect('team', slug=request.tenant.slug)
-    requested = True
-    base_qs = Membership.objects.filter(institute=request.tenant)
-    team_count = base_qs.count()
-    rows = base_qs.select_related('user') if requested else []
-    return render(request, 'core/team.html', {'title': 'Team & access', 'rows': rows, 'requested': requested, 'team_count': team_count, 'form': form})
+
+    rows = list(Membership.objects.filter(institute=request.tenant).select_related('user', 'person').order_by('role', 'user__username'))
+    linked_person_ids = {m.person_id for m in rows if m.person_id}
+    staff_options = list(Person.objects.filter(institute=request.tenant, kind__in=('teacher', 'staff'), active=True).order_by('kind', 'name'))
+    label_map = {k: lbl for k, lbl, _ in ASSIGNABLE_PERMISSIONS}
+    label_map.update({'team': 'Team', 'subscription': 'Billing', 'messaging_settings': 'API setup'})
+    for m in rows:
+        eff = m.effective_permissions()
+        m.effective_perms = eff
+        m.perm_chips = [label_map[k] for k in ('attendance', 'records', 'finance', 'messaging', 'audit', 'team', 'subscription', 'messaging_settings') if k in eff]
+
+    staff_meta = {
+        str(p.pk): {
+            'name': p.name,
+            'code': p.code,
+            'kind': p.kind,
+            'email': p.email or '',
+            'phone': p.phone or '',
+            'suggested_username': re.sub(r'[^a-z0-9]+', '', p.name.lower())[:14] + re.sub(r'[^a-z0-9]+', '', p.code.lower()),
+        }
+        for p in staff_options
+    }
+    role_defaults = {r: sorted(p for p in PERMISSIONS[r] if p in ASSIGNABLE_KEYS) for r in ('manager', 'teacher', 'accountant', 'viewer')}
+    return render(request, 'core/team.html', {
+        'title': 'Team & access',
+        'rows': rows,
+        'requested': True,
+        'team_count': len(rows),
+        'linked_count': sum(1 for m in rows if m.person_id),
+        'custom_count': sum(1 for m in rows if m.use_custom_permissions and m.role != 'owner'),
+        'unlinked_staff': [p for p in staff_options if p.pk not in linked_person_ids],
+        'staff_options': staff_options,
+        'staff_meta': staff_meta,
+        'role_defaults': role_defaults,
+        'assignable_permissions': ASSIGNABLE_PERMISSIONS,
+        'editable_roles': [r for r in Membership.ROLES if r[0] != 'owner'],
+        'form': form,
+    })
+
+
+@require_POST
+@tenant_view('team')
+def update_member(request, pk):
+    obj = get_object_or_404(Membership, institute=request.tenant, pk=pk)
+    if obj.role == 'owner' or obj.user_id == request.user.pk:
+        raise PermissionDenied
+    new_role = (request.POST.get('role') or obj.role).strip()
+    valid_non_owner = {r for r, _ in Membership.ROLES if r != 'owner'}
+    if new_role not in valid_non_owner:
+        messages.error(request, 'Select a valid non-owner role.')
+        return redirect('team', slug=request.tenant.slug)
+    use_custom = request.POST.get('use_custom_permissions') == '1'
+    selected_perms = [p for p in request.POST.getlist('custom_permissions') if p in ASSIGNABLE_KEYS]
+    person_id = (request.POST.get('person_id') or '').strip()
+    person_obj = None
+    if person_id:
+        person_obj = get_object_or_404(Person, institute=request.tenant, pk=person_id, kind__in=('teacher', 'staff'))
+    try:
+        with transaction.atomic():
+            lock_writable(request.tenant)
+            obj.role = new_role
+            obj.person = person_obj
+            obj.use_custom_permissions = use_custom
+            obj.custom_permissions = selected_perms if use_custom else []
+            obj.save(update_fields=['role', 'person', 'use_custom_permissions', 'custom_permissions'])
+            audit(request.tenant, request.user, f'access updated ({obj.get_role_display()}{" · custom" if use_custom else ""})', obj)
+        messages.success(request, f'Updated permissions for {obj.user.username}.')
+    except ValidationError as e:
+        messages.error(request, '; '.join(e.messages))
+    return redirect('team', slug=request.tenant.slug)
+
+
+@require_POST
+@tenant_view('team')
+def reset_team_password(request, pk):
+    obj = get_object_or_404(Membership, institute=request.tenant, pk=pk)
+    if obj.role == 'owner' or obj.user_id == request.user.pk:
+        raise PermissionDenied
+    new_pw = (request.POST.get('new_password') or '').strip()
+    if len(new_pw) < 8:
+        messages.error(request, 'New password must be at least 8 characters.')
+        return redirect('team', slug=request.tenant.slug)
+    try:
+        with transaction.atomic():
+            lock_writable(request.tenant)
+            obj.user.set_password(new_pw)
+            obj.user.save(update_fields=['password'])
+            audit(request.tenant, request.user, 'team member password reset', obj)
+        messages.success(request, f'Password updated for {obj.user.username}. Share it securely.')
+    except ValidationError as e:
+        messages.error(request, '; '.join(e.messages))
+    return redirect('team', slug=request.tenant.slug)
 
 
 @require_POST

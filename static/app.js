@@ -1455,3 +1455,75 @@ if ('serviceWorker' in navigator) {
     }
   });
 })();
+
+// Team & Access: Existing teacher auto-fill + role preset permission sync
+(() => {
+  const staffMetaEl = document.getElementById('team-staff-meta');
+  const roleDefaultsEl = document.getElementById('team-role-defaults');
+  if (!staffMetaEl || !roleDefaultsEl) return;
+  let staffMeta = {};
+  let roleDefaults = {};
+  try { staffMeta = JSON.parse(staffMetaEl.textContent || '{}'); } catch {}
+  try { roleDefaults = JSON.parse(roleDefaultsEl.textContent || '{}'); } catch {}
+
+  const existingSelect = document.getElementById('id_existing_person');
+  const nameInput = document.getElementById('id_full_name');
+  const emailInput = document.getElementById('id_email');
+  const phoneInput = document.getElementById('id_phone');
+  const usernameInput = document.getElementById('id_username');
+  const createProfileCb = document.getElementById('id_create_staff_profile');
+  const createProfileWrap = document.getElementById('create-staff-profile-wrap');
+  const roleSelect = document.getElementById('id_role');
+  const createCustomCb = document.getElementById('id_use_custom_permissions');
+
+  if (existingSelect) {
+    existingSelect.addEventListener('change', () => {
+      const info = staffMeta[existingSelect.value];
+      if (!info) {
+        if (createProfileWrap) createProfileWrap.hidden = false;
+        return;
+      }
+      if (nameInput) nameInput.value = info.name || '';
+      if (emailInput && info.email) emailInput.value = info.email;
+      if (phoneInput && info.phone) phoneInput.value = info.phone;
+      if (usernameInput && !usernameInput.value) usernameInput.value = info.suggested_username || '';
+      if (createProfileCb) createProfileCb.checked = false;
+      if (createProfileWrap) createProfileWrap.hidden = true;
+      if (roleSelect && info.kind === 'teacher') {
+        roleSelect.value = 'teacher';
+        roleSelect.dispatchEvent(new Event('change'));
+      }
+    });
+  }
+
+  const syncRoleCheckboxes = (roleKey, checkboxes) => {
+    const defaults = new Set(roleDefaults[roleKey] || []);
+    checkboxes.forEach(cb => { cb.checked = defaults.has(cb.value); });
+  };
+
+  if (roleSelect) {
+    const createCbs = [...document.querySelectorAll('[data-create-perm]')];
+    roleSelect.addEventListener('change', () => {
+      if (createCustomCb && createCustomCb.checked) return;
+      syncRoleCheckboxes(roleSelect.value, createCbs);
+    });
+    createCbs.forEach(cb => cb.addEventListener('change', () => {
+      if (createCustomCb) createCustomCb.checked = true;
+    }));
+  }
+
+  document.querySelectorAll('[data-role-preset-select]').forEach(sel => {
+    const pk = sel.dataset.rolePresetSelect;
+    const customToggle = document.querySelector(`[data-custom-toggle="${pk}"]`);
+    const group = document.querySelector(`[data-perm-group="${pk}"]`);
+    if (!group) return;
+    const cbs = [...group.querySelectorAll('input[type="checkbox"]')];
+    sel.addEventListener('change', () => {
+      if (customToggle && customToggle.checked) return;
+      syncRoleCheckboxes(sel.value, cbs);
+    });
+    cbs.forEach(cb => cb.addEventListener('change', () => {
+      if (customToggle) customToggle.checked = true;
+    }));
+  });
+})();

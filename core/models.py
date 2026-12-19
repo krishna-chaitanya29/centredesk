@@ -93,8 +93,20 @@ class Membership(models.Model):
     institute = models.ForeignKey(Institute, on_delete=models.CASCADE)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     role = models.CharField(max_length=20, choices=ROLES)
+    person = models.ForeignKey('Person', on_delete=models.SET_NULL, null=True, blank=True, related_name='memberships')
+    use_custom_permissions = models.BooleanField(default=False)
+    custom_permissions = models.JSONField(default=list, blank=True)
+
     class Meta:
         constraints = [models.UniqueConstraint(fields=['institute', 'user'], name='one_membership')]
+
+    def effective_permissions(self):
+        from .access import PERMISSIONS, ASSIGNABLE_KEYS
+        if self.role == 'owner':
+            return set(PERMISSIONS['owner'])
+        if self.use_custom_permissions:
+            return {p for p in (self.custom_permissions or []) if p in ASSIGNABLE_KEYS}
+        return set(PERMISSIONS.get(self.role, set()))
 
 class Subscription(models.Model):
     PLANS = [('starter', 'Starter · 100 students'), ('growth', 'Growth · 500 students'), ('scale', 'Scale · 2,000 students')]

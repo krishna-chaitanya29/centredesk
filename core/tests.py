@@ -2724,3 +2724,87 @@ class PlatformBillingAndLifecycleTests(TestCase):
         self.assertEqual(dup.status_code, 200)
         self.t1.subscription.refresh_from_db()
         self.assertEqual(self.t1.subscription.valid_until, old_end + timedelta(days=365))
+
+
+class TeamAccessProductionTests(TestCase):
+    def setUp(self):
+        self.t1 = Institute.objects.create(name='Bright Academy', slug='bright-academy')
+        Subscription.objects.create(institute=self.t1, plan='growth', status='active', valid_until=timezone.localdate() + timedelta(days=30), sandbox=False)
+        self.owner = User.objects.create_user('brightowner', 'bo@example.com', 'OwnerPass!123')
+        Membership.objects.create(user=self.owner, institute=self.t1, role='owner')
+
+        self.teacher_person = Person.objects.create(institute=self.t1, name='Ananya Rao', kind='teacher', code='T001', email='ananya@example.com', phone='9876543210')
+
+        self.t2 = Institute.objects.create(name='Other Academy', slug='other-academy')
+        Subscription.objects.create(institute=self.t2, plan='starter', status='active', valid_until=timezone.localdate() + timedelta(days=30), sandbox=False)
+        self.other_teacher = Person.objects.create(institute=self.t2, name='Evil Teacher', kind='teacher', code='T999')
+
+    def test_link_existing_teacher_without_duplicate_and_custom_permissions_enforced(self):
+        self.client.force_login(self.owner)
+        team_url = reverse('team', kwargs={'slug': self.t1.slug})
+        # Submitting owner-only keys must be rejected by form validation
+        bad = self.client.post(team_url, {
+            'existing_person': str(self.teacher_person.pk),
+            'username': 'ananya_bad',
+            'email': 'ananya@example.com',
+            'role': 'teacher',
+            'use_custom_permissions': '1',
+            'custom_permissions': ['attendance', 'team', 'subscription', 'messaging_settings'],
+            'password1': 'TempPass!2026',
+            'password2': 'TempPass!2026',
+        })
+        self.assertEqual(bad.status_code, 200)
+        self.assertFalse(User.objects.filter(username='ananya_bad').exists())
+
+        res = self.client.post(team_url, {
+            'existing_person': str(self.teacher_person.pk),
+            'username': 'ananya_t001',
+            'email': 'ananya@example.com',
+            'role': 'teacher',
+            'full_name': 'Ananya Rao',
+            'phone': '9876543210',
+            'use_custom_permissions': '1',
+            'custom_permissions': ['attendance', 'finance'],
+            'password1': 'TempPass!2026',
+            'password2': 'TempPass!2026',
+        })
+        self.assertRedirects(res, team_url)
+        # No duplicate Person created
+        self.assertEqual(Person.objects.filter(institute=self.t1, kind='teacher').count(), 1)
+        mem = Membership.objects.get(institute=self.t1, user__username='ananya_t001')
+        self.assertEqual(mem.person_id, self.teacher_person.pk)
+        self.assertTrue(mem.use_custom_permissions)
+        self.assertEqual(mem.effective_permissions(), {'attendance', 'finance'})
+
+        # Verify server-side enforcement
+        self.client.force_login(mem.user)
+        self.assertEqual(self.client.get(reverse('attendance', kwargs={'slug': self.t1.slug})).status_code, 200)
+        self.assertEqual(self.client.get(reverse('fees', kwargs={'slug': self.t1.slug})).status_code, 200)
+        self.assertEqual(self.client.get(reverse('team', kwargs={'slug': self.t1.slug})).status_code, 403)
+        self.assertEqual(self.client.get(reverse('subscription', kwargs={'slug': self.t1.slug})).status_code, 403)
+
+    def test_update_member_cross_tenant_blocked_and_password_reset_works(self):
+        staff_user = User.objects.create_user('staff_u', 'su@example.com', 'OldPass!123')
+        mem = Membership.objects.create(user=staff_user, institute=self.t1, role='viewer')
+        self.client.force_login(self.owner)
+
+        upd_url = reverse('update_member', kwargs={'slug': self.t1.slug, 'pk': mem.pk})
+        # Cross-tenant teacher link must return 404
+        r_cross = self.client.post(upd_url, {'role': 'teacher', 'person_id': str(self.other_teacher.pk)})
+        self.assertEqual(r_cross.status_code, 404)
+
+        # Valid update grants custom audit + attendance read/write
+        r_ok = self.client.post(upd_url, {
+            'role': 'teacher', 'person_id': str(self.teacher_person.pk),
+            'use_custom_permissions': '1', 'custom_permissions': ['audit', 'attendance'],
+        })
+        self.assertRedirects(r_ok, reverse('team', kwargs={'slug': self.t1.slug}))
+        mem.refresh_from_db()
+        self.assertEqual(mem.effective_permissions(), {'audit', 'attendance'})
+
+        # Reset password works
+        pw_url = reverse('reset_team_password', kwargs={'slug': self.t1.slug, 'pk': mem.pk})
+        r_pw = self.client.post(pw_url, {'new_password': 'NewStrongPass!99'})
+        self.assertRedirects(r_pw, reverse('team', kwargs={'slug': self.t1.slug}))
+        staff_user.refresh_from_db()
+        self.assertTrue(staff_user.check_password('NewStrongPass!99'))
