@@ -2,6 +2,8 @@ from django.urls import path, include
 from core import views
 urlpatterns = [
     path('robots.txt', views.robots_txt, name='robots_txt'),
+    path('manifest.json', views.manifest_json, name='manifest_json'),
+    path('sw.js', views.service_worker_js, name='service_worker_js'),
     path('health/', views.health, name='health'),
     path('health/ready/', views.readiness, name='readiness'),
     path('terms/', views.policy_page, {'page': 'terms'}, name='terms'),

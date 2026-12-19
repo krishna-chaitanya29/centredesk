@@ -1,5 +1,10 @@
 # Implementation plan
 
+## Progressive Web App (PWA) installability — 2026-12-19
+
+- [x] Generate PNG icons (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) in `static/icons/` and create `static/manifest.json` + `static/sw.js`.
+- [x] Serve `/manifest.json` and `/sw.js` at root (`core/views/public.py`, `config/urls.py`), link PWA & iOS Safari tags in `templates/base.html`, register `/sw.js` in `static/app.js`, and verify with `test_pwa_manifest_icons_service_worker_and_head_tags` (`138` tests, `OK (skipped=2)` on SQLite).
+
 ## Direct public fee profile on /pay/<slug>/ — 2026-12-18
 
 - [x] Remove the registered-phone confirmation gate in `core/views/public.py` so selecting a student on `/pay/<slug>/` opens their fee profile and payment options directly.

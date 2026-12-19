@@ -43,7 +43,7 @@ from .common import *
 
 import sys
 
-__all__ = ['_indian_phone', '_private_portal_response', '_public_student', '_public_student_matches', '_public_student_verified', '_public_verification_key', 'gateway_webhook', 'health', 'home', 'payment_portal', 'policy_page', 'public_fee_profile', 'public_online_status', 'public_student_photo', 'public_upi_qr', 'razorpay_webhook', 'readiness', 'robots_txt', 'signup', 'start_public_online', 'verify_public_online']
+__all__ = ['_indian_phone', '_private_portal_response', '_public_student', '_public_student_matches', '_public_student_verified', '_public_verification_key', 'gateway_webhook', 'health', 'home', 'manifest_json', 'payment_portal', 'policy_page', 'public_fee_profile', 'public_online_status', 'public_student_photo', 'public_upi_qr', 'razorpay_webhook', 'readiness', 'robots_txt', 'service_worker_js', 'signup', 'start_public_online', 'verify_public_online']
 
 def health(request): return HttpResponse('ok', content_type='text/plain')
 
@@ -88,6 +88,19 @@ def robots_txt(request):
         'Disallow: /admin/',
     ]
     return HttpResponse('\n'.join(lines) + '\n', content_type='text/plain; charset=utf-8')
+
+
+def manifest_json(request):
+    path = settings.BASE_DIR / 'static' / 'manifest.json'
+    return HttpResponse(path.read_text(encoding='utf-8'), content_type='application/manifest+json; charset=utf-8')
+
+
+def service_worker_js(request):
+    path = settings.BASE_DIR / 'static' / 'sw.js'
+    resp = HttpResponse(path.read_text(encoding='utf-8'), content_type='application/javascript; charset=utf-8')
+    resp['Service-Worker-Allowed'] = '/'
+    resp['Cache-Control'] = 'no-cache'
+    return resp
 
 
 def home(request):

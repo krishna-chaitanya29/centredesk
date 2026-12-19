@@ -2541,3 +2541,39 @@ class ReviewFixesRegressionTests(TestCase):
 
         collect_get = self.client.get(reverse('fees_collect', kwargs={'slug': self.t.slug}))
         self.assertContains(collect_get, 'Cash paid')
+
+    def test_pwa_manifest_icons_service_worker_and_head_tags(self):
+        self.client.logout()
+        home_res = self.client.get(reverse('home'))
+        self.assertEqual(home_res.status_code, 200)
+        for tag in (
+            'rel="manifest" href="/manifest.json"',
+            'name="theme-color" content="#2555df"',
+            'rel="apple-touch-icon" sizes="180x180"',
+            'name="apple-mobile-web-app-capable" content="yes"',
+            'name="apple-mobile-web-app-title" content="CenterDesk"',
+            'name="apple-mobile-web-app-status-bar-style" content="black-translucent"',
+        ):
+            self.assertContains(home_res, tag)
+
+        man_res = self.client.get(reverse('manifest_json'))
+        self.assertEqual(man_res.status_code, 200)
+        self.assertIn('manifest+json', man_res['Content-Type'])
+        data = json.loads(man_res.content.decode('utf-8'))
+        self.assertEqual(data['name'], 'CenterDesk')
+        self.assertEqual(data['short_name'], 'CenterDesk')
+        self.assertEqual(data['start_url'], '/')
+        self.assertEqual(data['display'], 'standalone')
+        purposes = {(ic['sizes'], ic['purpose']) for ic in data['icons']}
+        self.assertEqual(purposes, {('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')})
+
+        sw_res = self.client.get(reverse('service_worker_js'))
+        self.assertEqual(sw_res.status_code, 200)
+        self.assertIn('javascript', sw_res['Content-Type'])
+        self.assertEqual(sw_res['Service-Worker-Allowed'], '/')
+
+        from django.conf import settings
+        for fname in ('icon-192.png', 'icon-512.png', 'icon-512-maskable.png', 'apple-touch-icon.png'):
+            p = settings.BASE_DIR / 'static' / 'icons' / fname
+            self.assertTrue(p.is_file(), f'Missing {p}')
+            self.assertTrue(p.read_bytes().startswith(b'\x89PNG'))

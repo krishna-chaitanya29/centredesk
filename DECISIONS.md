@@ -1,5 +1,8 @@
 # Architecture decisions
 
+## ADR-047 — Progressive Web App (PWA) installability for Android & iOS (accepted 2026-12-19)
+Added `static/manifest.json` (`name: "CenterDesk"`, `display: "standalone"`, `start_url: "/"`, `theme_color: "#2555df"`, `background_color: "#0e1424"`), generated PNG icons (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) in `static/icons/`, added root `/manifest.json` and `/sw.js` routes (`core/views/public.py`, `config/urls.py`) with `Service-Worker-Allowed: /`, wired iOS & Android PWA meta/link tags in `templates/base.html`, registered `/sw.js` in `static/app.js`, and added `manifest-src 'self'; worker-src 'self'` to `SecurityHeadersMiddleware`.
+
 ## ADR-046 — Direct public fee profile on /pay/<slug>/ without phone confirmation (accepted 2026-12-18)
 Removed the registered-phone confirmation gate on `/pay/<slug>/student/<pk>/` (`_public_student_verified` and `public_fee_profile` in `core/views/public.py`) per explicit owner request so parents/students go straight to the fee profile, UPI QR, and payment actions immediately upon selecting a student. Tenant isolation (`institute=institute`), search throttling, gateway throttles, and `noindex`/`no-store` headers remain active.
 

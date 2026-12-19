@@ -1085,3 +1085,10 @@ if (analyticsDataEl) {
     searchEl.focus({ preventScroll: true });
   }
 })();
+
+// Register minimal PWA service worker for Android Chrome installability
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
