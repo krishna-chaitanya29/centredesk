@@ -283,3 +283,9 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [x] Restore an independent card boundary and spacing for each batch on phone and desktop.
 - [x] Add colored, labeled teacher/student/fee/history icons and semantic active/teacher attendance badges.
 - [x] Verify disclosure, responsive widths, Django checks, migrations, tests and static collection.
+
+## UI v4 polish & OCI VM capacity tuning — 2026-12-19
+- [x] Layer zero-dependency v4 CSS/JS system (`?v=20261219-ui4`) across all templates: View Transitions, staggered reveals, frosted glass topbar/bottom nav, specular cards, Bencho spotlights & KPI count-ups, Board UI sticky frosted tables & tabular numerals, EvilCharts-style interactive SVG charts (hatch/gradient fills, smooth bezier curves, crosshair, focus dimming, interactive donut), Reports visual progress strip, and permission-scoped `Cmd/Ctrl+K` quick-jump command palette.
+- [x] Tune OCI `E2.1.Micro` (`129.225.67.117`): Caddy direct `/static/*` serving, Gunicorn `gthread` (`--preload --workers 3 --threads 4`), `DB_CONN_MAX_AGE=300`, capped 64 MB local Redis (`REDIS_URL`, `cached_db` sessions), journald/fwupd trimming.
+- [x] Verify `node --check static/app.js`, `manage.py check`, `collectstatic`, and Django tests (`138 tests — OK, skipped=2` on SQLite).
+- [ ] Run visual QA across mobile/desktop browsers after deployment and verify `centredesk-arm` once OCI A1 capacity opens.

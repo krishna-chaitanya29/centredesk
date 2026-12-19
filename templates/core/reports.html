@@ -54,6 +54,41 @@
   </div>
 </section>
 
+<section class="reports-visual-strip spaced" aria-label="Visual summary for {{ month_label }}">
+  <article class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Collection progress</h2>
+        <p class="muted">Confirmed vs. billed for {{ month_label }}</p>
+      </div>
+      <span class="fee-chip {% if collection_pct >= 80 %}success{% elif collection_pct >= 40 %}warning{% else %}danger{% endif %}">{{ collection_pct }}%</span>
+    </div>
+    <div class="progress-track" style="height:12px;margin:10px 0 8px;">
+      <span style="width:{{ collection_pct }}%;background:linear-gradient(90deg,#10b981,#34d399);"></span>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:0.82rem;font-variant-numeric:tabular-nums;" class="muted">
+      <span>Collected <strong style="color:var(--ink);">₹{{ collected|floatformat:0 }}</strong></span>
+      <span>Pending <strong style="color:var(--ink);">₹{{ pending|floatformat:0 }}</strong></span>
+    </div>
+  </article>
+  <article class="panel">
+    <div class="panel-heading">
+      <div>
+        <h2>Attendance health</h2>
+        <p class="muted">Present &amp; late vs. absent in {{ month_label }}</p>
+      </div>
+      <span class="fee-chip {% if att_pct >= 75 %}success{% elif att_total == 0 %}neutral{% else %}warning{% endif %}">{{ att_pct }}%</span>
+    </div>
+    <div class="progress-track" style="height:12px;margin:10px 0 8px;">
+      <span style="width:{{ att_pct }}%;background:linear-gradient(90deg,#4f46e5,#818cf8);"></span>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:0.82rem;font-variant-numeric:tabular-nums;" class="muted">
+      <span>Present <strong style="color:var(--ink);">{{ att_present }}</strong></span>
+      <span>Absent <strong style="color:var(--ink);">{{ att_absent }}</strong></span>
+    </div>
+  </article>
+</section>
+
 <section class="panel spaced" aria-labelledby="export-center-heading">
   <div class="panel-heading">
     <div>
