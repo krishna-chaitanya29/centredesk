@@ -6604,3 +6604,99 @@ select:not([multiple])::picker-icon {
 .team-pw-form input[type="password"] {
   flex: 1 1 180px;
 }
+
+/* ==========================================================================
+   CentreDesk UI v13 — Team & Access Live Browser QA Fixes
+   (Single native select caret, styled tabs, hero code contrast, bulk table)
+   ========================================================================== */
+
+/* Guarantee exactly 1 crisp caret on every <select> across all browsers */
+select:not([multiple]),
+[data-theme="dark"] select:not([multiple]) {
+  -webkit-appearance: auto !important;
+  -moz-appearance: auto !important;
+  appearance: auto !important;
+  background-image: none !important;
+  padding-right: 12px !important;
+}
+
+/* Hero banner inline <code> contrast */
+.page-heading code {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 0.84em;
+}
+
+/* Styled pill tab bar (Team & Access tabs) */
+.fees-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--cd-specular), var(--cd-elev-1);
+}
+.fees-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 15px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.fees-tab:hover {
+  background: var(--surface-subtle);
+  color: var(--ink);
+  text-decoration: none;
+}
+.fees-tab.is-active {
+  background: var(--accent-gradient);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
+}
+
+/* Prevent helper <small> lines from stretching adjacent inputs */
+.team-form-grid {
+  align-items: start !important;
+}
+
+/* Generate strong password inline pill button */
+.team-gen-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  margin-left: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(79, 70, 229, 0.35);
+  background: rgba(79, 70, 229, 0.08);
+  color: var(--teal);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.team-gen-btn:hover {
+  background: rgba(79, 70, 229, 0.15);
+}
+
+/* Comfortable Bulk Create table column widths on desktop */
+.team-bulk-table {
+  overflow-x: auto;
+}
+.team-bulk-table table {
+  min-width: 900px;
+}
+.team-bulk-col-role { min-width: 148px; }
+.team-bulk-col-email { min-width: 220px; }
+.team-bulk-col-user { min-width: 170px; }
+.team-bulk-col-pw { min-width: 150px; }

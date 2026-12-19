@@ -209,7 +209,7 @@
       </div>
     </div>
 
-    <div class="dashboard-grid" style="gap:12px;">
+    <div class="dashboard-grid team-form-grid" style="gap:12px;">
       <div class="field">
         <label for="{{ form.role.id_for_label }}">2. Role (decides what they can do) *</label>
         {{ form.role }}
@@ -236,9 +236,9 @@
       </div>
     </div>
 
-    <div class="dashboard-grid" style="gap:12px;">
+    <div class="dashboard-grid team-form-grid" style="gap:12px;">
       <div class="field">
-        <label for="{{ form.password1.id_for_label }}">3. Temporary password * <button type="button" class="subtle-link" id="team-gen-pw-btn" style="margin-left:8px;border:0;background:none;padding:0;cursor:pointer;">Generate strong password</button></label>
+        <label for="{{ form.password1.id_for_label }}">3. Temporary password * <button type="button" class="team-gen-btn" id="team-gen-pw-btn">Generate strong password</button></label>
         {{ form.password1 }}
         {{ form.password1.errors }}
       </div>
@@ -317,9 +317,9 @@
       <button type="button" class="button secondary sm" id="bulk-select-all-btn">Select all ({{ unlinked_staff|length }})</button>
     </div>
 
-    <div class="table-wrap platform-institutes-table">
+    <div class="table-wrap platform-institutes-table team-bulk-table">
       <table>
-        <thead><tr><th>Select</th><th>Teacher / staff</th><th>Role</th><th>Login email *</th><th>Username</th><th>Password override</th></tr></thead>
+        <thead><tr><th>Select</th><th>Teacher / staff</th><th class="team-bulk-col-role">Role</th><th class="team-bulk-col-email">Login email *</th><th class="team-bulk-col-user">Username</th><th class="team-bulk-col-pw">Password override</th></tr></thead>
         <tbody>
           {% for p in unlinked_staff %}
           <tr>
