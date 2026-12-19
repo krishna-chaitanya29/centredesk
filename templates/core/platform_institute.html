@@ -26,6 +26,33 @@
   <section class="panel platform-subscription-panel">
     <h2>Subscription &amp; offered plan</h2>
     <p class="muted">Changes here appear directly on the centre’s <strong>Subscription</strong> page.</p>
+    <div class="fee-chip-row" style="margin:10px 0;">
+      <span class="fee-chip {% if sub.writable %}success{% elif sub.status == 'paused' %}warning{% else %}danger{% endif %}">{{ sub.get_status_display }}</span>
+      <span class="fee-chip info">Valid through {{ sub.valid_until|date:'d M Y' }}</span>
+    </div>
+    {% if sub.status == 'paused' and sub.pause_reason %}
+      <div class="notice warning" style="margin:10px 0;"><strong>Paused reason:</strong> {{ sub.pause_reason }}</div>
+    {% endif %}
+    <div class="actions spaced" style="margin-bottom:14px;">
+      {% if sub.status == 'paused' or sub.status == 'cancelled' or sub.status == 'past_due' %}
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="resume_sub"><button class="button sm">Resume subscription</button></form>
+      {% endif %}
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="extend_year"><button class="button secondary sm">+1 year</button></form>
+      {% if sub.status != 'cancelled' %}
+        <form method="post" data-confirm="Cancel {{ inst.name }}'s subscription (read-only mode)?">{% csrf_token %}<input type="hidden" name="action" value="cancel_sub"><button class="button secondary sm">Cancel plan</button></form>
+      {% endif %}
+    </div>
+    {% if sub.status != 'paused' %}
+    <form method="post" class="wa-target-box" style="margin-bottom:14px;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="pause_sub">
+      <label for="pause-reason-input" style="font-size:0.84rem;font-weight:600;display:block;margin-bottom:6px;">Pause centre (read-only mode)</label>
+      <div class="actions" style="flex-wrap:wrap;gap:8px;">
+        <input id="pause-reason-input" type="text" name="pause_reason" maxlength="240" placeholder="Reason shown to centre (e.g. pending renewal)" style="flex:1 1 200px;">
+        <button class="button secondary sm" type="submit">Pause</button>
+      </div>
+    </form>
+    {% endif %}
     <form method="post">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_subscription">
@@ -110,5 +137,22 @@
   <div class="platform-activity-mobile" aria-label="Recent activity">
     {% for ev in recent_audits %}<article><strong>{{ ev.action }}</strong><small>{{ ev.created_at|date:'d M Y, H:i' }} · {{ ev.actor.username|default:'System' }}</small><span>{{ ev.object_type }} #{{ ev.object_id }}</span></article>{% empty %}<p class="muted">No activity recorded yet.</p>{% endfor %}
   </div>
+</section>
+
+<section class="panel spaced" style="border-top: 3px solid #dc2626;">
+  <h2>Danger zone · Permanently delete centre</h2>
+  <p class="muted">This permanently deletes <strong>{{ inst.name }}</strong> and cascades <strong>{{ counts.total_people }} people</strong>, <strong>{{ counts.attendance }} attendance records</strong>, <strong>{{ counts.invoices }} invoices</strong>, <strong>{{ counts.payments_confirmed }} payments</strong>, and <strong>{{ photo_count }} photos</strong>. This action cannot be undone.</p>
+  <form method="post" class="stack-form spaced">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="delete_institute">
+    <div class="field">
+      <label for="confirm-slug">Type exact centre slug <code>{{ inst.slug }}</code> to confirm</label>
+      <input id="confirm-slug" name="confirm_slug" type="text" placeholder="{{ inst.slug }}" autocomplete="off" required>
+    </div>
+    <label class="multi-collect-hold"><input type="checkbox" name="confirm_ack" value="1" required> I understand this permanently deletes all data for {{ inst.name }}.</label>
+    <div class="actions">
+      <button class="button danger" type="submit">Permanently delete {{ inst.name }}</button>
+    </div>
+  </form>
 </section>
 {% endblock %}

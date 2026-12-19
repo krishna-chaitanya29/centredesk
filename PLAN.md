@@ -295,3 +295,9 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [x] Upgrade `attendance_history.html` with color-coded Centre Overview tiles, batch `Present / Marked · %` badges, sticky left Name + sticky right **`Present / Marked`** matrix columns, and zero-horizontal-scroll mobile cards with progress bars + scannable daily `P/L/A/E/·` chip strips.
 - [x] Add mobile card views to `whatsapp.html` (both Official API results and Recipient queue) and convert `people.html` guardian/agreed-fee metadata into color-coded chips.
 - [x] Verify `node --check static/app.js`, `manage.py check`, `collectstatic`, and Django tests (`138 tests — OK, skipped=2` on SQLite).
+
+## Superadmin online-only gateways & lifecycle controls — 2026-12-19
+- [x] Add `PlatformGatewayConfig` (Razorpay, Cashfree PG, PhonePe PG, PayU), `Subscription.paused_at`/`pause_reason` (`paused` read-only status), and online payment fields on `SubscriptionOrder` (migration `0034`).
+- [x] Build `/platform/gateway/`, `/platform/orders/`, signed `/webhooks/platform/<provider>/<token>/` (replay-protected via unique `provider_event_id`), and online-only `/i/<slug>/subscription/` checkout.
+- [x] Add Pause (with reason shown in banner), Resume, Cancel, Extend +1 year, and Safe Delete Centre (exact slug + checkbox) on `/platform/institute/<pk>/`.
+- [x] Verify `manage.py check`, `makemigrations --check`, `collectstatic`, and Django tests (`142 tests — OK, skipped=2` on SQLite).

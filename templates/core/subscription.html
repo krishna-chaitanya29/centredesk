@@ -2,10 +2,16 @@
 <div class="page-heading">
   <div>
     <h1>Institute subscription</h1>
-    <p class="muted">Transparent INR plans after your free trial. Upgrade or renew directly via UPI checkout below.</p>
+    <p class="muted">14-day free trial followed by annual or monthly online subscription plans.</p>
   </div>
   <span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span>
 </div>
+
+{% if sub.status == 'paused' %}
+<div class="notice warning spaced">
+  <strong>Subscription paused (read-only mode).</strong>{% if sub.pause_reason %} Reason: {{ sub.pause_reason }}.{% endif %} Contact {{ support_email }} / {{ support_phone }} to resume.
+</div>
+{% endif %}
 
 <div class="dashboard-grid spaced">
   <section class="panel current-plan-panel">
@@ -15,7 +21,7 @@
       <div><dt>Student limit</dt><dd>{{ sub.student_limit }} active students</dd></div>
       {% if sub.offered_note %}<div><dt>Offered terms</dt><dd>{{ sub.offered_note }}</dd></div>{% endif %}
       <div><dt>Access through</dt><dd>{{ sub.valid_until|date:'d M Y' }}</dd></div>
-      <div><dt>Billing</dt><dd>{% if sub.status == 'trial' %}Free trial active{% else %}Active CentreDesk subscription{% endif %}</dd></div>
+      <div><dt>Billing</dt><dd>{% if sub.status == 'trial' %}Free trial active{% elif sub.status == 'paused' %}Paused (read-only){% else %}CentreDesk subscription{% endif %}</dd></div>
     </dl>
     {% if sandbox_enabled %}
     <div class="notice warning spaced">Testing mode: sandbox plan switch simulates 30 days with no charge.</div>
@@ -23,26 +29,41 @@
     {% endif %}
   </section>
 
-  <section class="panel" id="self-serve-checkout" data-qr-base="{% url 'subscription_upi_qr' tenant.slug %}">
-    {{ plan_prices|json_script:"sub-plan-prices" }}
-    <h2>Self-serve UPI checkout</h2>
-    <p class="muted">Scan the UPI QR (or pay to <code>{{ upi_id }}</code>) and enter your 12-digit UTR reference to submit your renewal or upgrade. <strong>Verified within 2 hours.</strong></p>
-    <div class="sub-checkout-qr">
-      <img id="sub-upi-qr-img" src="{% url 'subscription_upi_qr' tenant.slug %}?plan={{ sub.plan }}&amp;cycle=monthly" alt="CentreDesk subscription UPI QR" width="150" height="150">
-      <div>
-        <strong id="sub-checkout-amount">Starter · Monthly</strong>
-        <p class="muted">Save with annual billing.</p>
+  <section class="panel" id="self-serve-checkout">
+    <h2>Online subscription checkout</h2>
+    {% if active_gateway %}
+      <p class="muted">Pay securely online via <strong>{{ active_gateway.get_provider_display }}</strong>{% if active_gateway.test_mode %} <span class="fee-chip warning">Test mode</span>{% endif %}. Your plan activates automatically once payment is verified.</p>
+      <form method="post" class="stack-form spaced">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="online_checkout">
+        <div class="field">
+          <label for="sub-online-plan">Select plan</label>
+          <select id="sub-online-plan" name="plan">
+            {% for key, plan in plans.items %}
+              {% if plan.is_active %}
+              <option value="{{ key }}" {% if sub.plan == key %}selected{% endif %}>{{ plan.label }} — ₹{{ plan.annual_inr }}/yr (₹{{ plan.price_inr }}/mo)</option>
+              {% endif %}
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="sub-online-cycle">Billing cycle</label>
+          <select id="sub-online-cycle" name="billing_cycle">
+            <option value="annual" selected>Annual (best value · 2 months free)</option>
+            <option value="monthly">Monthly</option>
+          </select>
+        </div>
+        <button class="button full" type="submit">Pay online &amp; activate →</button>
+      </form>
+    {% else %}
+      <div class="notice spaced">
+        <strong>Online checkout is being configured.</strong> For immediate activation or a negotiated annual plan based on your student strength, contact our team directly:
       </div>
-    </div>
-    <form method="post" class="spaced">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="checkout">
-      {% if checkout_form.non_field_errors %}<div class="notice error">{{ checkout_form.non_field_errors }}</div>{% endif %}
-      {% for field in checkout_form %}
-        <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
-      {% endfor %}
-      <button class="button">Submit payment &amp; activate request</button>
-    </form>
+      <div class="wa-target-box spaced">
+        <div><strong>Email:</strong> <a href="mailto:{{ support_email }}">{{ support_email }}</a></div>
+        <div><strong>Phone:</strong> <a href="tel:{{ support_phone }}">{{ support_phone }}</a></div>
+      </div>
+    {% endif %}
   </section>
 </div>
 

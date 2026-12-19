@@ -105,8 +105,10 @@ class Subscription(models.Model):
     }
     institute = models.OneToOneField(Institute, on_delete=models.CASCADE)
     plan = models.CharField(max_length=20, choices=PLANS, default='starter')
-    status = models.CharField(max_length=20, choices=[('trial', 'Trial'), ('active', 'Active'), ('past_due', 'Past due'), ('cancelled', 'Cancelled')], default='trial')
+    status = models.CharField(max_length=20, choices=[('trial', 'Trial'), ('active', 'Active'), ('paused', 'Paused'), ('past_due', 'Past due'), ('cancelled', 'Cancelled')], default='trial')
     valid_until = models.DateField()
+    paused_at = models.DateTimeField(null=True, blank=True)
+    pause_reason = models.CharField(max_length=240, blank=True)
     custom_student_limit = models.PositiveIntegerField(null=True, blank=True)
     offered_note = models.CharField(max_length=240, blank=True)
     sandbox = models.BooleanField(default=True)
@@ -500,17 +502,56 @@ class Enquiry(TenantModel):
     def __str__(self):
         return f'{self.student_name} ({self.get_status_display()})'
 
+class PlatformGatewayConfig(models.Model):
+    PROVIDERS = [
+        ('razorpay', 'Razorpay'),
+        ('cashfree', 'Cashfree PG'),
+        ('phonepe', 'PhonePe PG'),
+        ('payu', 'PayU'),
+    ]
+    provider = models.CharField(max_length=20, choices=PROVIDERS, unique=True)
+    enabled = models.BooleanField(default=False)
+    test_mode = models.BooleanField(default=True)
+    key_id = models.CharField(max_length=160, blank=True)
+    encrypted_key_secret = models.TextField(blank=True)
+    encrypted_webhook_secret = models.TextField(blank=True)
+    encrypted_config = models.TextField(blank=True)
+    webhook_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['provider']
+
+    def __str__(self):
+        return f'{self.get_provider_display()} ({ "Test" if self.test_mode else "Live" })'
+
+
 class SubscriptionOrder(models.Model):
     CYCLES = [('monthly', 'Monthly'), ('annual', 'Annual (10 months · 2 months free)')]
-    STATUSES = [('pending_verification', 'Pending verification'), ('paid', 'Activated / Paid'), ('cancelled', 'Cancelled')]
+    STATUSES = [
+        ('pending', 'Awaiting online payment'),
+        ('pending_verification', 'Pending verification'),
+        ('paid', 'Activated / Paid'),
+        ('failed', 'Failed'),
+        ('refunded', 'Refunded'),
+        ('cancelled', 'Cancelled'),
+    ]
     institute = models.ForeignKey(Institute, on_delete=models.CASCADE, related_name='subscription_orders')
     plan = models.CharField(max_length=20, choices=Subscription.PLANS)
     billing_cycle = models.CharField(max_length=12, choices=CYCLES, default='monthly')
     amount_inr = models.PositiveIntegerField()
-    utr_reference = models.CharField(max_length=80)
-    status = models.CharField(max_length=24, choices=STATUSES, default='pending_verification')
+    provider = models.CharField(max_length=20, blank=True)
+    test_mode = models.BooleanField(default=True)
+    token = models.UUIDField(default=uuid.uuid4, editable=False, db_index=True)
+    provider_order_id = models.CharField(max_length=120, blank=True)
+    provider_payment_id = models.CharField(max_length=120, blank=True)
+    provider_event_id = models.CharField(max_length=120, null=True, blank=True, unique=True)
+    payment_url = models.URLField(max_length=500, blank=True)
+    utr_reference = models.CharField(max_length=80, blank=True, default='')
+    status = models.CharField(max_length=24, choices=STATUSES, default='pending')
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
     verified_at = models.DateTimeField(null=True, blank=True)
     class Meta:
         ordering = ['-created_at']

@@ -1,0 +1,93 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <span class="dashboard-eyebrow">Superadmin billing</span>
+    <h1>Subscription orders</h1>
+    <p class="muted">Online subscription payments and legacy UTR orders across all coaching centres.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'platform_gateway' %}">Payment gateways</a>
+    <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
+  </div>
+</div>
+
+<section class="stats spaced">
+  <div class="stat accent"><span>Shown orders</span><strong>{{ orders|length }}</strong><small>Filtered view</small></div>
+  <div class="stat"><span>Paid in view</span><strong><em>₹</em>{{ total_paid }}</strong><small>Activated subscriptions</small></div>
+</section>
+
+<section class="panel spaced">
+  <div class="fee-chip-row" style="margin-bottom:14px;">
+    <a class="analytics-pill {% if status_filter == 'all' %}active{% endif %}" href="?status=all">All</a>
+    {% for val, lbl in statuses %}
+      <a class="analytics-pill {% if status_filter == val %}active{% endif %}" href="?status={{ val }}">{{ lbl }}</a>
+    {% endfor %}
+  </div>
+
+  <div class="table-wrap platform-institutes-table">
+    <table>
+      <thead><tr><th>Order</th><th>Institute</th><th>Plan / Cycle</th><th class="num">Amount</th><th>Provider / Ref</th><th>Status</th><th>Date</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td><strong>{{ o.number }}</strong></td>
+          <td><a href="{% url 'platform_institute_detail' o.institute_id %}"><strong>{{ o.institute.name }}</strong></a></td>
+          <td>
+            <span class="fee-chip info">{{ o.get_plan_display }}</span>
+            <span class="fee-chip neutral">{{ o.billing_cycle|capfirst }}</span>
+          </td>
+          <td class="num"><strong>₹{{ o.amount_inr }}</strong></td>
+          <td>
+            <span class="fee-chip neutral">{{ o.provider|default:'legacy'|capfirst }}{% if o.test_mode %} · Test{% endif %}</span>
+            {% if o.provider_payment_id or o.utr_reference %}<small style="display:block;"><code>{{ o.provider_payment_id|default:o.utr_reference }}</code></small>{% endif %}
+          </td>
+          <td><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'failed' or o.status == 'refunded' %}danger{% elif o.status == 'pending' or o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
+          <td>{{ o.created_at|date:'d M Y, H:i' }}</td>
+          <td>
+            <div class="ledger-action-wrap">
+              {% if o.status == 'pending' or o.status == 'pending_verification' or o.status == 'failed' %}
+              <form method="post">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.pk }}"><input type="hidden" name="action" value="mark_paid"><button class="button sm" data-confirm="Mark {{ o.number }} paid and extend {{ o.institute.name }}?">Mark paid</button></form>
+              <form method="post">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.pk }}"><input type="hidden" name="action" value="cancel_order"><button class="button secondary sm">Cancel</button></form>
+              {% elif o.status == 'paid' %}
+              <form method="post">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.pk }}"><input type="hidden" name="action" value="mark_refunded"><button class="button secondary sm" data-confirm="Mark {{ o.number }} as refunded?">Refund</button></form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="empty">No subscription orders match this filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="platform-institutes-mobile" aria-label="Subscription orders">
+    {% for o in orders %}
+    <article class="history-mobile-card tone-border-{% if o.status == 'paid' %}success{% elif o.status == 'failed' or o.status == 'refunded' %}danger{% elif o.status == 'pending' or o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">
+      <div class="history-mobile-head">
+        <div>
+          <strong>{{ o.institute.name }}</strong>
+          <small class="muted">{{ o.number }} · {{ o.created_at|date:'d M Y, H:i' }}</small>
+        </div>
+        <span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'failed' or o.status == 'refunded' %}danger{% elif o.status == 'pending' or o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span>
+      </div>
+      <div class="fee-chip-row" style="margin:8px 0;">
+        <span class="fee-chip info">₹{{ o.amount_inr }}</span>
+        <span class="fee-chip neutral">{{ o.get_plan_display }}</span>
+        <span class="fee-chip neutral">{{ o.provider|default:'legacy'|capfirst }}</span>
+      </div>
+      <div class="actions">
+        {% if o.status == 'pending' or o.status == 'pending_verification' or o.status == 'failed' %}
+        <form method="post">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.pk }}"><input type="hidden" name="action" value="mark_paid"><button class="button sm">Mark paid</button></form>
+        <form method="post">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.pk }}"><input type="hidden" name="action" value="cancel_order"><button class="button secondary sm">Cancel</button></form>
+        {% elif o.status == 'paid' %}
+        <form method="post">{% csrf_token %}<input type="hidden" name="order_id" value="{{ o.pk }}"><input type="hidden" name="action" value="mark_refunded"><button class="button secondary sm">Refund</button></form>
+        {% endif %}
+      </div>
+    </article>
+    {% empty %}
+    <p class="empty">No subscription orders match this filter.</p>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

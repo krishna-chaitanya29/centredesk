@@ -1,0 +1,341 @@
+"""Global superadmin payment gateway configuration and online-only subscription billing.
+
+Completely separate from per-centre PaymentGatewayConnection (which collects student fees
+into each centre's own bank/UPI account). PlatformGatewayConfig collects SaaS subscription
+payments into CentreDesk's platform account via online checkout only.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+from datetime import timedelta
+from decimal import Decimal
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from .models import AuditEvent, Institute, PlatformGatewayConfig, Subscription, SubscriptionOrder
+from .online_gateway import decrypt_config, decrypt_secret, encrypt_config, encrypt_secret
+
+PLATFORM_PROVIDER_SPECS = {
+    'razorpay': {
+        'label': 'Razorpay',
+        'adapter_status': 'ready',
+        'status_label': 'Payment Link + Webhook ready',
+        'summary': 'Auto-verified payment links & HMAC-SHA256 webhooks (test & live).',
+        'fields': [
+            {'name': 'key_id', 'label': 'Key ID', 'required': True, 'secret': False, 'placeholder': 'rzp_test_... or rzp_live_...'},
+            {'name': 'key_secret', 'label': 'Key Secret', 'required': True, 'secret': True, 'placeholder': 'Razorpay Key Secret'},
+            {'name': 'webhook_secret', 'label': 'Webhook Secret', 'required': True, 'secret': True, 'placeholder': 'Razorpay Webhook Secret'},
+        ],
+    },
+    'cashfree': {
+        'label': 'Cashfree PG',
+        'adapter_status': 'ready',
+        'status_label': 'Payment Link + Webhook ready',
+        'summary': 'Auto-verified Cashfree Payment Links (sandbox & production).',
+        'fields': [
+            {'name': 'app_id', 'label': 'App ID (Client ID)', 'required': True, 'secret': False, 'placeholder': 'CF...'},
+            {'name': 'secret_key', 'label': 'Secret Key', 'required': True, 'secret': True, 'placeholder': 'cfsk_...'},
+            {'name': 'webhook_secret', 'label': 'Webhook Secret', 'required': False, 'secret': True, 'placeholder': 'Optional webhook secret'},
+        ],
+    },
+    'phonepe': {
+        'label': 'PhonePe PG',
+        'adapter_status': 'ready',
+        'status_label': 'Checkout + X-VERIFY ready',
+        'summary': 'PhonePe PG v1 checkout with SHA-256 X-VERIFY callback validation.',
+        'fields': [
+            {'name': 'merchant_id', 'label': 'Merchant ID', 'required': True, 'secret': False, 'placeholder': 'PGTESTPAYUAT or live MID'},
+            {'name': 'salt_key', 'label': 'Salt Key', 'required': True, 'secret': True, 'placeholder': 'PhonePe Salt Key'},
+            {'name': 'salt_index', 'label': 'Salt Index', 'required': True, 'secret': False, 'placeholder': '1'},
+        ],
+    },
+    'payu': {
+        'label': 'PayU',
+        'adapter_status': 'config_only',
+        'status_label': 'Config saved · sandbox verification needed',
+        'summary': 'Encrypted credential storage and SHA-512 hash verification helper for PayU.',
+        'fields': [
+            {'name': 'merchant_key', 'label': 'Merchant Key', 'required': True, 'secret': False, 'placeholder': 'PayU Merchant Key'},
+            {'name': 'merchant_salt', 'label': 'Merchant Salt', 'required': True, 'secret': True, 'placeholder': 'PayU Merchant Salt'},
+        ],
+    },
+}
+
+RAZORPAY_LINKS_URL = 'https://api.razorpay.com/v1/payment_links'
+
+
+def get_active_platform_gateway():
+    if not os.environ.get('GATEWAY_ENCRYPTION_KEY'):
+        return None
+    return PlatformGatewayConfig.objects.filter(enabled=True).order_by('-updated_at').first()
+
+
+def save_platform_gateway_config(provider, *, enabled, test_mode, posted_data):
+    if provider not in PLATFORM_PROVIDER_SPECS:
+        raise ValidationError('Unknown payment gateway provider.')
+    spec = PLATFORM_PROVIDER_SPECS[provider]
+    obj, _ = PlatformGatewayConfig.objects.get_or_create(provider=provider)
+    existing_cfg = {}
+    if obj.encrypted_config:
+        try:
+            existing_cfg = decrypt_config(obj)
+        except ValidationError:
+            existing_cfg = {}
+
+    new_cfg = dict(existing_cfg)
+    for field in spec['fields']:
+        fname = field['name']
+        val = (posted_data.get(fname) or '').strip()
+        if field['secret']:
+            if val:
+                new_cfg[fname] = val
+                if fname in ('key_secret', 'secret_key', 'salt_key', 'merchant_salt'):
+                    obj.encrypted_key_secret = encrypt_secret(val)
+                elif fname == 'webhook_secret':
+                    obj.encrypted_webhook_secret = encrypt_secret(val)
+            elif field['required'] and not new_cfg.get(fname):
+                raise ValidationError(f"{field['label']} is required to save {spec['label']}.")
+        else:
+            if val:
+                new_cfg[fname] = val
+                if fname in ('key_id', 'app_id', 'merchant_id', 'merchant_key'):
+                    obj.key_id = val
+            elif field['required'] and not new_cfg.get(fname):
+                raise ValidationError(f"{field['label']} is required to save {spec['label']}.")
+
+    if new_cfg:
+        obj.encrypted_config = encrypt_config(new_cfg)
+    obj.test_mode = bool(test_mode)
+    obj.enabled = bool(enabled)
+
+    with transaction.atomic():
+        if obj.enabled:
+            PlatformGatewayConfig.objects.exclude(provider=provider).update(enabled=False)
+        obj.save()
+    return obj
+
+
+def _http_json(url, *, method='POST', headers=None, payload=None):
+    body = json.dumps(payload).encode() if payload is not None else None
+    req = Request(url, data=body, method=method, headers=headers or {'Content-Type': 'application/json'})
+    try:
+        with urlopen(req, timeout=12) as resp:
+            result = json.load(resp)
+    except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+        raise ValidationError('Payment provider did not complete the request. Verify credentials and try again.') from exc
+    if not isinstance(result, dict):
+        raise ValidationError('Payment provider returned an invalid response.')
+    return result
+
+
+def create_platform_checkout_link(config, order, return_url=''):
+    """Create a hosted online payment link for a SubscriptionOrder using CentreDesk's platform gateway."""
+    if not config or not config.enabled:
+        raise ValidationError('Online subscription gateway is not enabled by the platform admin.')
+    if config.provider == 'payu':
+        raise ValidationError('PayU adapter requires merchant sandbox verification before live checkout.')
+
+    amount_inr = int(order.amount_inr)
+    paise = amount_inr * 100
+    description = f'CentreDesk {order.get_plan_display()} ({order.get_billing_cycle_display()}) - {order.institute.slug}'
+
+    if config.provider == 'razorpay':
+        secret = decrypt_secret(config.encrypted_key_secret)
+        auth = base64.b64encode(f'{config.key_id}:{secret}'.encode()).decode()
+        payload = {
+            'amount': paise,
+            'currency': 'INR',
+            'accept_partial': False,
+            'reference_id': order.token.hex,
+            'description': description[:240],
+            'expire_by': int((timezone.now() + timedelta(minutes=45)).timestamp()),
+            'notify': {'sms': False, 'email': False},
+        }
+        if return_url and return_url.startswith('https://'):
+            payload['callback_url'] = return_url
+            payload['callback_method'] = 'get'
+        res = _http_json(
+            RAZORPAY_LINKS_URL,
+            method='POST',
+            headers={'Authorization': f'Basic {auth}', 'Content-Type': 'application/json'},
+            payload=payload,
+        )
+        link_id = res.get('id', '')
+        url = res.get('short_url', '')
+        parsed = urlparse(url)
+        if (
+            not isinstance(link_id, str)
+            or not re.fullmatch(r'plink_[A-Za-z0-9]+', link_id)
+            or parsed.scheme != 'https'
+            or parsed.hostname not in ('rzp.io', 'razorpay.com', 'pages.razorpay.com')
+            or res.get('amount') != paise
+            or res.get('currency') != 'INR'
+            or res.get('reference_id') != order.token.hex
+        ):
+            raise ValidationError('Razorpay returned a payment link that does not match this subscription order.')
+        return link_id, url
+
+    cfg = decrypt_config(config)
+    if config.provider == 'cashfree':
+        base_url = 'https://sandbox.cashfree.com/pg/links' if config.test_mode else 'https://api.cashfree.com/pg/links'
+        phone = (order.institute.contact_phone or '9999999999')
+        digits = ''.join(ch for ch in phone if ch.isdigit())[-10:] or '9999999999'
+        payload = {
+            'link_id': order.token.hex,
+            'link_amount': float(amount_inr),
+            'link_currency': 'INR',
+            'link_purpose': description[:180],
+            'customer_details': {'customer_phone': digits},
+            'link_partial_payments': False,
+        }
+        if return_url and return_url.startswith('https://'):
+            payload['link_meta'] = {'return_url': return_url}
+        res = _http_json(
+            base_url,
+            method='POST',
+            headers={
+                'x-client-id': cfg.get('app_id', ''),
+                'x-client-secret': cfg.get('secret_key', ''),
+                'x-api-version': '2023-08-01',
+                'Content-Type': 'application/json',
+            },
+            payload=payload,
+        )
+        link_id = str(res.get('cf_link_id') or res.get('link_id') or '')
+        url = str(res.get('link_url') or '')
+        if not link_id or not url.startswith('https://'):
+            raise ValidationError('Cashfree did not return a valid payment link.')
+        return link_id, url
+
+    if config.provider == 'phonepe':
+        base_url = (
+            'https://api-preprod.phonepe.com/apis/pg-sandbox/pg/v1/pay'
+            if config.test_mode
+            else 'https://api.phonepe.com/apis/hermes/pg/v1/pay'
+        )
+        mid = cfg.get('merchant_id', '')
+        salt_key = cfg.get('salt_key', '')
+        salt_index = str(cfg.get('salt_index', '1'))
+        payload_obj = {
+            'merchantId': mid,
+            'merchantTransactionId': order.token.hex,
+            'amount': paise,
+            'redirectUrl': return_url or 'https://centerdeskapp.duckdns.org/',
+            'redirectMode': 'REDIRECT',
+            'paymentInstrument': {'type': 'PAY_PAGE'},
+        }
+        b64 = base64.b64encode(json.dumps(payload_obj).encode()).decode()
+        checksum = hashlib.sha256(f'{b64}/pg/v1/pay{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
+        res = _http_json(
+            base_url,
+            method='POST',
+            headers={'Content-Type': 'application/json', 'X-VERIFY': checksum},
+            payload={'request': b64},
+        )
+        data = res.get('data') or {}
+        url = (((data.get('instrumentResponse') or {}).get('redirectInfo') or {}).get('url') or '')
+        if not res.get('success') or not url.startswith('https://'):
+            raise ValidationError('PhonePe did not return a valid payment URL.')
+        return order.token.hex, url
+
+    raise ValidationError('Unsupported platform payment provider.')
+
+
+def verify_platform_razorpay_signature(config, raw_body, signature):
+    secret = decrypt_secret(config.encrypted_webhook_secret)
+    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    if not signature or not hmac.compare_digest(expected, signature):
+        raise ValidationError('Invalid platform webhook signature.')
+    try:
+        payload = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValidationError('Invalid webhook payload.') from exc
+    if not isinstance(payload, dict):
+        raise ValidationError('Invalid webhook payload.')
+    return payload
+
+
+def verify_platform_cashfree_signature(config, raw_body, timestamp, signature):
+    if not config.encrypted_webhook_secret:
+        raise ValidationError('Cashfree webhook secret is not configured.')
+    secret = decrypt_secret(config.encrypted_webhook_secret)
+    signed = f'{timestamp}'.encode() + raw_body
+    expected = base64.b64encode(hmac.new(secret.encode(), signed, hashlib.sha256).digest()).decode()
+    if not signature or not hmac.compare_digest(expected, signature):
+        raise ValidationError('Invalid Cashfree webhook signature.')
+    try:
+        payload = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValidationError('Invalid Cashfree webhook payload.') from exc
+    return payload
+
+
+def verify_platform_phonepe_signature(config, response_b64, x_verify):
+    cfg = decrypt_config(config)
+    salt_key = cfg.get('salt_key', '')
+    salt_index = str(cfg.get('salt_index', '1'))
+    expected = hashlib.sha256(f'{response_b64}{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
+    if not response_b64 or not x_verify or not hmac.compare_digest(expected, x_verify):
+        raise ValidationError('Invalid PhonePe webhook signature.')
+    try:
+        return json.loads(base64.b64decode(response_b64))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValidationError('Invalid PhonePe response payload.') from exc
+
+
+def activate_paid_subscription_order(order_id, *, provider_payment_id, event_id=None, paid_amount_inr=None, actor=None):
+    """Idempotently mark a SubscriptionOrder as paid and extend the centre's Subscription atomically."""
+    if event_id and SubscriptionOrder.objects.filter(provider_event_id=event_id).exists():
+        return SubscriptionOrder.objects.get(provider_event_id=event_id), False
+
+    try:
+        with transaction.atomic():
+            order = SubscriptionOrder.objects.select_for_update().select_related('institute').get(pk=order_id)
+            if order.status == 'paid':
+                return order, False
+            if paid_amount_inr is not None and Decimal(str(paid_amount_inr)) != Decimal(str(order.amount_inr)):
+                raise ValidationError('Paid amount does not match the subscription order amount.')
+
+            Institute.objects.select_for_update().get(pk=order.institute_id)
+            sub = Subscription.objects.select_for_update().get(institute=order.institute)
+            days = 365 if order.billing_cycle == 'annual' else 30
+            now = timezone.now()
+
+            order.status = 'paid'
+            order.provider_payment_id = provider_payment_id or order.provider_payment_id
+            if event_id:
+                order.provider_event_id = event_id
+            order.paid_at = now
+            order.verified_at = now
+            order.save()
+
+            sub.plan = order.plan
+            sub.status = 'active'
+            sub.sandbox = bool(order.test_mode)
+            sub.paused_at = None
+            sub.pause_reason = ''
+            sub.valid_until = max(sub.valid_until, timezone.localdate()) + timedelta(days=days)
+            sub.save()
+
+            AuditEvent.objects.create(
+                institute=order.institute,
+                actor=actor,
+                action=f'subscription paid online ({order.provider or "gateway"}) · {order.number}',
+                object_type='SubscriptionOrder',
+                object_id=order.pk,
+            )
+            return order, True
+    except IntegrityError:
+        if event_id:
+            existing = SubscriptionOrder.objects.filter(provider_event_id=event_id).first()
+            if existing:
+                return existing, False
+        raise

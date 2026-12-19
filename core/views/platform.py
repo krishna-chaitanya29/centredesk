@@ -28,7 +28,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from ..models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
+from ..models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig, PlatformGatewayConfig
+from ..platform_billing import PLATFORM_PROVIDER_SPECS, save_platform_gateway_config, verify_platform_razorpay_signature, verify_platform_cashfree_signature, verify_platform_phonepe_signature, activate_paid_subscription_order
+from ..storage import delete_local_photo_key
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
@@ -41,7 +43,7 @@ from ..storage import read_person_photo
 
 from .common import *
 
-__all__ = ['platform', 'platform_access', 'platform_alerts', 'platform_institute_detail', 'platform_page_edit', 'platform_pages', 'platform_pricing', 'platform_provision', 'platform_site_edit']
+__all__ = ['platform', 'platform_access', 'platform_alerts', 'platform_gateway', 'platform_institute_detail', 'platform_orders', 'platform_page_edit', 'platform_pages', 'platform_pricing', 'platform_provision', 'platform_site_edit', 'platform_webhook']
 
 @login_required(login_url='/platform/login/')
 def platform_pages(request):
@@ -352,6 +354,61 @@ def platform_institute_detail(request, pk):
             audit(inst, request.user, 'subscription updated by operator', obj)
             messages.success(request, f'Subscription updated for {inst.name}.')
             return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'pause_sub':
+            reason = (request.POST.get('pause_reason') or '').strip()[:240]
+            sub.status = 'paused'
+            sub.paused_at = timezone.now()
+            sub.pause_reason = reason
+            sub.save(update_fields=['status', 'paused_at', 'pause_reason'])
+            audit(inst, request.user, f'subscription paused by operator{": " + reason if reason else ""}', sub)
+            messages.warning(request, f'Paused {inst.name} (read-only mode).')
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'resume_sub':
+            sub.status = 'active'
+            sub.paused_at = None
+            sub.pause_reason = ''
+            sub.sandbox = False
+            if sub.valid_until < timezone.localdate():
+                sub.valid_until = timezone.localdate() + timedelta(days=30)
+            sub.save()
+            audit(inst, request.user, 'subscription resumed by operator', sub)
+            messages.success(request, f'Resumed {inst.name} through {sub.valid_until}.')
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'cancel_sub':
+            sub.status = 'cancelled'
+            sub.paused_at = None
+            sub.save(update_fields=['status', 'paused_at'])
+            audit(inst, request.user, 'subscription cancelled by operator', sub)
+            messages.warning(request, f'Cancelled subscription for {inst.name} (read-only).')
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'extend_year':
+            sub.status = 'active'
+            sub.paused_at = None
+            sub.pause_reason = ''
+            sub.sandbox = False
+            sub.valid_until = max(sub.valid_until, timezone.localdate()) + timedelta(days=365)
+            sub.save()
+            audit(inst, request.user, 'subscription extended +365 days by operator', sub)
+            messages.success(request, f'Extended {inst.name} by 1 year through {sub.valid_until}.')
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'delete_institute':
+            confirm_slug = (request.POST.get('confirm_slug') or '').strip()
+            confirm_ack = request.POST.get('confirm_ack') == '1'
+            if confirm_slug != inst.slug or not confirm_ack:
+                messages.error(request, f'Type exact slug "{inst.slug}" and check the confirmation box to permanently delete this centre.')
+                return redirect('platform_institute_detail', pk=inst.pk)
+            inst_name = inst.name
+            photo_keys = list(Person.objects.filter(institute=inst).exclude(photo_object_key='').values_list('photo_object_key', flat=True))
+            student_count = Person.objects.filter(institute=inst, kind='student').count()
+            invoice_count = Invoice.objects.filter(institute=inst).count()
+            inst.delete()
+            for key in photo_keys:
+                try:
+                    delete_local_photo_key(key)
+                except Exception:
+                    pass
+            messages.success(request, f'Permanently deleted {inst_name} ({student_count} students, {invoice_count} invoices).')
+            return redirect('platform')
         elif action == 'reset_member_password':
             target = get_object_or_404(User, pk=request.POST.get('user_id'), membership__institute=inst)
             new_pw = (request.POST.get('new_password') or '').strip()
@@ -407,5 +464,177 @@ def platform_institute_detail(request, pk):
         'gateway': gateway,
         'whatsapp': whatsapp,
         'recent_audits': AuditEvent.objects.filter(institute=inst).select_related('actor')[:30],
+        'sub_orders': list(SubscriptionOrder.objects.filter(institute=inst)[:15]),
     })
+
+
+@login_required(login_url='/platform/login/')
+def platform_gateway(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    if request.method == 'POST':
+        provider = (request.POST.get('provider') or '').strip()
+        action = request.POST.get('action', 'save')
+        if action == 'disable':
+            cfg = PlatformGatewayConfig.objects.filter(provider=provider).first()
+            if cfg:
+                cfg.enabled = False
+                cfg.save(update_fields=['enabled', 'updated_at'])
+                messages.info(request, f'{cfg.get_provider_display()} disabled for platform subscriptions.')
+            return redirect('platform_gateway')
+        try:
+            obj = save_platform_gateway_config(
+                provider,
+                enabled=request.POST.get('enabled') == '1',
+                test_mode=request.POST.get('test_mode') == '1',
+                posted_data=request.POST,
+            )
+            state_lbl = 'active' if obj.enabled else 'saved (inactive)'
+            messages.success(request, f'{obj.get_provider_display()} {state_lbl} in {"Test" if obj.test_mode else "Live"} mode.')
+            return redirect('platform_gateway')
+        except ValidationError as error:
+            messages.error(request, '; '.join(error.messages))
+
+    existing = {c.provider: c for c in PlatformGatewayConfig.objects.all()}
+    cards = []
+    for code, spec in PLATFORM_PROVIDER_SPECS.items():
+        cfg = existing.get(code)
+        if not cfg:
+            cfg = PlatformGatewayConfig(provider=code, test_mode=True, enabled=False)
+        webhook_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': code, 'token': cfg.webhook_token})) if cfg.pk else ''
+        cards.append({
+            'code': code,
+            'spec': spec,
+            'cfg': cfg,
+            'has_secret': bool(cfg.encrypted_key_secret),
+            'has_webhook_secret': bool(cfg.encrypted_webhook_secret),
+            'webhook_url': webhook_url,
+        })
+    encryption_ready = bool(os.environ.get('GATEWAY_ENCRYPTION_KEY'))
+    recent_orders = list(SubscriptionOrder.objects.select_related('institute')[:12])
+    return render(request, 'core/platform_gateway.html', {
+        'title': 'Platform payment gateways',
+        'cards': cards,
+        'encryption_ready': encryption_ready,
+        'recent_orders': recent_orders,
+    })
+
+
+@login_required(login_url='/platform/login/')
+def platform_orders(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    if request.method == 'POST':
+        order = get_object_or_404(SubscriptionOrder, pk=request.POST.get('order_id'))
+        action = request.POST.get('action')
+        if action == 'mark_paid':
+            try:
+                activate_paid_subscription_order(order.pk, provider_payment_id=request.POST.get('payment_ref') or 'manual_operator', actor=request.user)
+                messages.success(request, f'Marked {order.number} paid and extended {order.institute.name}.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+        elif action == 'cancel_order' and order.status in ('pending', 'pending_verification', 'failed'):
+            order.status = 'cancelled'
+            order.save(update_fields=['status'])
+            messages.info(request, f'Cancelled {order.number}.')
+        elif action == 'mark_refunded' and order.status == 'paid':
+            order.status = 'refunded'
+            order.save(update_fields=['status'])
+            audit(order.institute, request.user, f'subscription order refunded · {order.number}', order)
+            messages.warning(request, f'Marked {order.number} as refunded. Review {order.institute.name} validity dates if needed.')
+        return redirect('platform_orders')
+
+    status_filter = request.GET.get('status', 'all')
+    qs = SubscriptionOrder.objects.select_related('institute', 'created_by')
+    if status_filter != 'all' and status_filter in dict(SubscriptionOrder.STATUSES):
+        qs = qs.filter(status=status_filter)
+    orders = list(qs[:100])
+    total_paid = sum((o.amount_inr for o in orders if o.status == 'paid'), 0)
+    return render(request, 'core/platform_orders.html', {
+        'title': 'Platform subscription orders',
+        'orders': orders,
+        'status_filter': status_filter,
+        'statuses': SubscriptionOrder.STATUSES,
+        'total_paid': total_paid,
+    })
+
+
+@csrf_exempt
+@require_POST
+def platform_webhook(request, provider, token):
+    cfg = get_object_or_404(PlatformGatewayConfig, provider=provider, webhook_token=token)
+    if not cfg.enabled:
+        return HttpResponse('Gateway disabled', status=403)
+    raw_body = request.body
+    try:
+        if provider == 'razorpay':
+            payload = verify_platform_razorpay_signature(cfg, raw_body, request.headers.get('X-Razorpay-Signature', ''))
+            event_id = request.headers.get('X-Razorpay-Event-Id', '') or None
+            event_type = payload.get('event', '')
+            if event_type != 'payment_link.paid':
+                return HttpResponse('Ignored', status=200)
+            link_entity = ((payload.get('payload') or {}).get('payment_link') or {}).get('entity') or {}
+            pay_entity = ((payload.get('payload') or {}).get('payment') or {}).get('entity') or {}
+            ref_hex = link_entity.get('reference_id', '')
+            paise = link_entity.get('amount_paid') or pay_entity.get('amount')
+            payment_id = str(pay_entity.get('id') or '')
+            if link_entity.get('currency') != 'INR' or pay_entity.get('status') != 'captured' or not ref_hex:
+                return HttpResponse('Unverified payment', status=400)
+            order = SubscriptionOrder.objects.filter(token=uuid.UUID(ref_hex)).first()
+            if not order:
+                return HttpResponse('Order not found', status=404)
+            activate_paid_subscription_order(
+                order.pk,
+                provider_payment_id=payment_id,
+                event_id=event_id,
+                paid_amount_inr=Decimal(paise) / Decimal('100') if paise is not None else None,
+            )
+            return HttpResponse('OK', status=200)
+
+        if provider == 'cashfree':
+            payload = verify_platform_cashfree_signature(
+                cfg,
+                raw_body,
+                request.headers.get('x-webhook-timestamp', ''),
+                request.headers.get('x-webhook-signature', ''),
+            )
+            data = payload.get('data') or {}
+            link_data = data.get('link') or data
+            ref_hex = str(link_data.get('link_id') or '')
+            if not ref_hex or str(link_data.get('link_status') or '').upper() != 'PAID':
+                return HttpResponse('Ignored', status=200)
+            order = SubscriptionOrder.objects.filter(token=uuid.UUID(ref_hex)).first()
+            if not order:
+                return HttpResponse('Order not found', status=404)
+            activate_paid_subscription_order(
+                order.pk,
+                provider_payment_id=str(data.get('cf_payment_id') or link_data.get('cf_link_id') or ''),
+                event_id=request.headers.get('x-webhook-id') or None,
+                paid_amount_inr=link_data.get('link_amount_paid') or link_data.get('link_amount'),
+            )
+            return HttpResponse('OK', status=200)
+
+        if provider == 'phonepe':
+            import json as _json
+            body_json = _json.loads(raw_body)
+            payload = verify_platform_phonepe_signature(cfg, body_json.get('response', ''), request.headers.get('X-VERIFY', ''))
+            data = payload.get('data') or {}
+            if payload.get('code') != 'PAYMENT_SUCCESS':
+                return HttpResponse('Ignored', status=200)
+            ref_hex = str(data.get('merchantTransactionId') or '')
+            paise = data.get('amount')
+            order = SubscriptionOrder.objects.filter(token=uuid.UUID(ref_hex)).first()
+            if not order:
+                return HttpResponse('Order not found', status=404)
+            activate_paid_subscription_order(
+                order.pk,
+                provider_payment_id=str(data.get('transactionId') or ''),
+                event_id=f"phonepe:{data.get('transactionId')}" if data.get('transactionId') else None,
+                paid_amount_inr=Decimal(paise) / Decimal('100') if paise is not None else None,
+            )
+            return HttpResponse('OK', status=200)
+
+        return HttpResponse('Unsupported provider', status=400)
+    except (ValidationError, ValueError) as exc:
+        return HttpResponse(str(exc), status=400)
 

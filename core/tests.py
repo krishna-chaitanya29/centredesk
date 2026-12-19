@@ -1607,8 +1607,7 @@ class QaAuditRegressionTests(TestCase):
                 'utr_reference': 'UTR412345678901',
             })
             self.assertRedirects(chk_res, reverse('subscription', kwargs={'slug': self.t.slug}))
-            order = SubscriptionOrder.objects.get(institute=self.t, utr_reference='UTR412345678901')
-            self.assertEqual(order.amount_inr, 9990)
+            self.assertFalse(SubscriptionOrder.objects.filter(institute=self.t, utr_reference='UTR412345678901').exists())
         # 2. Academic year & session rollover
         y1 = AcademicYear.objects.create(institute=self.t, name='2025-26', starts_on=timezone.localdate().replace(year=2025, month=4, day=1), ends_on=timezone.localdate().replace(year=2026, month=3, day=31), is_current=True)
         self.batch_a.academic_year = y1
@@ -1669,13 +1668,8 @@ class QaAuditRegressionTests(TestCase):
         self.client.force_login(self.owner)
         sub_page = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
         self.assertContains(sub_page, '150 active students')
-        self.client.post(reverse('subscription', kwargs={'slug': self.t.slug}), {
-            'action': 'checkout',
-            'plan': 'starter',
-            'billing_cycle': 'monthly',
-            'utr_reference': 'UTR9988776655',
-        })
-        order = SubscriptionOrder.objects.get(institute=self.t, utr_reference='UTR9988776655')
+        from .services import submit_subscription_order
+        order = submit_subscription_order(self.t, self.owner, plan='starter', billing_cycle='monthly', utr_reference='UTR9988776655')
         self.assertEqual(order.amount_inr, 599)
         self.client.force_login(su)
         act = self.client.post(reverse('platform_pricing'), {
@@ -2100,7 +2094,7 @@ class QaAuditRegressionTests(TestCase):
         self.assertIn('Monthly Report', rep_csv.content.decode('utf-8-sig'))
 
         sub_sla = self.client.get(reverse('subscription', kwargs={'slug': self.t.slug}))
-        self.assertContains(sub_sla, 'Verified within 2 hours')
+        self.assertContains(sub_sla, 'Online subscription checkout')
 
         # 6. Teacher cannot access Monthly reports (finance permission)
         t_user = User.objects.create_user('qa_teacher_rep', 't@example.com', 'Pass1234!')
@@ -2580,3 +2574,153 @@ class ReviewFixesRegressionTests(TestCase):
             p = settings.BASE_DIR / 'static' / 'icons' / fname
             self.assertTrue(p.is_file(), f'Missing {p}')
             self.assertTrue(p.read_bytes().startswith(b'\x89PNG'))
+
+
+class PlatformBillingAndLifecycleTests(TestCase):
+    def setUp(self):
+        from unittest import mock
+        from cryptography.fernet import Fernet
+        from .models import PlatformGatewayConfig, SubscriptionOrder
+        self.key = Fernet.generate_key().decode()
+        self.env_patch = mock.patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': self.key})
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
+        self.superadmin = User.objects.create_superuser('opsadmin', 'ops@example.com', 'StrongPass!123')
+        self.t1 = Institute.objects.create(name='Alpha Coaching', slug='alpha-coaching')
+        Subscription.objects.create(institute=self.t1, plan='starter', status='active', valid_until=timezone.localdate() + timedelta(days=10), sandbox=False)
+        self.owner = User.objects.create_user('alphaowner', 'a@example.com', 'StrongPass!123')
+        Membership.objects.create(user=self.owner, institute=self.t1, role='owner')
+
+        self.t2 = Institute.objects.create(name='Beta Coaching', slug='beta-coaching')
+        Subscription.objects.create(institute=self.t2, plan='starter', status='active', valid_until=timezone.localdate() + timedelta(days=10), sandbox=False)
+
+    def test_non_superuser_forbidden_on_platform_gateway_and_orders(self):
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get(reverse('platform_gateway')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('platform_orders')).status_code, 403)
+
+    def test_superuser_can_configure_all_four_gateways_single_active(self):
+        from .models import PlatformGatewayConfig
+        self.client.force_login(self.superadmin)
+        resp = self.client.get(reverse('platform_gateway'))
+        self.assertEqual(resp.status_code, 200)
+        for label in ('Razorpay', 'Cashfree PG', 'PhonePe PG', 'PayU'):
+            self.assertContains(resp, label)
+
+        self.client.post(reverse('platform_gateway'), {
+            'provider': 'razorpay', 'action': 'save', 'key_id': 'rzp_test_1',
+            'key_secret': 'rzp_sec_1', 'webhook_secret': 'wh_sec_1', 'test_mode': '1', 'enabled': '1',
+        })
+        self.assertTrue(PlatformGatewayConfig.objects.get(provider='razorpay').enabled)
+
+        self.client.post(reverse('platform_gateway'), {
+            'provider': 'cashfree', 'action': 'save', 'app_id': 'CF123',
+            'secret_key': 'cfsk_123', 'webhook_secret': 'cf_wh_123', 'test_mode': '1', 'enabled': '1',
+        })
+        self.assertFalse(PlatformGatewayConfig.objects.get(provider='razorpay').enabled)
+        self.assertTrue(PlatformGatewayConfig.objects.get(provider='cashfree').enabled)
+
+    def test_pause_read_only_reason_resume_cancel_and_safe_delete(self):
+        self.client.force_login(self.superadmin)
+        detail_url = reverse('platform_institute_detail', kwargs={'pk': self.t1.pk})
+        self.client.post(detail_url, {'action': 'pause_sub', 'pause_reason': 'Pending annual renewal'})
+        self.t1.subscription.refresh_from_db()
+        self.assertEqual(self.t1.subscription.status, 'paused')
+        self.assertFalse(self.t1.subscription.writable)
+        self.assertEqual(self.t1.subscription.pause_reason, 'Pending annual renewal')
+
+        self.client.force_login(self.owner)
+        sub_page = self.client.get(reverse('subscription', kwargs={'slug': self.t1.slug}))
+        self.assertContains(sub_page, 'Pending annual renewal')
+        self.assertContains(sub_page, 'paused')
+
+        # Operational write blocked while paused
+        add_url = reverse('add', kwargs={'slug': self.t1.slug, 'kind': 'person'})
+        r = self.client.post(add_url, {'name': 'Blocked Student', 'kind': 'student', 'code_prefix': 'AA'})
+        self.assertFalse(Person.objects.filter(institute=self.t1, name='Blocked Student').exists())
+
+        # Resume & Extend +1 year
+        self.client.force_login(self.superadmin)
+        self.client.post(detail_url, {'action': 'resume_sub'})
+        self.t1.subscription.refresh_from_db()
+        self.assertEqual(self.t1.subscription.status, 'active')
+        self.assertEqual(self.t1.subscription.pause_reason, '')
+        old_end = self.t1.subscription.valid_until
+        self.client.post(detail_url, {'action': 'extend_year'})
+        self.t1.subscription.refresh_from_db()
+        self.assertEqual(self.t1.subscription.valid_until, old_end + timedelta(days=365))
+
+        # Delete refuses wrong slug or missing ack
+        self.client.post(detail_url, {'action': 'delete_institute', 'confirm_slug': 'wrong-slug', 'confirm_ack': '1'})
+        self.assertTrue(Institute.objects.filter(pk=self.t1.pk).exists())
+        self.client.post(detail_url, {'action': 'delete_institute', 'confirm_slug': self.t1.slug})
+        self.assertTrue(Institute.objects.filter(pk=self.t1.pk).exists())
+
+        # Valid delete removes t1 only, leaves t2 intact
+        res = self.client.post(detail_url, {'action': 'delete_institute', 'confirm_slug': self.t1.slug, 'confirm_ack': '1'})
+        self.assertEqual(res.status_code, 302)
+        self.assertFalse(Institute.objects.filter(pk=self.t1.pk).exists())
+        self.assertTrue(Institute.objects.filter(pk=self.t2.pk).exists())
+
+    def test_online_only_subscription_and_razorpay_webhook_replay_protection(self):
+        import hmac, hashlib, json
+        from .models import PlatformGatewayConfig, SubscriptionOrder
+        from .online_gateway import encrypt_secret
+        cfg = PlatformGatewayConfig.objects.create(
+            provider='razorpay', enabled=True, test_mode=True, key_id='rzp_test_x',
+            encrypted_key_secret=encrypt_secret('sec_x'),
+            encrypted_webhook_secret=encrypt_secret('wh_secret_test'),
+        )
+        # Manual UTR submission rejected (online-only)
+        self.client.force_login(self.owner)
+        sub_url = reverse('subscription', kwargs={'slug': self.t1.slug})
+        self.client.post(sub_url, {'action': 'checkout', 'plan': 'growth', 'billing_cycle': 'annual', 'utr_reference': '123456789012'})
+        self.assertEqual(SubscriptionOrder.objects.filter(institute=self.t1).count(), 0)
+
+        order = SubscriptionOrder.objects.create(
+            institute=self.t1, plan='growth', billing_cycle='annual',
+            amount_inr=9990, provider='razorpay', test_mode=True,
+            status='pending', created_by=self.owner,
+        )
+        wh_url = reverse('platform_webhook', kwargs={'provider': 'razorpay', 'token': cfg.webhook_token})
+        payload = {
+            'event': 'payment_link.paid',
+            'payload': {
+                'payment_link': {'entity': {'reference_id': order.token.hex, 'currency': 'INR', 'amount_paid': 999000}},
+                'payment': {'entity': {'id': 'pay_TEST123', 'status': 'captured', 'amount': 999000}},
+            },
+        }
+        raw = json.dumps(payload).encode()
+        bad = self.client.post(wh_url, data=raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE='bad')
+        self.assertEqual(bad.status_code, 400)
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'pending')
+
+        # Amount mismatch rejected
+        bad_amt = dict(payload)
+        bad_amt['payload'] = {
+            'payment_link': {'entity': {'reference_id': order.token.hex, 'currency': 'INR', 'amount_paid': 100}},
+            'payment': {'entity': {'id': 'pay_TESTBAD', 'status': 'captured', 'amount': 100}},
+        }
+        raw_bad = json.dumps(bad_amt).encode()
+        sig_bad = hmac.new(b'wh_secret_test', raw_bad, hashlib.sha256).hexdigest()
+        res_bad = self.client.post(wh_url, data=raw_bad, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=sig_bad, HTTP_X_RAZORPAY_EVENT_ID='evt_bad')
+        self.assertEqual(res_bad.status_code, 400)
+
+        # Valid signed webhook activates once
+        old_end = self.t1.subscription.valid_until
+        sig = hmac.new(b'wh_secret_test', raw, hashlib.sha256).hexdigest()
+        ok = self.client.post(wh_url, data=raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=sig, HTTP_X_RAZORPAY_EVENT_ID='evt_001')
+        self.assertEqual(ok.status_code, 200)
+        order.refresh_from_db()
+        self.t1.subscription.refresh_from_db()
+        self.assertEqual(order.status, 'paid')
+        self.assertEqual(self.t1.subscription.plan, 'growth')
+        self.assertEqual(self.t1.subscription.valid_until, old_end + timedelta(days=365))
+
+        # Duplicate webhook replay does NOT double-extend
+        dup = self.client.post(wh_url, data=raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=sig, HTTP_X_RAZORPAY_EVENT_ID='evt_001')
+        self.assertEqual(dup.status_code, 200)
+        self.t1.subscription.refresh_from_db()
+        self.assertEqual(self.t1.subscription.valid_until, old_end + timedelta(days=365))

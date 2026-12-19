@@ -499,18 +499,48 @@ def revoke_member(request, pk):
 
 @tenant_view('subscription')
 def subscription(request):
+    from ..platform_billing import get_active_platform_gateway, create_platform_checkout_link
     sub = request.tenant.subscription
-    form = PlanForm(request.POST if request.method == 'POST' and request.POST.get('action') != 'checkout' else None, initial={'plan': sub.plan})
-    checkout_form = SubscriptionCheckoutForm(request.POST if request.method == 'POST' and request.POST.get('action') == 'checkout' else None, initial={'plan': sub.plan, 'billing_cycle': 'monthly'})
-    if request.method == 'POST' and request.POST.get('action') == 'checkout':
-        if checkout_form.is_valid():
-            cd = checkout_form.cleaned_data
-            try:
-                order = submit_subscription_order(request.tenant, request.user, plan=cd['plan'], billing_cycle=cd['billing_cycle'], utr_reference=cd['utr_reference'])
-                messages.success(request, f'Checkout {order.number} (₹{order.amount_inr}) submitted! Your subscription will be activated once the UTR is verified.')
-                return redirect('subscription', slug=request.tenant.slug)
-            except ValidationError as error:
-                checkout_form.add_error(None, '; '.join(error.messages))
+    form = PlanForm(request.POST if request.method == 'POST' and request.POST.get('action') not in ('checkout', 'online_checkout') else None, initial={'plan': sub.plan})
+    active_gateway = get_active_platform_gateway()
+    plans = Subscription.get_plan_details()
+    plan_prices = {k: {'label': v['label'], 'monthly': v['price_inr'], 'annual': v['annual_inr']} for k, v in plans.items()}
+
+    if request.method == 'POST' and request.POST.get('action') == 'online_checkout':
+        if not active_gateway:
+            messages.error(request, 'Online subscription gateway is not configured yet. Please contact the CentreDesk team.')
+            return redirect('subscription', slug=request.tenant.slug)
+        plan = request.POST.get('plan', sub.plan)
+        cycle = request.POST.get('billing_cycle', 'annual')
+        if plan not in plans or cycle not in ('monthly', 'annual'):
+            messages.error(request, 'Choose a valid plan and billing cycle.')
+            return redirect('subscription', slug=request.tenant.slug)
+        amount_inr = int(plans[plan]['annual_inr'] if cycle == 'annual' else plans[plan]['price_inr'])
+        order = SubscriptionOrder.objects.create(
+            institute=request.tenant,
+            plan=plan,
+            billing_cycle=cycle,
+            amount_inr=amount_inr,
+            provider=active_gateway.provider,
+            test_mode=active_gateway.test_mode,
+            status='pending',
+            created_by=request.user,
+        )
+        try:
+            return_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': request.tenant.slug}))
+            link_id, payment_url = create_platform_checkout_link(active_gateway, order, return_url=return_url)
+            order.provider_order_id = link_id
+            order.payment_url = payment_url
+            order.save(update_fields=['provider_order_id', 'payment_url'])
+            return redirect(payment_url)
+        except ValidationError as error:
+            order.status = 'failed'
+            order.save(update_fields=['status'])
+            messages.error(request, '; '.join(error.messages))
+            return redirect('subscription', slug=request.tenant.slug)
+    elif request.method == 'POST' and request.POST.get('action') == 'checkout':
+        messages.error(request, 'Subscriptions are online-only. Use the Pay online button or contact the CentreDesk team for a custom annual plan.')
+        return redirect('subscription', slug=request.tenant.slug)
     elif request.method == 'POST':
         if not settings.SANDBOX_ENABLED: raise PermissionDenied
         if form.is_valid():
@@ -522,6 +552,8 @@ def subscription(request):
                 else:
                     sub.status = 'active'
                     sub.sandbox = True
+                    sub.paused_at = None
+                    sub.pause_reason = ''
                     sub.valid_until = timezone.localdate() + timedelta(days=30)
                     sub.save()
                     audit(request.tenant, request.user, 'sandbox plan changed', sub)
@@ -529,18 +561,16 @@ def subscription(request):
                     return redirect('subscription', slug=request.tenant.slug)
     orders = list(SubscriptionOrder.objects.filter(institute=request.tenant)[:20])
     site = OfficialSiteConfig.get_solo()
-    upi_id = site.checkout_upi_id or os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
-    plans = Subscription.get_plan_details()
-    plan_prices = {k: {'label': v['label'], 'monthly': v['price_inr'], 'annual': v['annual_inr']} for k, v in plans.items()}
     return render(request, 'core/subscription.html', {
         'title': 'Institute subscription',
         'sub': sub,
         'form': form,
-        'checkout_form': checkout_form,
         'orders': orders,
         'plans': plans,
         'plan_prices': plan_prices,
-        'upi_id': upi_id,
+        'active_gateway': active_gateway,
+        'support_email': site.contact_email or 'kc.koti85131@gmail.com',
+        'support_phone': site.contact_phone or '+91 8309291184',
     })
 
 

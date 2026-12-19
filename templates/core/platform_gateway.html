@@ -1,0 +1,110 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <span class="dashboard-eyebrow">Superadmin billing</span>
+    <h1>Platform payment gateways</h1>
+    <p class="muted">Configure online-only checkout for centre subscriptions (separate from each centre’s student fee gateway). Only one provider can be active at a time.</p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'platform_orders' %}">Subscription orders</a>
+    <a class="button secondary" href="{% url 'platform' %}">← Platform Console</a>
+  </div>
+</div>
+
+{% if not encryption_ready %}
+<div class="notice error spaced">
+  <strong>GATEWAY_ENCRYPTION_KEY is not set on this server.</strong> Add a Fernet key to <code>.env</code> before saving encrypted gateway secrets.
+</div>
+{% endif %}
+
+<div class="dashboard-grid spaced">
+  {% for card in cards %}
+  <section class="panel" style="border-top: 3px solid {% if card.cfg.enabled %}#10b981{% elif card.spec.adapter_status == 'ready' %}#4f46e5{% else %}var(--border-strong){% endif %};">
+    <div class="panel-heading">
+      <div>
+        <h2>{{ card.spec.label }}</h2>
+        <p class="muted">{{ card.spec.summary }}</p>
+      </div>
+      <div class="fee-chip-row">
+        {% if card.cfg.enabled %}
+          <span class="fee-chip success">Active · {% if card.cfg.test_mode %}Test{% else %}Live{% endif %}</span>
+        {% elif card.spec.adapter_status == 'ready' %}
+          <span class="fee-chip info">{{ card.spec.status_label }}</span>
+        {% else %}
+          <span class="fee-chip warning">{{ card.spec.status_label }}</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <form method="post" class="stack-form spaced">
+      {% csrf_token %}
+      <input type="hidden" name="provider" value="{{ card.code }}">
+      <input type="hidden" name="action" value="save">
+      {% for f in card.spec.fields %}
+      <div class="field">
+        <label for="pg-{{ card.code }}-{{ f.name }}">
+          {{ f.label }}
+          {% if f.secret and card.has_secret and f.name != 'webhook_secret' %}<span class="fee-chip success" style="margin-left:6px;">Saved</span>{% endif %}
+          {% if f.name == 'webhook_secret' and card.has_webhook_secret %}<span class="fee-chip success" style="margin-left:6px;">Saved</span>{% endif %}
+        </label>
+        <input
+          id="pg-{{ card.code }}-{{ f.name }}"
+          name="{{ f.name }}"
+          type="{% if f.secret %}password{% else %}text{% endif %}"
+          placeholder="{% if f.secret %}Leave blank to keep saved secret{% else %}{{ f.placeholder }}{% endif %}"
+          value="{% if not f.secret and f.name in 'key_id app_id merchant_id merchant_key' %}{{ card.cfg.key_id }}{% endif %}"
+          autocomplete="off"
+        >
+      </div>
+      {% endfor %}
+
+      <div class="fee-chip-row" style="margin:6px 0;">
+        <label class="multi-collect-hold"><input type="checkbox" name="test_mode" value="1" {% if card.cfg.test_mode %}checked{% endif %}> Test / Sandbox mode</label>
+        <label class="multi-collect-hold"><input type="checkbox" name="enabled" value="1" {% if card.cfg.enabled %}checked{% endif %}> Set as active gateway</label>
+      </div>
+
+      {% if card.webhook_url %}
+      <div class="wa-target-box">
+        <small class="muted" style="display:block;margin-bottom:4px;">Webhook URL (paste into {{ card.spec.label }} dashboard):</small>
+        <code style="word-break:break-all;font-size:0.78rem;">{{ card.webhook_url }}</code>
+      </div>
+      {% endif %}
+
+      <div class="actions">
+        <button class="button sm" type="submit">Save {{ card.spec.label }}</button>
+        {% if card.cfg.enabled %}
+        <button class="button secondary sm" type="submit" name="action" value="disable">Disable</button>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+
+{% if recent_orders %}
+<section class="panel spaced">
+  <div class="panel-heading">
+    <h2>Recent subscription orders</h2>
+    <a class="button secondary sm" href="{% url 'platform_orders' %}">View all orders →</a>
+  </div>
+  <div class="table-wrap platform-institutes-table">
+    <table>
+      <thead><tr><th>Order</th><th>Institute</th><th>Plan</th><th>Amount</th><th>Provider</th><th>Status</th><th>Date</th></tr></thead>
+      <tbody>
+        {% for o in recent_orders %}
+        <tr>
+          <td><strong>{{ o.number }}</strong></td>
+          <td><a href="{% url 'platform_institute_detail' o.institute_id %}">{{ o.institute.name }}</a></td>
+          <td><span class="fee-chip info">{{ o.get_plan_display }}</span></td>
+          <td class="num"><strong>₹{{ o.amount_inr }}</strong></td>
+          <td><span class="fee-chip neutral">{{ o.provider|default:'manual'|capfirst }}</span></td>
+          <td><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'failed' or o.status == 'refunded' %}danger{% elif o.status == 'pending' or o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
+          <td>{{ o.created_at|date:'d M Y, H:i' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
