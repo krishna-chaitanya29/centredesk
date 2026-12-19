@@ -120,7 +120,11 @@ def build_database_config(env=None):
 DATABASES = {'default': build_database_config()}
 if os.getenv('SOURCE_DATABASE_URL'):
     DATABASES['source_pg'] = build_database_config({'DATABASE_URL': os.environ['SOURCE_DATABASE_URL']})
-if os.getenv('USE_DB_CACHE', '0' if DEBUG else '1') == '1':
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+if REDIS_URL:
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.redis.RedisCache', 'LOCATION': REDIS_URL}}
+    SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
+elif os.getenv('USE_DB_CACHE', '0' if DEBUG else '1') == '1':
     CACHES = {'default': {'BACKEND': 'django.core.cache.backends.db.DatabaseCache', 'LOCATION': 'centredesk_cache'}}
 AUTH_PASSWORD_VALIDATORS = [{'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'}, {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'}, {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'}, {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'}]
 LANGUAGE_CODE = 'en-in'

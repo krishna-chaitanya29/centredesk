@@ -10,5 +10,6 @@ psycopg-binary==3.3.9
 PyMySQL==1.2.4
 pycparser==3.12
 qrcode==8.2
+redis>=5.0
 sqlparse==0.6.1
 whitenoise==6.12.0
