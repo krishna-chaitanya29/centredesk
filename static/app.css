@@ -6491,3 +6491,12 @@ select:not([multiple])::picker-icon {
     padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
+
+/* Keep <dt> labels from wrapping awkwardly in operational detail cards */
+.details > div {
+  gap: 16px;
+}
+.details dt {
+  min-width: 140px;
+  flex-shrink: 0;
+}

@@ -4,7 +4,7 @@
     <p class="muted">Slug: <code>{{ inst.slug }}</code> · Prefix: <code>{{ inst.person_code_prefix }}</code> · Created {{ inst.created_at|date:'d M Y' }}</p>
     <div class="fee-chip-row" style="margin-top:8px;">
       <span class="fee-chip info">{{ sub.get_plan_display }}</span>
-      <span class="fee-chip {% if sub.is_writable %}success{% else %}danger{% endif %}">{{ sub.status_label }}</span>
+      <span class="fee-chip {% if sub.writable %}success{% elif sub.status == 'paused' %}warning{% else %}danger{% endif %}">{{ sub.get_status_display }}</span>
       <span class="fee-chip {% if gateway and gateway.enabled %}success{% else %}neutral{% endif %}">{% if gateway and gateway.enabled %}Razorpay on{% else %}Gateway off{% endif %}</span>
       <span class="fee-chip {% if whatsapp and whatsapp.enabled %}success{% else %}neutral{% endif %}">{% if whatsapp and whatsapp.enabled %}WhatsApp on{% else %}WhatsApp off{% endif %}</span>
     </div>
