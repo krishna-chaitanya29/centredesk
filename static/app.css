@@ -6461,3 +6461,33 @@ section[aria-labelledby="fee-periods"] > .fee-history-item:hover {
     padding: 14px !important;
   }
 }
+
+/* ==========================================================================
+   CentreDesk UI v9 — Live Browser QA Polish Fixes
+   (fee-chip gap, mobile footer bottom clearance, select caret consistency)
+   ========================================================================== */
+.fee-chip {
+  gap: 4px;
+}
+
+select:not([multiple]) {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-color: var(--surface);
+  background-size: 16px 16px !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  padding-right: 36px !important;
+}
+select:not([multiple])::-ms-expand,
+select:not([multiple])::picker-icon {
+  display: none !important;
+  content: none !important;
+}
+
+@media (max-width: 900px) {
+  .page-footer {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
