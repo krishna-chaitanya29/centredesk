@@ -6669,6 +6669,12 @@ select:not([multiple]),
 .team-form-grid {
   align-items: start !important;
 }
+.team-form-grid .field > label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 26px;
+}
 
 /* Generate strong password inline pill button */
 .team-gen-btn {

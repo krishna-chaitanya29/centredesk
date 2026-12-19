@@ -12,6 +12,7 @@ urlpatterns = [
     path('refunds/', views.policy_page, {'page': 'refunds'}, name='refunds'),
     path('contact/', views.policy_page, {'page': 'contact'}, name='contact'),
     path('accounts/login/', views.ThrottledLoginView.as_view(), name='login'),
+    path('accounts/password_change/', views.RestrictedPasswordChangeView.as_view(), name='password_change'),
     path('accounts/', include('django.contrib.auth.urls')),
     path('signup/', views.signup, name='signup'),
     path('pay/<slug:slug>/', views.payment_portal, name='payment_portal'),

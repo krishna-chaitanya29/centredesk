@@ -238,7 +238,7 @@
 
     <div class="dashboard-grid team-form-grid" style="gap:12px;">
       <div class="field">
-        <label for="{{ form.password1.id_for_label }}">3. Temporary password * <button type="button" class="team-gen-btn" id="team-gen-pw-btn">Generate strong password</button></label>
+        <label for="{{ form.password1.id_for_label }}">3. Password * <button type="button" class="team-gen-btn" id="team-gen-pw-btn">Generate strong password</button></label>
         {{ form.password1 }}
         {{ form.password1.errors }}
       </div>
@@ -303,7 +303,7 @@
     <div class="wa-target-box">
       <div class="dashboard-grid" style="gap:12px;align-items:end;">
         <div class="field" style="margin:0;">
-          <label for="bulk-shared-pw">Shared initial password (optional · min 8 chars)</label>
+          <label for="bulk-shared-pw">Shared password (optional · min 8 chars)</label>
           <input id="bulk-shared-pw" name="bulk_shared_password" type="text" minlength="8" placeholder="Leave blank if auto-generating per person">
         </div>
         <label class="multi-collect-hold" style="margin:0;">

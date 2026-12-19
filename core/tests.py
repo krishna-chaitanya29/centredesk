@@ -2850,4 +2850,10 @@ class TeamAccessProductionTests(TestCase):
         self.client.logout()
         login_res = self.client.post(reverse('login'), {'username': 'ravi.acc@example.com', 'password': 'AccPass!456'})
         self.assertEqual(login_res.status_code, 302)
-        self.assertEqual(self.client.get(reverse('fees', kwargs={'slug': self.t1.slug})).status_code, 200)
+        fees_res = self.client.get(reverse('fees', kwargs={'slug': self.t1.slug}))
+        self.assertEqual(fees_res.status_code, 200)
+        # Non-owner staff cannot change their own password; only owner can
+        self.assertNotContains(fees_res, reverse('password_change'))
+        self.assertEqual(self.client.get(reverse('password_change')).status_code, 403)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.get(reverse('password_change')).status_code, 200)

@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.views import LoginView
+from django.contrib.auth.views import LoginView, PasswordChangeView
 from django.core.cache import cache
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.core.paginator import Paginator
@@ -39,7 +39,7 @@ from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsa
 from ..storage import read_person_photo
 
 
-__all__ = ['POLICY_CONTENT', 'PlatformLoginView', 'ThrottledLoginView', '_MONTH_RE', '_client_ip', '_fee_reminder_url', '_fmt_inr', '_invoice_due_month_tags', '_person_has_photo_annotation', '_qr_svg_response', '_serve_person_photo']
+__all__ = ['POLICY_CONTENT', 'PlatformLoginView', 'RestrictedPasswordChangeView', 'ThrottledLoginView', '_MONTH_RE', '_client_ip', '_fee_reminder_url', '_fmt_inr', '_invoice_due_month_tags', '_person_has_photo_annotation', '_qr_svg_response', '_serve_person_photo']
 
 POLICY_CONTENT = {
     'terms': (
@@ -130,6 +130,14 @@ class ThrottledLoginView(LoginView):
     def form_valid(self, form):
         cache.delete(self.throttle_key)
         return super().form_valid(form)
+
+
+class RestrictedPasswordChangeView(PasswordChangeView):
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and not request.user.is_superuser:
+            if not Membership.objects.filter(user=request.user, role='owner').exists():
+                raise PermissionDenied('Only your centre owner/admin can set or reset your password.')
+        return super().dispatch(request, *args, **kwargs)
 
 
 class PlatformLoginView(ThrottledLoginView):

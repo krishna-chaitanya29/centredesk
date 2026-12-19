@@ -157,3 +157,7 @@ Student fee collection (per-centre offline + online via `PaymentGatewayConnectio
 
 ## ADR-019 — Production Team & Access with linked staff profiles & granular permissions (accepted 2026-12-19)
 `Membership` now supports an optional tenant-scoped `person` link (reusing existing Teacher/Staff profiles with auto-fill and no duplicate creation), `use_custom_permissions`, and `custom_permissions`. `core/access.py` evaluates `request.membership.effective_permissions()` server-side for every `@tenant_view`, strictly limiting delegable keys to `attendance`, `records`, `finance`, `messaging`, and `audit`. Owner-only capabilities (`team`, `subscription`, `messaging_settings`) cannot be granted to non-owners via form validation or model filtering. `/i/<slug>/team/` adds inline permission editing, profile linking, password reset, and revoke controls with audit events.
+
+## ADR-020 — Admin-controlled staff passwords (accepted 2026-12-19)
+Non-owner staff (`teacher`, `accountant`, `manager`, `viewer`) must use the password assigned or reset by their centre owner/admin and cannot self-change passwords. `/accounts/password_change/` is overridden with `RestrictedPasswordChangeView`, which raises `PermissionDenied` (403) for authenticated non-superusers without an `owner` `Membership`, and the `Password` link is hidden in desktop and mobile navigation for non-owner staff. Team creation labels were renamed from `Temporary password` / `Shared initial password` to `Password` / `Shared password`, with aligned input baselines (`?v=20261219-ui14`).
+
