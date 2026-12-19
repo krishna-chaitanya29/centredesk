@@ -6218,3 +6218,246 @@ html[data-theme="dark"] .qc-mode-btn:hover {
   justify-content: flex-end;
   gap: 6px;
 }
+
+/* ==========================================================================
+   CentreDesk UI v8 — Fix Unboxed Cards & Undefined Template Classes
+   (student_fees, attendance, reports, whatsapp, people, forms, 500)
+   ========================================================================== */
+
+/* Shared form footer bar (student_fees.html, attendance.html, platform_site_edit.html) */
+.form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+/* Boxed Bill & Payment History cards (replaces unboxed flat rows) */
+section[aria-labelledby="fee-periods"] {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+section[aria-labelledby="fee-periods"] > .fee-history-item {
+  background: var(--surface);
+  border: 1px solid var(--border) !important;
+  border-radius: 16px;
+  padding: 18px 20px !important;
+  margin: 0 0 14px !important;
+  box-shadow: var(--cd-specular), var(--cd-elev-1);
+  transition: transform 0.2s var(--cd-ease-spring), box-shadow 0.2s var(--cd-ease-spring);
+}
+section[aria-labelledby="fee-periods"] > .fee-history-item:last-child {
+  margin-bottom: 0 !important;
+  border-bottom: 1px solid var(--border) !important;
+}
+section[aria-labelledby="fee-periods"] > .fee-history-item:hover {
+  box-shadow: var(--cd-specular), var(--cd-elev-2);
+}
+.fee-history-item.tone-border-danger { border-left: 4px solid #ef4444 !important; }
+.fee-history-item.tone-border-warning { border-left: 4px solid #f59e0b !important; }
+.fee-history-item.tone-border-success { border-left: 4px solid #10b981 !important; }
+.fee-history-item.tone-border-neutral { border-left: 4px solid var(--border-strong) !important; }
+
+.fee-history-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.fee-amt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+}
+.fee-amt-pill.success { background: var(--success-bg); border-color: var(--success-border); color: var(--success-ink); }
+.fee-amt-pill.danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-ink); }
+.fee-amt-pill strong { font-weight: 700; }
+
+.fee-history-payments {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.fee-history-item .compact-row {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 14px;
+  margin: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.14s var(--cd-ease-spring);
+}
+.fee-history-item a.compact-row:hover {
+  background: var(--surface);
+  border-color: rgba(79, 70, 229, 0.35);
+  transform: translateY(-1px);
+  color: var(--ink);
+}
+
+/* Styled checkbox hold bar on student_fees.html */
+.multi-collect-hold {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px !important;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  width: fit-content;
+}
+.multi-collect-hold input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #4f46e5;
+}
+.multi-collect-check {
+  width: 17px;
+  height: 17px;
+  accent-color: #4f46e5;
+}
+
+.waive-bill-details {
+  margin-top: 10px;
+}
+.waive-bill-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  list-style: none;
+}
+.waive-bill-details summary::-webkit-details-marker { display: none; }
+.waive-bill-details summary::before { content: "▸"; font-size: 0.72rem; }
+.waive-bill-details[open] summary::before { content: "▾"; }
+.waive-bill-details summary:hover { color: var(--ink); border-color: var(--border-strong); }
+
+/* Undefined template classes across the app */
+.button.primary {
+  background: var(--accent-gradient);
+  color: var(--on-accent);
+  border: 0;
+}
+.method-breakdown-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+}
+.att-stat-box.unmarked {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+.att-stat-box.unmarked strong { color: var(--muted); }
+.wa-target-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.wa-message-field textarea {
+  min-height: 110px;
+  line-height: 1.5;
+}
+.wa-template-override {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-subtle);
+}
+.whatsapp-safety-panel {
+  border-top: 3px solid #10b981;
+}
+.fee-quick-collect {
+  border-top: 3px solid #4f46e5;
+}
+.batch-filters,
+.batch-detail-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.choice-row-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.choice-filter-empty {
+  padding: 14px;
+  text-align: center;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.attendance-bulk-note {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin: 0;
+}
+.attendance-detail {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.attendance-field-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--cd-specular), var(--cd-elev-1);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+.paid { color: var(--success-ink); }
+.warn { color: var(--warning-ink); }
+
+@media (max-width: 640px) {
+  .form-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .form-footer .button {
+    width: 100%;
+    text-align: center;
+  }
+  section[aria-labelledby="fee-periods"] > .fee-history-item {
+    padding: 14px !important;
+  }
+}
