@@ -2,7 +2,7 @@
   {% if show_ledger %}
   <div class="table-wrap invoice-table">
     <table>
-      <thead><tr><th>Student / invoice</th><th>Period</th><th>Due date</th><th class="num">Billed</th><th class="num">Balance</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Student / invoice</th><th>Period</th><th>Due date</th><th class="num">Billed</th><th class="num">Balance</th><th>Status</th><th class="ledger-action-col">Action</th></tr></thead>
       <tbody>
         {% for i in rows %}
         <tr>
@@ -18,8 +18,11 @@
           <td><span class="fee-chip tone-{{ i.due_tone }}">{{ i.due_date|date:'d M Y' }}</span></td>
           <td class="num"><strong>₹{{ i.amount|floatformat:0 }}</strong><small>Paid ₹{{ i.paid|floatformat:0 }}</small></td>
           <td class="num">{% if i.balance > 0 %}<strong>₹{{ i.balance|floatformat:0 }}</strong>{% else %}<span class="muted">₹0</span>{% endif %}</td>
-          <td><span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span></td>
-          <td class="actions">{% if i.balance > 0 %}<a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="subtle-link" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</td>
+          <td>
+            <span class="badge {% if i.state == 'Overdue' or i.state == 'Pending confirmation' %}warning{% elif i.state == 'Paid' %}success{% endif %}">{{ i.state }}</span>
+            {% if i.last_payment_at %}<small class="muted" style="display:block;margin-top:3px;white-space:nowrap;">{{ i.last_payment_at|date:'d M, H:i' }}</small>{% endif %}
+          </td>
+          <td class="ledger-action-col"><div class="ledger-action-wrap">{% if i.balance > 0 %}<a class="button secondary sm" href="{% url 'invoice' tenant.slug i.pk %}">Collect</a>{% else %}<a class="button secondary sm" href="{% url 'invoice' tenant.slug i.pk %}">View</a>{% endif %}</div></td>
         </tr>
         {% empty %}<tr><td colspan="7" class="empty"><p>No invoices found. Set a student billing schedule or create a one-off invoice.</p><a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Create one-off invoice</a></td></tr>{% endfor %}
       </tbody>
@@ -33,6 +36,7 @@
         {% for bname in i.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
         <span class="fee-chip tone-period">{{ i.period_label }}</span>
         <span class="fee-chip tone-{{ i.due_tone }}">Due {{ i.due_date|date:'d M Y' }}</span>
+        {% if i.last_payment_at %}<span class="fee-chip success">Paid {{ i.last_payment_at|date:'d M, H:i' }}</span>{% endif %}
       </div>
       <div class="invoice-mobile-bottom"><span><small>Balance due</small><strong>₹{{ i.balance|floatformat:2 }}</strong></span><span><small>Due date</small><strong>{{ i.due_date|date:'d M Y' }}</strong></span><a class="button secondary" href="{% url 'invoice' tenant.slug i.pk %}">{% if i.balance > 0 %}Collect{% else %}View{% endif %}</a></div>
       <details><summary>Payment breakdown</summary><div><span>{% if i.period_start %}Period {{ i.period_start|date:'M Y' }}{% else %}One-off charge{% endif %}</span><span>Total ₹{{ i.amount|floatformat:2 }}</span><span>Paid ₹{{ i.paid|floatformat:2 }}</span></div></details>

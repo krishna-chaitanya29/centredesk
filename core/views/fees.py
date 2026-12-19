@@ -215,6 +215,9 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
             inv.period_label = inv.description
         inv.due_month_tags = _invoice_due_month_tags(inv, today_year)
         inv.due_tone = 'danger' if inv.state == 'Overdue' else ('warning' if inv.due_date <= today and inv.balance > 0 else 'neutral')
+        payment_times = [p.created_at for p in inv.payments.all() if p.status != 'rejected']
+        inv.last_payment_at = max(payment_times) if payment_times else None
+        inv.activity_at = max([inv.created_at] + payment_times)
         if inv.balance > 0:
             plist = student_pending_months.setdefault(inv.student_id, [])
             for tag in inv.due_month_tags:
@@ -270,7 +273,7 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
     invoices = []
     ledger_page = None
     if show_ledger:
-        invoices = all_invoices
+        invoices = sorted(all_invoices, key=lambda i: (i.activity_at, i.pk), reverse=True)
         if q: invoices = [i for i in invoices if q in i.student.name.lower() or q in i.number.lower() or q in i.student.code.lower()]
         if state == 'Part paid':
             invoices = [i for i in invoices if not i.waived and i.paid > 0 and i.balance > 0]

@@ -6189,3 +6189,32 @@ html[data-theme="dark"] .qc-mode-btn:hover {
   color: #ffffff;
   box-shadow: 0 4px 12px rgba(79, 70, 229, 0.28);
 }
+
+/* Ledger Action Column Alignment & Sticky Fit */
+.invoice-table th.ledger-action-col,
+.invoice-table td.ledger-action-col {
+  text-align: right;
+  vertical-align: middle;
+  white-space: nowrap;
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: -4px 0 10px -8px rgba(15, 23, 42, 0.18);
+  width: 1%;
+  padding-left: 12px;
+  padding-right: 16px;
+}
+.invoice-table thead th.ledger-action-col {
+  z-index: 4;
+  background: var(--cd-glass-bg);
+}
+.invoice-table tbody tr:hover td.ledger-action-col {
+  background: var(--surface-subtle);
+}
+.ledger-action-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
