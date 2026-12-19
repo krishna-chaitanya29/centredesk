@@ -6,22 +6,101 @@
   <div><h2>Load attendance report on demand</h2><p class="muted">Choose a date, period (week or month), type, or batch above, then tap <strong>Show history</strong> to generate the attendance matrix.</p></div>
   <a class="button secondary" href="?show=1">Load this week</a>
 </section>
-{% elif overall %}<section class="spaced" aria-labelledby="centre-heading"><div class="section-heading"><h2 id="centre-heading">Centre overview</h2><span class="muted">{{ start|date:'d M' }} – {{ end|date:'d M Y' }}</span></div><div class="history-summary"><div><strong>{{ overall.marked }}</strong><span>Marked records</span></div><div><strong>{{ overall.present }}</strong><span>Present</span></div><div><strong>{{ overall.late }}</strong><span>Late</span></div><div><strong>{{ overall.absent }}</strong><span>Absent</span></div><div><strong>{{ overall.excused }}</strong><span>Excused / leave</span></div></div><p class="muted history-note">Present rate: {{ overall.rate }}% of marked records. Unmarked days are excluded.</p></section>
-<section class="spaced" aria-labelledby="batch-heading"><h2 id="batch-heading">By batch</h2><div class="table-wrap history-batch-table"><table><thead><tr><th>Batch</th><th class="num">People assigned</th><th class="num">Present</th><th class="num">Late</th><th class="num">Absent</th><th class="num">Excused</th><th class="num">Marked</th><th></th></tr></thead><tbody>{% for row in batches %}<tr><td><strong>{{ row.batch.name }}</strong></td><td class="num">{{ row.people_count }}</td><td class="num">{{ row.counts.present }}</td><td class="num">{{ row.counts.late }}</td><td class="num">{{ row.counts.absent }}</td><td class="num">{{ row.counts.excused }}</td><td class="num">{{ row.counts.marked }}</td><td><a class="button secondary sm" href="?period={{ period }}&day={{ form.cleaned_data.day|date:'Y-m-d' }}&kind={{ form.cleaned_data.kind }}&batch={{ row.batch.pk }}">View roster</a></td></tr>{% empty %}<tr><td colspan="8" class="empty">No batches yet.</td></tr>{% endfor %}</tbody></table></div><div class="compact-records history-batch-mobile" aria-label="Batch attendance summary">{% for row in batches %}<article class="compact-record"><div class="compact-record-heading"><div><strong>{{ row.batch.name }}</strong><small>{{ row.people_count }} assigned · {{ row.counts.marked }} marked</small></div><a class="button secondary" href="?period={{ period }}&day={{ form.cleaned_data.day|date:'Y-m-d' }}&kind={{ form.cleaned_data.kind }}&batch={{ row.batch.pk }}">View roster</a></div><p class="compact-record-meta">P {{ row.counts.present }} · L {{ row.counts.late }} · A {{ row.counts.absent }} · E {{ row.counts.excused }}</p></article>{% empty %}<p class="empty">No batches yet.</p>{% endfor %}</div></section>
+{% elif overall %}<section class="spaced" aria-labelledby="centre-heading">
+  <div class="section-heading">
+    <div>
+      <h2 id="centre-heading">Centre overview</h2>
+      <p class="muted">{{ start|date:'d M' }} – {{ end|date:'d M Y' }} · Unmarked days excluded</p>
+    </div>
+    <span class="fee-chip {% if overall.marked == 0 %}neutral{% elif overall.rate >= 75 %}success{% elif overall.rate >= 50 %}warning{% else %}danger{% endif %}" style="font-size:0.9rem;padding:6px 12px;">{{ overall.rate }}% present</span>
+  </div>
+  <div class="history-summary">
+    <div class="hs-present"><strong>{{ overall.present }}</strong><span>Present</span></div>
+    <div class="hs-absent"><strong>{{ overall.absent }}</strong><span>Absent</span></div>
+    <div class="hs-late"><strong>{{ overall.late }}</strong><span>Late</span></div>
+    <div class="hs-excused"><strong>{{ overall.excused }}</strong><span>Excused</span></div>
+    <div class="hs-marked"><strong>{{ overall.marked }}</strong><span>Total marked</span></div>
+  </div>
+</section>
+<section class="spaced" aria-labelledby="batch-heading">
+  <div class="section-heading">
+    <h2 id="batch-heading">By batch</h2>
+    <span class="muted">Tap a batch to open its roster</span>
+  </div>
+  <div class="table-wrap history-batch-table">
+    <table>
+      <thead><tr><th>Batch</th><th class="num">Assigned</th><th class="num">Present</th><th class="num">Late</th><th class="num">Absent</th><th class="num">Excused</th><th class="num">Present / Marked</th><th></th></tr></thead>
+      <tbody>
+        {% for row in batches %}
+        <tr>
+          <td><strong>{{ row.batch.name }}</strong></td>
+          <td class="num">{{ row.people_count }}</td>
+          <td class="num"><span class="fee-chip success">{{ row.counts.present }}</span></td>
+          <td class="num">{% if row.counts.late %}<span class="fee-chip warning">{{ row.counts.late }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+          <td class="num">{% if row.counts.absent %}<span class="fee-chip danger">{{ row.counts.absent }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+          <td class="num">{% if row.counts.excused %}<span class="fee-chip info">{{ row.counts.excused }}</span>{% else %}<span class="muted">0</span>{% endif %}</td>
+          <td class="num">
+            <strong>{{ row.counts.present|add:row.counts.late }} / {{ row.counts.marked }}</strong>
+            {% if row.counts.marked %}<span class="fee-chip {% if row.counts.rate >= 75 %}success{% elif row.counts.rate >= 50 %}warning{% else %}danger{% endif %}" style="margin-left:6px;">{{ row.counts.rate }}%</span>{% endif %}
+          </td>
+          <td><a class="button secondary sm" href="?period={{ period }}&day={{ form.cleaned_data.day|date:'Y-m-d' }}&kind={{ form.cleaned_data.kind }}&batch={{ row.batch.pk }}">View roster</a></td>
+        </tr>
+        {% empty %}<tr><td colspan="8" class="empty">No batches yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="compact-records history-batch-mobile" aria-label="Batch attendance summary">
+    {% for row in batches %}
+    <article class="compact-record history-mobile-card">
+      <div class="compact-record-heading">
+        <div>
+          <strong>{{ row.batch.name }}</strong>
+          <small>{{ row.people_count }} assigned</small>
+        </div>
+        {% if row.counts.marked %}
+          <span class="history-rate-pill {% if row.counts.rate >= 75 %}success{% elif row.counts.rate >= 50 %}warning{% else %}danger{% endif %}">{{ row.counts.present|add:row.counts.late }}/{{ row.counts.marked }} · {{ row.counts.rate }}%</span>
+        {% else %}
+          <span class="history-rate-pill neutral">0 marked</span>
+        {% endif %}
+      </div>
+      {% if row.counts.marked %}
+      <div class="progress-track" style="height:7px;margin:8px 0;">
+        <span style="width:{{ row.counts.rate }}%;background:{% if row.counts.rate >= 75 %}#10b981{% elif row.counts.rate >= 50 %}#f59e0b{% else %}#ef4444{% endif %};"></span>
+      </div>
+      {% endif %}
+      <div class="history-card-foot">
+        <div class="fee-chip-row">
+          <span class="fee-chip success">{{ row.counts.present }} P</span>
+          {% if row.counts.absent %}<span class="fee-chip danger">{{ row.counts.absent }} A</span>{% endif %}
+          {% if row.counts.late %}<span class="fee-chip warning">{{ row.counts.late }} L</span>{% endif %}
+          {% if row.counts.excused %}<span class="fee-chip info">{{ row.counts.excused }} E</span>{% endif %}
+        </div>
+        <a class="button secondary sm" href="?period={{ period }}&day={{ form.cleaned_data.day|date:'Y-m-d' }}&kind={{ form.cleaned_data.kind }}&batch={{ row.batch.pk }}">Roster →</a>
+      </div>
+    </article>
+    {% empty %}<p class="empty">No batches yet.</p>{% endfor %}
+  </div>
+</section>
+
 <section class="spaced" aria-labelledby="detail-heading">
   <div class="section-heading">
-    <h2 id="detail-heading">{% if selected %}{{ selected.name }} roster · Students{% else %}Students roster{% endif %}</h2>
-    <span class="muted">{{ student_detail|length }} student(s) · P = present, L = late, A = absent, E = excused</span>
+    <div>
+      <h2 id="detail-heading">{% if selected %}{{ selected.name }} roster · Students{% else %}Students roster{% endif %}</h2>
+      <p class="muted">{{ student_detail|length }} student(s) · Green = Present · Amber = Late · Red = Absent · Blue = Excused</p>
+    </div>
   </div>
-  <div class="table-wrap">
+  <div class="table-wrap history-roster-table">
     <table class="history-grid">
-      <thead><tr><th>Student</th>{% for day in days %}<th title="{{ day|date:'d M Y' }}">{{ day|date:'d M' }}</th>{% endfor %}<th class="num">Marked</th></tr></thead>
+      <thead><tr><th class="history-sticky-col">Student</th>{% for day in days %}<th title="{{ day|date:'d M Y' }}">{{ day|date:'d M' }}</th>{% endfor %}<th class="num history-total-col" title="Present (incl. Late) out of Marked days">Present / Marked</th></tr></thead>
       <tbody>
         {% for row in student_detail %}
-        <tr>
-          <th scope="row">{{ row.person.name }}<small>{{ row.person.code }}</small></th>
-          {% for cell in row.cells %}<td title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}" aria-label="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">{% if cell.status == 'present' %}<span class="history-mark present">P</span>{% elif cell.status == 'late' %}<span class="history-mark late">L</span>{% elif cell.status == 'absent' %}<span class="history-mark absent">A</span>{% elif cell.status == 'excused' %}<span class="history-mark excused">E</span>{% else %}—{% endif %}</td>{% endfor %}
-          <td class="num">{{ row.marked }}</td>
+        <tr class="{% if row.tone == 'danger' %}history-row-danger{% elif row.tone == 'warning' %}history-row-warning{% endif %}">
+          <th scope="row" class="history-sticky-col">{{ row.person.name }}<small>{{ row.person.code }}</small></th>
+          {% for cell in row.cells %}<td title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}" aria-label="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">{% if cell.status == 'present' %}<span class="history-mark present">P</span>{% elif cell.status == 'late' %}<span class="history-mark late">L</span>{% elif cell.status == 'absent' %}<span class="history-mark absent">A</span>{% elif cell.status == 'excused' %}<span class="history-mark excused">E</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+          <td class="num history-total-col" title="{{ row.present }} present, {{ row.late }} late, {{ row.absent }} absent, {{ row.excused }} excused">
+            <strong>{{ row.attended }} / {{ row.marked }}</strong>
+            {% if row.rate is not None %}<span class="fee-chip {{ row.tone }}" style="margin-left:5px;">{{ row.rate }}%</span>{% else %}<small class="muted">—</small>{% endif %}
+          </td>
         </tr>
         {% empty %}
         <tr><td colspan="34" class="empty">No students match these filters.</td></tr>
@@ -29,29 +108,102 @@
       </tbody>
     </table>
   </div>
+  <div class="history-roster-mobile" aria-label="Students attendance cards">
+    {% for row in student_detail %}
+    <article class="history-mobile-card tone-border-{{ row.tone }}">
+      <div class="history-mobile-head">
+        <div>
+          <strong>{{ row.person.name }}</strong>
+          <small class="muted">{{ row.person.code }}</small>
+        </div>
+        <span class="history-rate-pill {{ row.tone }}">{% if row.marked %}{{ row.attended }} / {{ row.marked }} · {{ row.rate }}%{% else %}Not marked{% endif %}</span>
+      </div>
+      {% if row.marked %}
+      <div class="progress-track" style="height:6px;margin:8px 0 6px;">
+        <span style="width:{{ row.rate }}%;background:{% if row.tone == 'success' %}#10b981{% elif row.tone == 'warning' %}#f59e0b{% else %}#ef4444{% endif %};"></span>
+      </div>
+      <div class="fee-chip-row" style="margin-bottom:8px;">
+        <span class="fee-chip success">{{ row.present }} P</span>
+        {% if row.absent %}<span class="fee-chip danger">{{ row.absent }} A</span>{% endif %}
+        {% if row.late %}<span class="fee-chip warning">{{ row.late }} L</span>{% endif %}
+        {% if row.excused %}<span class="fee-chip info">{{ row.excused }} E</span>{% endif %}
+      </div>
+      {% endif %}
+      <div class="history-day-strip" aria-label="Daily marks">
+        {% for cell in row.cells %}
+        <span class="history-day-chip {{ cell.status|default:'empty' }}" title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">
+          <small>{{ cell.day|date:'d' }}</small>
+          <b>{% if cell.status == 'present' %}P{% elif cell.status == 'late' %}L{% elif cell.status == 'absent' %}A{% elif cell.status == 'excused' %}E{% else %}·{% endif %}</b>
+        </span>
+        {% endfor %}
+      </div>
+    </article>
+    {% empty %}
+    <p class="empty">No students match these filters.</p>
+    {% endfor %}
+  </div>
 </section>
 
 <section class="spaced" aria-labelledby="staff-detail-heading">
   <div class="section-heading">
-    <h2 id="staff-detail-heading">{% if selected %}{{ selected.name }} roster · Teachers &amp; staff{% else %}Teachers &amp; staff roster{% endif %}</h2>
-    <span class="muted">{{ staff_detail|length }} member(s) · P = present, L = late, A = absent, E = excused</span>
+    <div>
+      <h2 id="staff-detail-heading">{% if selected %}{{ selected.name }} roster · Teachers &amp; staff{% else %}Teachers &amp; staff roster{% endif %}</h2>
+      <p class="muted">{{ staff_detail|length }} member(s) · Present (incl. Late) out of Marked days</p>
+    </div>
   </div>
-  <div class="table-wrap">
+  <div class="table-wrap history-roster-table">
     <table class="history-grid">
-      <thead><tr><th>Teacher / staff</th><th>Role</th>{% for day in days %}<th title="{{ day|date:'d M Y' }}">{{ day|date:'d M' }}</th>{% endfor %}<th class="num">Marked</th></tr></thead>
+      <thead><tr><th class="history-sticky-col">Teacher / staff</th><th>Role</th>{% for day in days %}<th title="{{ day|date:'d M Y' }}">{{ day|date:'d M' }}</th>{% endfor %}<th class="num history-total-col" title="Present (incl. Late) out of Marked days">Present / Marked</th></tr></thead>
       <tbody>
         {% for row in staff_detail %}
-        <tr>
-          <th scope="row">{{ row.person.name }}<small>{{ row.person.code }}</small></th>
-          <td>{{ row.person.get_kind_display }}</td>
-          {% for cell in row.cells %}<td title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}" aria-label="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">{% if cell.status == 'present' %}<span class="history-mark present">P</span>{% elif cell.status == 'late' %}<span class="history-mark late">L</span>{% elif cell.status == 'absent' %}<span class="history-mark absent">A</span>{% elif cell.status == 'excused' %}<span class="history-mark excused">E</span>{% else %}—{% endif %}</td>{% endfor %}
-          <td class="num">{{ row.marked }}</td>
+        <tr class="{% if row.tone == 'danger' %}history-row-danger{% elif row.tone == 'warning' %}history-row-warning{% endif %}">
+          <th scope="row" class="history-sticky-col">{{ row.person.name }}<small>{{ row.person.code }}</small></th>
+          <td><span class="fee-chip neutral">{{ row.person.get_kind_display }}</span></td>
+          {% for cell in row.cells %}<td title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}" aria-label="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">{% if cell.status == 'present' %}<span class="history-mark present">P</span>{% elif cell.status == 'late' %}<span class="history-mark late">L</span>{% elif cell.status == 'absent' %}<span class="history-mark absent">A</span>{% elif cell.status == 'excused' %}<span class="history-mark excused">E</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+          <td class="num history-total-col" title="{{ row.present }} present, {{ row.late }} late, {{ row.absent }} absent, {{ row.excused }} excused">
+            <strong>{{ row.attended }} / {{ row.marked }}</strong>
+            {% if row.rate is not None %}<span class="fee-chip {{ row.tone }}" style="margin-left:5px;">{{ row.rate }}%</span>{% else %}<small class="muted">—</small>{% endif %}
+          </td>
         </tr>
         {% empty %}
         <tr><td colspan="35" class="empty">No teachers or staff match these filters.</td></tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="history-roster-mobile" aria-label="Teachers and staff attendance cards">
+    {% for row in staff_detail %}
+    <article class="history-mobile-card tone-border-{{ row.tone }}">
+      <div class="history-mobile-head">
+        <div>
+          <strong>{{ row.person.name }}</strong>
+          <small class="muted">{{ row.person.code }} · {{ row.person.get_kind_display }}</small>
+        </div>
+        <span class="history-rate-pill {{ row.tone }}">{% if row.marked %}{{ row.attended }} / {{ row.marked }} · {{ row.rate }}%{% else %}Not marked{% endif %}</span>
+      </div>
+      {% if row.marked %}
+      <div class="progress-track" style="height:6px;margin:8px 0 6px;">
+        <span style="width:{{ row.rate }}%;background:{% if row.tone == 'success' %}#10b981{% elif row.tone == 'warning' %}#f59e0b{% else %}#ef4444{% endif %};"></span>
+      </div>
+      <div class="fee-chip-row" style="margin-bottom:8px;">
+        <span class="fee-chip success">{{ row.present }} P</span>
+        {% if row.absent %}<span class="fee-chip danger">{{ row.absent }} A</span>{% endif %}
+        {% if row.late %}<span class="fee-chip warning">{{ row.late }} L</span>{% endif %}
+        {% if row.excused %}<span class="fee-chip info">{{ row.excused }} E</span>{% endif %}
+      </div>
+      {% endif %}
+      <div class="history-day-strip" aria-label="Daily marks">
+        {% for cell in row.cells %}
+        <span class="history-day-chip {{ cell.status|default:'empty' }}" title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">
+          <small>{{ cell.day|date:'d' }}</small>
+          <b>{% if cell.status == 'present' %}P{% elif cell.status == 'late' %}L{% elif cell.status == 'absent' %}A{% elif cell.status == 'excused' %}E{% else %}·{% endif %}</b>
+        </span>
+        {% endfor %}
+      </div>
+    </article>
+    {% empty %}
+    <p class="empty">No teachers or staff match these filters.</p>
+    {% endfor %}
   </div>
 </section>
 {% endif %}

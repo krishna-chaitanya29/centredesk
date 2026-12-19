@@ -289,3 +289,9 @@ Live gateway activation, provider reconciliation, subscription billing, email de
 - [x] Tune OCI `E2.1.Micro` (`129.225.67.117`): Caddy direct `/static/*` serving, Gunicorn `gthread` (`--preload --workers 3 --threads 4`), `DB_CONN_MAX_AGE=300`, capped 64 MB local Redis (`REDIS_URL`, `cached_db` sessions), journald/fwupd trimming.
 - [x] Verify `node --check static/app.js`, `manage.py check`, `collectstatic`, and Django tests (`138 tests — OK, skipped=2` on SQLite).
 - [ ] Run visual QA across mobile/desktop browsers after deployment and verify `centredesk-arm` once OCI A1 capacity opens.
+
+## Mobile ADHD scannability pass (UI v5) — 2026-12-19
+- [x] Add per-person `present`, `late`, `absent`, `excused`, `attended`, `marked`, `rate`, and `tone` stats to `attendance_history`.
+- [x] Upgrade `attendance_history.html` with color-coded Centre Overview tiles, batch `Present / Marked · %` badges, sticky left Name + sticky right **`Present / Marked`** matrix columns, and zero-horizontal-scroll mobile cards with progress bars + scannable daily `P/L/A/E/·` chip strips.
+- [x] Add mobile card views to `whatsapp.html` (both Official API results and Recipient queue) and convert `people.html` guardian/agreed-fee metadata into color-coded chips.
+- [x] Verify `node --check static/app.js`, `manage.py check`, `collectstatic`, and Django tests (`138 tests — OK, skipped=2` on SQLite).

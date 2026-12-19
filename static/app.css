@@ -5953,3 +5953,199 @@ html[data-theme="dark"] .cd-cmd-item:hover {
     display: none !important;
   }
 }
+
+/* ==========================================================================
+   CentreDesk UI v5 — ADHD-Friendly Mobile-First Scannability
+   (Attendance History X/Y + mobile day-strip cards, WhatsApp mobile cards)
+   ========================================================================== */
+
+/* Color-coded Centre Overview Summary Tiles */
+.history-summary > div {
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.history-summary > .hs-present {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+}
+.history-summary > .hs-present strong { color: var(--success-ink); }
+.history-summary > .hs-absent {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+.history-summary > .hs-absent strong { color: var(--danger-ink); }
+.history-summary > .hs-late {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+}
+.history-summary > .hs-late strong { color: var(--warning-ink); }
+.history-summary > .hs-excused {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+}
+.history-summary > .hs-excused strong { color: var(--info-ink); }
+.history-summary > .hs-marked {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+/* Sticky Left Name & Right Present/Marked Summary Column on Desktop Matrix */
+.history-grid .history-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--surface);
+  box-shadow: 2px 0 6px -4px rgba(15, 23, 42, 0.14);
+}
+.history-grid thead .history-sticky-col {
+  z-index: 5;
+  background: var(--cd-glass-bg);
+}
+.history-grid .history-total-col {
+  position: sticky;
+  right: 0;
+  z-index: 3;
+  background: var(--surface);
+  white-space: nowrap;
+  box-shadow: -2px 0 6px -4px rgba(15, 23, 42, 0.14);
+  font-variant-numeric: tabular-nums;
+}
+.history-grid thead .history-total-col {
+  z-index: 5;
+  background: var(--cd-glass-bg);
+}
+.history-grid tr.history-row-danger > th.history-sticky-col {
+  box-shadow: inset 4px 0 0 #ef4444, 2px 0 6px -4px rgba(15, 23, 42, 0.14);
+}
+.history-grid tr.history-row-warning > th.history-sticky-col {
+  box-shadow: inset 4px 0 0 #f59e0b, 2px 0 6px -4px rgba(15, 23, 42, 0.14);
+}
+
+/* Instant Rate Pill (e.g., 6 / 7 · 86%) */
+.history-rate-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid transparent;
+}
+.history-rate-pill.success { background: var(--success-bg); color: var(--success-ink); border-color: var(--success-border); }
+.history-rate-pill.warning { background: var(--warning-bg); color: var(--warning-ink); border-color: var(--warning-border); }
+.history-rate-pill.danger { background: var(--danger-bg); color: var(--danger-ink); border-color: var(--danger-border); }
+.history-rate-pill.neutral { background: var(--surface-subtle); color: var(--muted); border-color: var(--border); }
+
+/* Mobile Cards for Attendance History & WhatsApp */
+.history-roster-mobile,
+.wa-mobile-list {
+  display: none;
+  gap: 10px;
+}
+.history-mobile-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: var(--cd-specular), var(--cd-elev-1);
+}
+.history-mobile-card.tone-border-success { border-left: 4px solid #10b981; }
+.history-mobile-card.tone-border-warning { border-left: 4px solid #f59e0b; }
+.history-mobile-card.tone-border-danger { border-left: 4px solid #ef4444; }
+.history-mobile-card.tone-border-neutral { border-left: 4px solid var(--border-strong); }
+
+.history-mobile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.history-mobile-head strong {
+  display: block;
+  font-size: 0.96rem;
+  line-height: 1.25;
+}
+.history-mobile-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.78rem;
+}
+.history-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* Compact Scannable Daily Mark Strip inside Mobile Cards */
+.history-day-strip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+.history-day-chip {
+  flex: 0 0 auto;
+  width: 30px;
+  padding: 4px 0;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.history-day-chip small {
+  font-size: 0.62rem;
+  line-height: 1;
+  color: var(--muted);
+}
+.history-day-chip b {
+  font-size: 0.74rem;
+  line-height: 1.1;
+}
+.history-day-chip.present { background: var(--success-bg); border-color: var(--success-border); color: var(--success-ink); }
+.history-day-chip.present small { color: var(--success-ink); opacity: 0.78; }
+.history-day-chip.absent { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-ink); }
+.history-day-chip.absent small { color: var(--danger-ink); opacity: 0.78; }
+.history-day-chip.late { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-ink); }
+.history-day-chip.late small { color: var(--warning-ink); opacity: 0.78; }
+.history-day-chip.excused { background: var(--info-bg); border-color: var(--info-border); color: var(--info-ink); }
+.history-day-chip.excused small { color: var(--info-ink); opacity: 0.78; }
+
+.wa-mobile-msg {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  word-break: break-word;
+}
+
+@media (max-width: 767px) {
+  .history-roster-table,
+  .wa-desktop-table {
+    display: none !important;
+  }
+  .history-roster-mobile,
+  .wa-mobile-list {
+    display: grid;
+  }
+  .history-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .history-summary > .hs-marked {
+    grid-column: 1 / -1;
+  }
+}

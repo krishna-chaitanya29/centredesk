@@ -68,12 +68,10 @@
                 <span class="fee-chip {% if p.kind == 'student' %}tone-batch{% elif p.kind == 'teacher' %}tone-period{% else %}neutral{% endif %}">{{ p.get_kind_display }}</span>
                 <span class="fee-chip {% if p.active %}success{% else %}neutral{% endif %}">{% if p.active %}Active{% else %}Inactive{% endif %}</span>
                 {% if p.phone %}<span class="fee-chip neutral">{{ p.phone }}</span>{% endif %}
+                {% if p.guardian or p.father_name %}<span class="fee-chip tone-muted">G: {{ p.guardian|default:p.father_name }}</span>{% endif %}
+                {% if p.standard_fee %}<span class="fee-chip warning">₹{{ p.standard_fee|floatformat:0 }}</span>{% endif %}
               </div>
-              <small class="muted" style="display:block;margin-top:4px;">
-                Batches: {% include "core/person_batch_names.html" %}
-                {% if p.guardian or p.father_name %} · Guardian: {{ p.guardian|default:p.father_name }}{% endif %}
-                {% if p.standard_fee %} · Agreed fee: ₹{{ p.standard_fee|floatformat:0 }}{% endif %}
-              </small>
+              <small class="muted" style="display:block;margin-top:4px;">{% include "core/person_batch_names.html" %}</small>
             </div>
           </div>
           <div class="actions">

@@ -150,7 +150,7 @@
       <div class="wa-kpi-card wa-kpi-warn"><small>Failed</small><strong>{{ official_summary.failed }}</strong></div>
       <div class="wa-kpi-card"><small>Skipped</small><strong>{{ official_summary.skipped }}</strong></div>
     </div>
-    <div class="table-wrap spaced">
+    <div class="table-wrap spaced wa-desktop-table">
       <table>
         <thead><tr><th>#</th><th>Recipient</th><th>Phone</th><th>Personalized message</th><th>API Status</th><th>Meta Message ID / Response</th></tr></thead>
         <tbody>
@@ -166,6 +166,21 @@
           {% endfor %}
         </tbody>
       </table>
+    </div>
+    <div class="wa-mobile-list spaced" aria-label="Official API delivery results">
+      {% for item in campaign_queue %}
+      <article class="history-mobile-card tone-border-{% if item.api_status == 'Sent' %}success{% else %}warning{% endif %}">
+        <div class="history-mobile-head">
+          <div>
+            <strong>{{ item.name }}</strong>
+            <small class="muted">{{ item.code }} · {{ item.phone }}</small>
+          </div>
+          <span class="badge {% if item.api_status == 'Sent' %}success{% else %}warning{% endif %}">{{ item.api_status }}</span>
+        </div>
+        <p class="wa-mobile-msg">{{ item.message }}</p>
+        <small class="muted break-word"><code>{{ item.api_detail }}</code></small>
+      </article>
+      {% endfor %}
     </div>
     {% if campaign_skipped %}
     <div class="notice warning spaced">
@@ -208,7 +223,7 @@
     </div>
     {% endif %}
 
-    <div class="table-wrap spaced">
+    <div class="table-wrap spaced wa-desktop-table">
       <table>
         <thead><tr><th>#</th><th>Recipient</th><th>Phone</th><th>Message preview</th><th>Status</th>{% if not is_official_api %}<th>Action</th>{% endif %}</tr></thead>
         <tbody id="wa-queue-tbody">
@@ -226,6 +241,23 @@
           {% endfor %}
         </tbody>
       </table>
+    </div>
+    <div class="wa-mobile-list spaced" aria-label="Recipient queue">
+      {% for item in campaign_queue %}
+      <article class="history-mobile-card" data-wa-row="{{ forloop.counter0 }}">
+        <div class="history-mobile-head">
+          <div>
+            <strong>{{ item.name }}</strong>
+            <small class="muted">{{ item.code }} · {{ item.phone }}</small>
+          </div>
+          <span class="badge neutral" data-wa-status="{{ forloop.counter0 }}">{% if is_official_api %}Preview{% else %}Queued{% endif %}</span>
+        </div>
+        <p class="wa-mobile-msg">{{ item.message }}</p>
+        {% if not is_official_api %}
+        <div class="actions"><a class="button secondary sm" href="{{ item.url }}" target="centredesk_wa_tab" rel="noopener noreferrer">Open WhatsApp ↗</a></div>
+        {% endif %}
+      </article>
+      {% endfor %}
     </div>
     {% if campaign_skipped %}
     <div class="notice warning spaced">

@@ -305,7 +305,26 @@ def attendance_history(request):
         if detail_ids is not None and person.pk not in detail_ids: continue
         active_lookup = batch_lookup if selected else lookup
         cells = [{'day': day, 'status': active_lookup.get((person.pk, day), '')} for day in days]
-        detail.append({'person': person, 'cells': cells, 'marked': sum(bool(cell['status']) for cell in cells)})
+        present_count = sum(cell['status'] == 'present' for cell in cells)
+        late_count = sum(cell['status'] == 'late' for cell in cells)
+        absent_count = sum(cell['status'] == 'absent' for cell in cells)
+        excused_count = sum(cell['status'] == 'excused' for cell in cells)
+        attended_count = present_count + late_count
+        marked_count = attended_count + absent_count + excused_count
+        rate = round(100 * attended_count / marked_count) if marked_count else None
+        tone = 'neutral' if rate is None else ('success' if rate >= 75 else ('warning' if rate >= 50 else 'danger'))
+        detail.append({
+            'person': person,
+            'cells': cells,
+            'present': present_count,
+            'late': late_count,
+            'absent': absent_count,
+            'excused': excused_count,
+            'attended': attended_count,
+            'marked': marked_count,
+            'rate': rate,
+            'tone': tone,
+        })
     student_detail = [row for row in detail if row['person'].kind == 'student']
     staff_detail = [row for row in detail if row['person'].kind != 'student']
     return render(request, 'core/attendance_history.html', {
