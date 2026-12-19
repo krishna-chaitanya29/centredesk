@@ -2808,3 +2808,46 @@ class TeamAccessProductionTests(TestCase):
         self.assertRedirects(r_pw, reverse('team', kwargs={'slug': self.t1.slug}))
         staff_user.refresh_from_db()
         self.assertTrue(staff_user.check_password('NewStrongPass!99'))
+
+    def test_bulk_create_logins_one_time_credentials_and_email_login(self):
+        acc_person = Person.objects.create(institute=self.t1, name='Ravi Kumar', kind='staff', code='S002', email='ravi.acc@example.com', phone='9876500001')
+        self.client.force_login(self.owner)
+        team_url = reverse('team', kwargs={'slug': self.t1.slug})
+
+        # Bulk create two logins at once (1 teacher, 1 accountant)
+        res = self.client.post(team_url, {
+            'action': 'bulk_create',
+            'bulk_person_ids': [str(self.teacher_person.pk), str(acc_person.pk)],
+            f'bulk_role_{self.teacher_person.pk}': 'teacher',
+            f'bulk_email_{self.teacher_person.pk}': 'ananya@example.com',
+            f'bulk_username_{self.teacher_person.pk}': 'ananya_t001',
+            f'bulk_password_{self.teacher_person.pk}': 'TeachPass!123',
+            f'bulk_role_{acc_person.pk}': 'accountant',
+            f'bulk_email_{acc_person.pk}': 'ravi.acc@example.com',
+            f'bulk_username_{acc_person.pk}': 'ravi_s002',
+            f'bulk_password_{acc_person.pk}': 'AccPass!456',
+        }, follow=True)
+        self.assertRedirects(res, team_url)
+
+        # Credentials card shown ONCE on redirect, then cleared
+        self.assertContains(res, 'Share these login details now')
+        self.assertContains(res, 'ravi.acc@example.com')
+        self.assertContains(res, 'AccPass!456')
+        second_get = self.client.get(team_url)
+        self.assertNotContains(second_get, 'AccPass!456')
+
+        # Cross-tenant person ID rejected in bulk_create
+        bad_bulk = self.client.post(team_url, {
+            'action': 'bulk_create',
+            'bulk_person_ids': [str(self.other_teacher.pk)],
+            f'bulk_email_{self.other_teacher.pk}': 'evil@example.com',
+            'bulk_auto_password': '1',
+        })
+        self.assertEqual(bad_bulk.status_code, 302)
+        self.assertFalse(User.objects.filter(email='evil@example.com').exists())
+
+        # Accountant can sign in at /accounts/login/ using EMAIL instead of username
+        self.client.logout()
+        login_res = self.client.post(reverse('login'), {'username': 'ravi.acc@example.com', 'password': 'AccPass!456'})
+        self.assertEqual(login_res.status_code, 302)
+        self.assertEqual(self.client.get(reverse('fees', kwargs={'slug': self.t1.slug})).status_code, 200)

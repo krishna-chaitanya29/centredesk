@@ -1526,4 +1526,66 @@ if ('serviceWorker' in navigator) {
       if (customToggle) customToggle.checked = true;
     }));
   });
+
+  // Search & role filter on Workspace logins list
+  const teamSearch = document.getElementById('team-search');
+  const teamRoleFilter = document.getElementById('team-role-filter');
+  const teamCards = [...document.querySelectorAll('[data-team-card]')];
+  const filterTeamCards = () => {
+    const q = (teamSearch?.value || '').trim().toLowerCase();
+    const role = teamRoleFilter?.value || '';
+    teamCards.forEach(card => {
+      const okRole = !role || card.dataset.role === role;
+      const okSearch = !q || (card.dataset.search || '').includes(q);
+      card.hidden = !(okRole && okSearch);
+    });
+  };
+  teamSearch?.addEventListener('input', filterTeamCards);
+  teamRoleFilter?.addEventListener('change', filterTeamCards);
+
+  // 1-tap strong password generator for Add one person
+  const genBtn = document.getElementById('team-gen-pw-btn');
+  if (genBtn) {
+    genBtn.addEventListener('click', () => {
+      const pw1 = document.getElementById('id_password1');
+      const pw2 = document.getElementById('id_password2');
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#';
+      let pw = '';
+      for (let i = 0; i < 12; i++) pw += chars[Math.floor(Math.random() * chars.length)];
+      if (pw1) { pw1.type = 'text'; pw1.value = pw; }
+      if (pw2) { pw2.type = 'text'; pw2.value = pw; }
+    });
+  }
+
+  // Copy login details button on credentials banner
+  document.addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('[data-copy-text]');
+    if (!copyBtn) return;
+    const text = copyBtn.dataset.copyText || '';
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = copyBtn.textContent;
+        copyBtn.textContent = 'Copied ✓';
+        setTimeout(() => { copyBtn.textContent = orig; }, 1800);
+      }).catch(() => {});
+    }
+  });
+
+  // Bulk select-all & mobile checkbox sync
+  const selectAllBtn = document.getElementById('bulk-select-all-btn');
+  if (selectAllBtn) {
+    selectAllBtn.addEventListener('click', () => {
+      const boxes = [...document.querySelectorAll('.bulk-staff-check')];
+      const allChecked = boxes.every(b => b.checked);
+      boxes.forEach(b => { b.checked = !allChecked; });
+      document.querySelectorAll('.bulk-staff-check-mobile').forEach(b => { b.checked = !allChecked; });
+    });
+  }
+  document.querySelectorAll('.bulk-staff-check-mobile').forEach(mcb => {
+    mcb.addEventListener('change', () => {
+      const desk = document.querySelector(`.bulk-staff-check[value="${mcb.dataset.syncTarget}"]`);
+      if (desk) desk.checked = mcb.checked;
+    });
+  });
 })();

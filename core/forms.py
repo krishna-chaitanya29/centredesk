@@ -1,7 +1,7 @@
 import re
 from datetime import timedelta
 from django import forms
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
 from django.core.validators import RegexValidator
 from django.db.models import Q
@@ -448,6 +448,21 @@ class GatewaySetupForm(forms.Form):
 
 class OnlineAmountForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, label='Online amount (INR)')
+
+class EmailOrUsernameAuthenticationForm(AuthenticationForm):
+    username = forms.CharField(
+        label='Username or email',
+        widget=forms.TextInput(attrs={'autofocus': True, 'placeholder': 'Username or email address'}),
+    )
+
+    def clean(self):
+        raw_id = (self.cleaned_data.get('username') or '').strip()
+        if '@' in raw_id and not User.objects.filter(username=raw_id).exists():
+            matches = list(User.objects.filter(email__iexact=raw_id, is_active=True)[:2])
+            if len(matches) == 1:
+                self.cleaned_data['username'] = matches[0].username
+        return super().clean()
+
 
 class MemberForm(UserCreationForm):
     existing_person = forms.ModelChoiceField(

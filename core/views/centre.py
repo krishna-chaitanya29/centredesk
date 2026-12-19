@@ -450,10 +450,101 @@ def dashboard(request):
     })
 
 
+def _team_cred_item(request, tenant, name, user, role_label, raw_password, phone=''):
+    login_url = request.build_absolute_uri(reverse('login'))
+    share_text = (
+        f'Your CentreDesk login for {tenant.name}:\n'
+        f'Login link: {login_url}\n'
+        f'Email or username: {user.email or user.username} (or @{user.username})\n'
+        f'Password: {raw_password}\n'
+        f'Role: {role_label}'
+    )
+    wa_url = ''
+    if phone:
+        try:
+            wa_url = click_to_chat(phone, share_text)
+        except ValidationError:
+            wa_url = ''
+    return {
+        'name': name,
+        'username': user.username,
+        'email': user.email or '',
+        'password': raw_password,
+        'role_label': role_label,
+        'login_url': login_url,
+        'share_text': share_text,
+        'wa_url': wa_url,
+    }
+
+
 @tenant_view('team')
 def team(request):
-    form = MemberForm(request.POST or None, tenant=request.tenant)
-    if request.method == 'POST' and form.is_valid():
+    from django.contrib.auth import get_user_model
+    from django.core.validators import validate_email as django_validate_email
+    UserModel = get_user_model()
+    post_action = request.POST.get('action', 'create_single') if request.method == 'POST' else ''
+    form = MemberForm(request.POST if post_action == 'create_single' else None, tenant=request.tenant)
+
+    if request.method == 'POST' and post_action == 'bulk_create':
+        selected_ids = request.POST.getlist('bulk_person_ids')
+        shared_pw = (request.POST.get('bulk_shared_password') or '').strip()
+        auto_pw = request.POST.get('bulk_auto_password') == '1'
+        valid_non_owner = {r for r, _ in Membership.ROLES if r != 'owner'}
+        if not selected_ids:
+            messages.error(request, 'Select at least one teacher or staff member to create logins.')
+            return redirect(f"{reverse('team', kwargs={'slug': request.tenant.slug})}?tab=bulk")
+        created_creds = []
+        try:
+            with transaction.atomic():
+                lock_writable(request.tenant)
+                people_map = {
+                    str(p.pk): p
+                    for p in Person.objects.filter(institute=request.tenant, pk__in=selected_ids, kind__in=('teacher', 'staff'), active=True)
+                }
+                if len(people_map) != len(set(selected_ids)):
+                    raise ValidationError('One or more selected staff members could not be found in this institute.')
+                for pid in selected_ids:
+                    person = people_map[str(pid)]
+                    if Membership.objects.filter(institute=request.tenant, person=person).exists():
+                        raise ValidationError(f'{person.name} already has a workspace login.')
+                    role = (request.POST.get(f'bulk_role_{pid}') or 'teacher').strip()
+                    if role not in valid_non_owner:
+                        role = 'teacher'
+                    email = (request.POST.get(f'bulk_email_{pid}') or person.email or '').strip()
+                    if not email:
+                        raise ValidationError(f'Enter an email address for {person.name}.')
+                    django_validate_email(email)
+                    raw_uname = (request.POST.get(f'bulk_username_{pid}') or '').strip()
+                    if not raw_uname:
+                        raw_uname = (re.sub(r'[^a-z0-9]+', '', person.name.lower())[:12] or 'staff') + re.sub(r'[^a-z0-9]+', '', person.code.lower())
+                    if UserModel.objects.filter(username__iexact=raw_uname).exists():
+                        raise ValidationError(f'Username "{raw_uname}" is already taken. Pick another username for {person.name}.')
+                    raw_pw = (request.POST.get(f'bulk_password_{pid}') or '').strip() or shared_pw
+                    if not raw_pw:
+                        if auto_pw:
+                            raw_pw = secrets.token_urlsafe(8)
+                        else:
+                            raise ValidationError(f'Enter a password (min 8 chars) or enable auto-generate for {person.name}.')
+                    if len(raw_pw) < 8:
+                        raise ValidationError(f'Password for {person.name} must be at least 8 characters.')
+                    user = UserModel.objects.create_user(username=raw_uname, email=email, password=raw_pw)
+                    if not person.email:
+                        person.email = email
+                        person.save(update_fields=['email'])
+                    obj = Membership.objects.create(institute=request.tenant, user=user, role=role, person=person)
+                    audit(request.tenant, request.user, f'access granted ({obj.get_role_display()} · bulk)', obj)
+                    created_creds.append(_team_cred_item(request, request.tenant, person.name, user, obj.get_role_display(), raw_pw, person.phone))
+        except ValidationError as e:
+            messages.error(request, '; '.join(e.messages))
+            return redirect(f"{reverse('team', kwargs={'slug': request.tenant.slug})}?tab=bulk")
+        request.session['team_created_credentials'] = created_creds
+        messages.success(request, f'Created {len(created_creds)} workspace login(s). Copy or share the credentials below.')
+        return redirect('team', slug=request.tenant.slug)
+
+    if request.method == 'POST' and post_action == 'create_single' and form.is_valid():
+        raw_pw = form.cleaned_data.get('password1', '')
+        created_person_name = ''
+        created_phone = ''
         try:
             with transaction.atomic():
                 lock_writable(request.tenant)
@@ -472,9 +563,17 @@ def team(request):
                     custom_permissions=custom_perms if use_custom else [],
                 )
                 audit(request.tenant, request.user, f'access granted ({obj.get_role_display()}{" · custom" if use_custom else ""})', obj)
-                if not existing_person and form.cleaned_data.get('create_staff_profile'):
+                if existing_person:
+                    created_person_name = existing_person.name
+                    created_phone = existing_person.phone or ''
+                    if not existing_person.email and user.email:
+                        existing_person.email = user.email
+                        existing_person.save(update_fields=['email'])
+                elif form.cleaned_data.get('create_staff_profile'):
                     kind = 'teacher' if form.cleaned_data['role'] == 'teacher' else 'staff'
                     display_name = (form.cleaned_data.get('full_name') or '').strip() or user.username
+                    created_person_name = display_name
+                    created_phone = form.cleaned_data.get('phone', '')
                     existing_match = Person.objects.filter(institute=request.tenant, name__iexact=display_name).first()
                     if existing_match:
                         obj.person = existing_match
@@ -485,17 +584,23 @@ def team(request):
                             name=display_name,
                             kind=kind,
                             email=user.email,
-                            phone=form.cleaned_data.get('phone', ''),
+                            phone=created_phone,
                         )
                         save_record(staff_person, request.tenant, request.user, code_prefix=request.tenant.person_code_prefix)
                         obj.person = staff_person
                         obj.save(update_fields=['person'])
+                else:
+                    created_person_name = (form.cleaned_data.get('full_name') or '').strip() or user.username
         except ValidationError as e:
             form.add_error(None, '; '.join(e.messages))
         else:
-            messages.success(request, 'Team account created. Share its temporary password securely; the user can change it after signing in.')
+            request.session['team_created_credentials'] = [
+                _team_cred_item(request, request.tenant, created_person_name, user, obj.get_role_display(), raw_pw, created_phone)
+            ]
+            messages.success(request, f'Created login for {created_person_name}. Copy or share the sign-in details below.')
             return redirect('team', slug=request.tenant.slug)
 
+    created_credentials = request.session.pop('team_created_credentials', None)
     rows = list(Membership.objects.filter(institute=request.tenant).select_related('user', 'person').order_by('role', 'user__username'))
     linked_person_ids = {m.person_id for m in rows if m.person_id}
     staff_options = list(Person.objects.filter(institute=request.tenant, kind__in=('teacher', 'staff'), active=True).order_by('kind', 'name'))
@@ -506,6 +611,13 @@ def team(request):
         m.effective_perms = eff
         m.perm_chips = [label_map[k] for k in ('attendance', 'records', 'finance', 'messaging', 'audit', 'team', 'subscription', 'messaging_settings') if k in eff]
 
+    unlinked_staff = []
+    for p in staff_options:
+        if p.pk not in linked_person_ids:
+            p.suggested_username = (re.sub(r'[^a-z0-9]+', '', p.name.lower())[:12] or 'staff') + re.sub(r'[^a-z0-9]+', '', p.code.lower())
+            p.default_role = 'teacher' if p.kind == 'teacher' else 'accountant'
+            unlinked_staff.append(p)
+
     staff_meta = {
         str(p.pk): {
             'name': p.name,
@@ -513,11 +625,17 @@ def team(request):
             'kind': p.kind,
             'email': p.email or '',
             'phone': p.phone or '',
-            'suggested_username': re.sub(r'[^a-z0-9]+', '', p.name.lower())[:14] + re.sub(r'[^a-z0-9]+', '', p.code.lower()),
+            'suggested_username': (re.sub(r'[^a-z0-9]+', '', p.name.lower())[:12] or 'staff') + re.sub(r'[^a-z0-9]+', '', p.code.lower()),
         }
         for p in staff_options
     }
     role_defaults = {r: sorted(p for p in PERMISSIONS[r] if p in ASSIGNABLE_KEYS) for r in ('manager', 'teacher', 'accountant', 'viewer')}
+    active_tab = request.GET.get('tab', 'accounts')
+    if form.errors:
+        active_tab = 'single'
+    elif active_tab not in ('accounts', 'single', 'bulk'):
+        active_tab = 'accounts'
+
     return render(request, 'core/team.html', {
         'title': 'Team & access',
         'rows': rows,
@@ -525,12 +643,15 @@ def team(request):
         'team_count': len(rows),
         'linked_count': sum(1 for m in rows if m.person_id),
         'custom_count': sum(1 for m in rows if m.use_custom_permissions and m.role != 'owner'),
-        'unlinked_staff': [p for p in staff_options if p.pk not in linked_person_ids],
+        'unlinked_staff': unlinked_staff,
         'staff_options': staff_options,
         'staff_meta': staff_meta,
         'role_defaults': role_defaults,
         'assignable_permissions': ASSIGNABLE_PERMISSIONS,
         'editable_roles': [r for r in Membership.ROLES if r[0] != 'owner'],
+        'created_credentials': created_credentials,
+        'login_url': request.build_absolute_uri(reverse('login')),
+        'active_tab': active_tab,
         'form': form,
     })
 
@@ -583,7 +704,18 @@ def reset_team_password(request, pk):
             obj.user.set_password(new_pw)
             obj.user.save(update_fields=['password'])
             audit(request.tenant, request.user, 'team member password reset', obj)
-        messages.success(request, f'Password updated for {obj.user.username}. Share it securely.')
+        request.session['team_created_credentials'] = [
+            _team_cred_item(
+                request,
+                request.tenant,
+                obj.person.name if obj.person else obj.user.username,
+                obj.user,
+                obj.get_role_display(),
+                new_pw,
+                obj.person.phone if obj.person else '',
+            )
+        ]
+        messages.success(request, f'Password updated for {obj.user.username}. Copy or share the sign-in details below.')
     except ValidationError as e:
         messages.error(request, '; '.join(e.messages))
     return redirect('team', slug=request.tenant.slug)
