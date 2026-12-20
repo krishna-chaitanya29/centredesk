@@ -968,7 +968,28 @@ def import_students_csv(tenant, user, uploaded_file, *, target_batch=None, defau
         existing_codes.add(person.code.lower())
         if norm_p:
             existing_pairs.add((name.lower(), norm_p))
-        batch_obj = batches_by_name.get(batch_name.lower()) if batch_name else target_batch
+        if batch_name:
+            clean_batch_name = batch_name.strip()[:100]
+            batch_obj = batches_by_name.get(clean_batch_name.lower())
+            if not batch_obj:
+                batch_kwargs = {
+                    'institute': tenant,
+                    'name': clean_batch_name,
+                    'course': clean_batch_name,
+                    'active': True,
+                }
+                if fee and fee > 0:
+                    batch_kwargs['fee_cycle'] = 'monthly'
+                    batch_kwargs['default_fee'] = fee
+                if row_due_day:
+                    batch_kwargs['due_day'] = row_due_day
+                batch_obj = Batch(**batch_kwargs)
+                batch_obj.full_clean()
+                batch_obj.save()
+                audit(tenant, user, f'auto-created batch from import: {batch_obj.name}', batch_obj)
+                batches_by_name[clean_batch_name.lower()] = batch_obj
+        else:
+            batch_obj = target_batch
         if batch_obj:
             if kind == 'student':
                 Enrollment.objects.get_or_create(institute=tenant, student=person, batch=batch_obj)

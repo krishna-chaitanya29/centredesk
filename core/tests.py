@@ -3084,3 +3084,20 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
         self.assertEqual(imported.phone, '918978741403')
         self.assertEqual(imported.billing_schedule.due_day, 5)
         self.assertEqual(imported.billing_schedule.starts_on.strftime('%Y-%m'), '2026-12')
+
+        # Auto-creates new batch when spreadsheet mentions one that does not exist yet
+        new_batch_csv = SimpleUploadedFile(
+            'new_batch.csv',
+            b'role,roll_number,name,phone,guardian,standard_fee,batch,fee_start_month,fee_due_day\n'
+            b'student,S-701,Kiran New,919876543219,Parent K,2500,Evening Batch,2026-12,5\n'
+            b'student,S-702,Meera Inherit,919876543218,Parent M,,evening batch,2026-12,5\n',
+            content_type='text/csv',
+        )
+        imp2 = self.client.post(reverse('student_import', kwargs={'slug': self.inst.slug}), {'csv_file': new_batch_csv})
+        self.assertEqual(imp2.status_code, 302)
+        created_batch = Batch.objects.get(institute=self.inst, name='Evening Batch')
+        self.assertEqual(created_batch.default_fee, Decimal('2500'))
+        self.assertEqual(created_batch.due_day, 5)
+        self.assertEqual(Enrollment.objects.filter(institute=self.inst, batch=created_batch).count(), 2)
+        s702 = Person.objects.get(institute=self.inst, code='S-702')
+        self.assertEqual(s702.billing_schedule.amount, Decimal('2500'))
