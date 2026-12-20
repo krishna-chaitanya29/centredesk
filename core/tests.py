@@ -2545,7 +2545,7 @@ class ReviewFixesRegressionTests(TestCase):
         self.assertEqual(home_res.status_code, 200)
         for tag in (
             'rel="manifest" href="/manifest.json"',
-            'name="theme-color" content="#2555df"',
+            'name="theme-color" content="#0e1424"',
             'rel="apple-touch-icon" sizes="180x180"',
             'name="apple-mobile-web-app-capable" content="yes"',
             'name="apple-mobile-web-app-title" content="CenterDesk"',
@@ -2980,3 +2980,22 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
         self.invoice_due.refresh_from_db()
         self.assertIsNone(self.invoice_due.batch_id)
         self.assertTrue(Attendance.objects.filter(person=self.student).exists())
+
+    def test_mobile_pwa_signin_and_manifest_contracts(self):
+        self.client.logout()
+        landing = self.client.get(reverse('home'))
+        self.assertEqual(landing.status_code, 200)
+        self.assertContains(landing, 'class="topbar-signin-btn"')
+        self.assertContains(landing, 'class="button secondary landing-signin-btn"')
+        self.assertContains(landing, reverse('login'))
+
+        manifest_res = self.client.get(reverse('manifest_json'))
+        self.assertEqual(manifest_res.status_code, 200)
+        manifest_data = json.loads(manifest_res.content.decode('utf-8'))
+        self.assertEqual(manifest_data['display'], 'standalone')
+        self.assertEqual(manifest_data['start_url'], '/')
+        self.assertEqual(manifest_data['theme_color'], '#0e1424')
+
+        sw_res = self.client.get(reverse('service_worker_js'))
+        self.assertEqual(sw_res.status_code, 200)
+        self.assertContains(sw_res, "if (!url.pathname.startsWith('/static/')) return;")

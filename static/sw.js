@@ -1,4 +1,4 @@
-const CACHE_NAME = 'centerdesk-static-v1';
+const CACHE_NAME = 'centerdesk-static-v2';
 
 self.addEventListener('install', event => {
   self.skipWaiting();
@@ -18,22 +18,18 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first only for static assets; keep all HTML/workspace routes network-fresh.
-  if (url.pathname.startsWith('/static/')) {
-    event.respondWith(
-      caches.match(req).then(cached => {
-        if (cached) return cached;
-        return fetch(req).then(res => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
-          }
-          return res;
-        });
-      })
-    );
-    return;
-  }
-
-  event.respondWith(fetch(req));
+  // Cache-first only for static assets; let HTML/workspace routes navigate natively.
+  if (!url.pathname.startsWith('/static/')) return;
+  event.respondWith(
+    caches.match(req).then(cached => {
+      if (cached) return cached;
+      return fetch(req).then(res => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
+        }
+        return res;
+      });
+    })
+  );
 });

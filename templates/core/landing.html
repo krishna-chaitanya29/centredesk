@@ -13,6 +13,7 @@
     <p class="muted landing-lead">{{ site.hero_subtitle }}</p>
     <div class="actions landing-hero-actions">
       <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
+      <a class="button secondary landing-signin-btn" href="{% url 'login' %}">Sign in →</a>
       {% if site.show_demo_section %}<a class="button secondary" href="#demo-cinema">{{ site.secondary_cta_label }}</a>{% endif %}
     </div>
     <div class="landing-trust-row">
