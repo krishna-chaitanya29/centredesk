@@ -3449,3 +3449,46 @@ class RegressionFixesAndSubscriptionBoundaryTests(TestCase):
         self.assertEqual(expired_post.status_code, 200)
         self.assertContains(expired_post, 'Your subscription is read-only.')
         self.assertEqual(Person.objects.filter(institute=self.inst, kind='student', active=True).count(), 3)
+
+    def test_razorpay_callback_url_signature_verifies_and_activates_order(self):
+        from .models import PlatformGatewayConfig, SubscriptionOrder
+        from .online_gateway import encrypt_secret
+        PlatformGatewayConfig.objects.create(
+            provider='razorpay', enabled=True, test_mode=False, key_id='rzp_live_cb',
+            encrypted_key_secret=encrypt_secret('cb_secret_123'),
+            encrypted_webhook_secret=encrypt_secret('wh_secret_123'),
+        )
+        self.sub.status = 'trial'
+        self.sub.save(update_fields=['status'])
+        order = SubscriptionOrder.objects.create(
+            institute=self.inst, plan='scale', billing_cycle='annual', amount_inr=1,
+            provider='razorpay', provider_order_id='plink_CB123', test_mode=False,
+            status='pending', created_by=self.owner,
+        )
+        sub_url = reverse('subscription', kwargs={'slug': self.inst.slug})
+        bad_sig = self.client.get(sub_url, {
+            'razorpay_payment_id': 'pay_CB123',
+            'razorpay_payment_link_id': 'plink_CB123',
+            'razorpay_payment_link_reference_id': order.token.hex,
+            'razorpay_payment_link_status': 'paid',
+            'razorpay_signature': 'bad_sig',
+        })
+        self.assertEqual(bad_sig.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'pending')
+
+        payload = f'plink_CB123|{order.token.hex}|paid|pay_CB123'
+        sig = hmac.new(b'cb_secret_123', payload.encode(), hashlib.sha256).hexdigest()
+        good = self.client.get(sub_url, {
+            'razorpay_payment_id': 'pay_CB123',
+            'razorpay_payment_link_id': 'plink_CB123',
+            'razorpay_payment_link_reference_id': order.token.hex,
+            'razorpay_payment_link_status': 'paid',
+            'razorpay_signature': sig,
+        })
+        self.assertEqual(good.status_code, 302)
+        order.refresh_from_db()
+        self.sub.refresh_from_db()
+        self.assertEqual(order.status, 'paid')
+        self.assertEqual(self.sub.status, 'active')
+        self.assertEqual(self.sub.plan, 'scale')

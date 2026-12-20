@@ -751,17 +751,51 @@ def _resolve_subscription_charge(sub, plans, plan, requested_cycle):
 @tenant_view('subscription')
 def subscription(request):
     from urllib.parse import quote
-    from ..platform_billing import get_platform_payment_setups, create_platform_checkout_link
+    from ..platform_billing import (
+        get_platform_payment_setups,
+        create_platform_checkout_link,
+        verify_platform_razorpay_callback,
+        sync_platform_razorpay_order,
+    )
     sub = request.tenant.subscription
     setups = get_platform_payment_setups()
     active_gateway = setups['api_gateway']
     upi_setup = setups['upi']
     custom_link_setup = setups['custom_link']
     post_action = request.POST.get('action') if request.method == 'POST' else None
-    form = PlanForm(request.POST if (request.method == 'POST' and post_action not in ('checkout', 'online_checkout', 'upi_checkout', 'custom_link_checkout')) else None, initial={'plan': sub.plan})
+    form = PlanForm(request.POST if (request.method == 'POST' and post_action not in ('checkout', 'online_checkout', 'upi_checkout', 'custom_link_checkout', 'verify_online_order')) else None, initial={'plan': sub.plan})
     plans = Subscription.get_plan_details()
     plan_prices = {k: {'label': v['label'], 'monthly': v['price_inr'], 'annual': v['annual_inr']} for k, v in plans.items()}
     default_cycle = 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual'
+
+    if request.method == 'GET' and request.GET.get('razorpay_payment_id') and request.GET.get('razorpay_signature'):
+        try:
+            activated_order, changed = verify_platform_razorpay_callback(active_gateway, request.tenant, request.GET, actor=request.user)
+            if activated_order and changed:
+                sub.refresh_from_db()
+                messages.success(request, f'Payment verified via Razorpay! {activated_order.get_plan_display()} activated through {sub.valid_until:%d %b %Y}.')
+            elif activated_order:
+                messages.success(request, f'{activated_order.number} is already verified and active.')
+            else:
+                messages.info(request, 'Razorpay payment was not completed yet.')
+        except ValidationError as error:
+            messages.error(request, '; '.join(error.messages))
+        return redirect('subscription', slug=request.tenant.slug)
+
+    if request.method == 'POST' and post_action == 'verify_online_order':
+        order = get_object_or_404(SubscriptionOrder, pk=request.POST.get('order_id'), institute=request.tenant)
+        try:
+            synced, changed = sync_platform_razorpay_order(active_gateway, order, actor=request.user)
+            if changed:
+                sub.refresh_from_db()
+                messages.success(request, f'{synced.number} verified with Razorpay! Activated through {sub.valid_until:%d %b %Y}.')
+            elif synced.status == 'paid':
+                messages.success(request, f'{synced.number} is already paid and active.')
+            else:
+                messages.info(request, f'{synced.number} is still awaiting payment on Razorpay.')
+        except ValidationError as error:
+            messages.error(request, '; '.join(error.messages))
+        return redirect('subscription', slug=request.tenant.slug)
 
     if request.method == 'POST' and post_action == 'online_checkout':
         if not active_gateway:

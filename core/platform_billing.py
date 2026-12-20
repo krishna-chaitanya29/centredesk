@@ -430,3 +430,64 @@ def activate_paid_subscription_order(order_id, *, provider_payment_id, event_id=
             if existing:
                 return existing, False
         raise
+
+
+def verify_platform_razorpay_callback(config, institute, params, *, actor=None):
+    """Verify Razorpay Payment Link GET callback signature and activate matching SubscriptionOrder."""
+    if not config or not config.enabled or config.provider != 'razorpay':
+        raise ValidationError('Platform Razorpay gateway is not active.')
+    payment_id = (params.get('razorpay_payment_id') or '').strip()
+    link_id = (params.get('razorpay_payment_link_id') or '').strip()
+    ref_id = (params.get('razorpay_payment_link_reference_id') or '').strip()
+    link_status = (params.get('razorpay_payment_link_status') or '').strip()
+    signature = (params.get('razorpay_signature') or '').strip()
+    if not (payment_id and link_id and link_status and signature):
+        raise ValidationError('Incomplete Razorpay callback parameters.')
+    secret = decrypt_secret(config.encrypted_key_secret)
+    signed_payload = f'{link_id}|{ref_id}|{link_status}|{payment_id}'
+    expected = hmac.new(secret.encode(), signed_payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise ValidationError('Invalid Razorpay return signature.')
+    if link_status != 'paid':
+        return None, False
+    order = SubscriptionOrder.objects.filter(
+        institute=institute,
+        provider='razorpay',
+        provider_order_id=link_id,
+    ).first()
+    if not order:
+        raise ValidationError('Matching subscription payment link was not found.')
+    if ref_id and order.token.hex != ref_id:
+        raise ValidationError('Subscription reference mismatch.')
+    return activate_paid_subscription_order(
+        order.pk,
+        provider_payment_id=payment_id,
+        event_id=f'cb:{payment_id}'[:120],
+        actor=actor,
+    )
+
+
+def sync_platform_razorpay_order(config, order, *, actor=None):
+    """Fetch live payment link status from Razorpay API and activate SubscriptionOrder if paid."""
+    if not config or not config.enabled or config.provider != 'razorpay' or not order.provider_order_id:
+        raise ValidationError('Cannot verify Razorpay link status for this order.')
+    secret = decrypt_secret(config.encrypted_key_secret)
+    auth = base64.b64encode(f'{config.key_id}:{secret}'.encode()).decode()
+    res = _http_json(
+        f'{RAZORPAY_LINKS_URL}/{order.provider_order_id}',
+        method='GET',
+        headers={'Authorization': f'Basic {auth}', 'Content-Type': 'application/json'},
+    )
+    if res.get('status') != 'paid':
+        return order, False
+    payments = res.get('payments') or []
+    payment_id = str((payments[0] or {}).get('payment_id') or order.provider_order_id)[:120] if payments else order.provider_order_id
+    paid_paise = res.get('amount_paid')
+    paid_inr = Decimal(str(paid_paise)) / Decimal('100') if paid_paise is not None else None
+    return activate_paid_subscription_order(
+        order.pk,
+        provider_payment_id=payment_id,
+        event_id=f'sync:{payment_id}'[:120],
+        paid_amount_inr=paid_inr,
+        actor=actor,
+    )

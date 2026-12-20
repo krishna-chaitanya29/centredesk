@@ -198,3 +198,6 @@ Fixed three UX/QA defects: (1) `.batch-member-list { display: grid; }` later in 
 
 
 
+
+## ADR-031 — Instant Razorpay Payment Link return-URL verification & status sync for subscriptions (accepted 2026-12-20)
+Added `verify_platform_razorpay_callback` and `sync_platform_razorpay_order` in `core/platform_billing.py` and wired both into `/i/<slug>/subscription/` (`core/views/centre.py`, `templates/core/subscription.html`). When Razorpay redirects back with `razorpay_payment_id` and `razorpay_signature`, CentreDesk verifies the HMAC-SHA256 callback signature (`link_id|reference_id|status|payment_id`) immediately and activates the matching `SubscriptionOrder` even before async webhooks arrive. Added explicit `action="{% url 'subscription' tenant.slug %}"` attributes on all checkout forms and a manual `Already paid? Verify status` action on pending Razorpay payment requests.
