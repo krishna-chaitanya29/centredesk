@@ -29,7 +29,7 @@ from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 from ..models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig, PlatformGatewayConfig
-from ..platform_billing import PLATFORM_PROVIDER_SPECS, save_platform_gateway_config, verify_platform_razorpay_signature, verify_platform_cashfree_signature, verify_platform_phonepe_signature, activate_paid_subscription_order
+from ..platform_billing import PLATFORM_PROVIDER_SPECS, save_platform_gateway_config, get_platform_payment_setups, create_platform_checkout_link, verify_platform_razorpay_signature, verify_platform_cashfree_signature, verify_platform_phonepe_signature, activate_paid_subscription_order
 from ..storage import delete_local_photo_key
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
@@ -423,6 +423,58 @@ def platform_institute_detail(request, pk):
                 target.save(update_fields=['password'])
                 messages.success(request, f'Password updated for {target.username}. Share it through a secure channel.')
                 return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'create_payment_request':
+            cycle = request.POST.get('billing_cycle', 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual')
+            if cycle not in ('monthly', 'annual'):
+                cycle = 'annual'
+            amount_inr = sub.effective_annual_price() if cycle == 'annual' else sub.effective_monthly_price()
+            setups = get_platform_payment_setups()
+            api_gw = setups['api_gateway']
+            upi_setup = setups['upi']
+            link_setup = setups['custom_link']
+            provider_code = api_gw.provider if (api_gw and api_gw.provider != 'payu') else ('upi_direct' if upi_setup else ('custom_link' if link_setup else 'manual'))
+            order = SubscriptionOrder.objects.create(
+                institute=inst,
+                plan=sub.plan,
+                billing_cycle=cycle,
+                amount_inr=amount_inr,
+                provider=provider_code,
+                test_mode=bool(api_gw.test_mode) if (api_gw and provider_code == api_gw.provider) else False,
+                status='pending',
+                created_by=request.user,
+            )
+            if api_gw and api_gw.provider != 'payu':
+                try:
+                    return_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': inst.slug}))
+                    link_id, payment_url = create_platform_checkout_link(api_gw, order, return_url=return_url)
+                    order.provider_order_id = link_id
+                    order.payment_url = payment_url
+                    order.save(update_fields=['provider_order_id', 'payment_url'])
+                    messages.success(request, f'Created {order.number} (₹{amount_inr}) with live {api_gw.get_provider_display()} payment link and published it to {inst.name}’s Subscription page.')
+                except ValidationError as error:
+                    messages.warning(request, f'Created {order.number} (₹{amount_inr}) on {inst.name}’s Subscription page, but live link generation returned: {"; ".join(error.messages)}')
+            else:
+                if setups['has_any']:
+                    messages.success(request, f'Created payment request {order.number} (₹{amount_inr}) on {inst.name}’s Subscription page using your active payment setup.')
+                else:
+                    messages.info(request, f'Created payment request {order.number} (₹{amount_inr}) on {inst.name}’s Subscription page. Configure Razorpay, Cashfree, PhonePe, Direct UPI, or a Custom Link under Platform Payment Gateways so they can pay directly.')
+            audit(inst, request.user, f'created subscription payment request {order.number} (₹{amount_inr})', order)
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'mark_order_paid':
+            order = get_object_or_404(SubscriptionOrder, pk=request.POST.get('order_id'), institute=inst)
+            try:
+                activate_paid_subscription_order(order.pk, provider_payment_id=request.POST.get('payment_ref') or 'superadmin_verified', actor=request.user)
+                messages.success(request, f'Verified {order.number} (₹{order.amount_inr}) and activated {inst.name}.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+            return redirect('platform_institute_detail', pk=inst.pk)
+        elif action == 'cancel_order':
+            order = get_object_or_404(SubscriptionOrder, pk=request.POST.get('order_id'), institute=inst)
+            if order.status in ('pending', 'pending_verification', 'failed'):
+                order.status = 'cancelled'
+                order.save(update_fields=['status'])
+                messages.info(request, f'Cancelled {order.number}.')
+            return redirect('platform_institute_detail', pk=inst.pk)
     people = list(Person.objects.filter(institute=inst).only('kind', 'active', 'photo_object_key', 'photo_size_bytes', 'photo_jpeg', 'whatsapp_opt_in'))
     photo_bytes = sum(p.photo_size_bytes or (len(p.photo_jpeg) if p.photo_jpeg else 0) for p in people)
     photo_count = sum(1 for p in people if p.has_photo)
@@ -451,6 +503,7 @@ def platform_institute_detail(request, pk):
         'whatsapp_opt_in': sum(1 for p in people if p.whatsapp_opt_in),
     }
     total_rows = sum(counts[k] for k in ('total_people', 'batches_active', 'batches_inactive', 'sessions', 'attendance', 'invoices', 'payments_confirmed', 'payments_pending', 'online_attempts', 'audit_events')) + len(memberships)
+    sub_orders = list(SubscriptionOrder.objects.filter(institute=inst)[:15])
     return render(request, 'core/platform_institute.html', {
         'title': f'Platform · {inst.name}',
         'inst': inst,
@@ -468,7 +521,9 @@ def platform_institute_detail(request, pk):
         'gateway': gateway,
         'whatsapp': whatsapp,
         'recent_audits': AuditEvent.objects.filter(institute=inst).select_related('actor')[:30],
-        'sub_orders': list(SubscriptionOrder.objects.filter(institute=inst)[:15]),
+        'sub_orders': sub_orders,
+        'platform_setups': get_platform_payment_setups(),
+        'client_subscription_url': request.build_absolute_uri(reverse('subscription', kwargs={'slug': inst.slug})),
     })
 
 
@@ -504,12 +559,30 @@ def platform_gateway(request):
     for code, spec in PLATFORM_PROVIDER_SPECS.items():
         cfg = existing.get(code)
         if not cfg:
-            cfg, _ = PlatformGatewayConfig.objects.get_or_create(provider=code, defaults={'test_mode': True, 'enabled': False})
-        webhook_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': code, 'token': cfg.webhook_token}))
+            cfg, _ = PlatformGatewayConfig.objects.get_or_create(
+                provider=code,
+                defaults={'test_mode': spec.get('kind') not in ('manual_qr', 'manual_link'), 'enabled': False},
+            )
+        decrypted = {}
+        if cfg.encrypted_config and os.environ.get('GATEWAY_ENCRYPTION_KEY'):
+            try:
+                decrypted = decrypt_config(cfg)
+            except ValidationError:
+                decrypted = {}
+        fields = []
+        for f in spec['fields']:
+            val = ''
+            if not f['secret']:
+                val = decrypted.get(f['name'], '') or (cfg.key_id if f['name'] in ('key_id', 'app_id', 'merchant_id', 'merchant_key', 'upi_id', 'payment_url') else '')
+            fields.append({**f, 'value': val})
+        is_manual = spec.get('kind') in ('manual_qr', 'manual_link')
+        webhook_url = '' if is_manual else request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': code, 'token': cfg.webhook_token}))
         cards.append({
             'code': code,
             'spec': spec,
             'cfg': cfg,
+            'fields': fields,
+            'is_manual': is_manual,
             'has_key': bool(cfg.key_id),
             'has_secret': bool(cfg.encrypted_key_secret),
             'has_webhook_secret': bool(cfg.encrypted_webhook_secret),

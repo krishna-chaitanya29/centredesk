@@ -86,6 +86,105 @@
   </section>
 </div>
 
+<section class="panel spaced" id="client-payment-panel">
+  <div class="panel-heading">
+    <div>
+      <h2>Show plan &amp; collect payment from {{ inst.name }}</h2>
+      <p class="muted">Publish a payment request for this client’s current plan &amp; price so they can pay via any payment setup you have active.</p>
+    </div>
+    <div class="actions">
+      <a class="button secondary sm" href="{% url 'platform_gateway' %}">Manage payment setups →</a>
+    </div>
+  </div>
+
+  <div class="notice {% if platform_setups.has_any %}info{% else %}warning{% endif %} spaced">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div>
+        <strong>Active Superadmin payment setups:</strong>
+        {% if platform_setups.active_labels %}
+          {% for lbl in platform_setups.active_labels %}<span class="fee-chip success" style="margin-left:6px;">{{ lbl }}</span>{% endfor %}
+        {% else %}
+          <span class="fee-chip warning" style="margin-left:6px;">None enabled yet</span>
+        {% endif %}
+      </div>
+      <div class="actions">
+        <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('client-sub-url').textContent);this.textContent='Copied';">Copy client Subscription URL</button>
+      </div>
+    </div>
+    <p class="break-word" style="margin:6px 0 0;"><small class="muted">Client Subscription &amp; Pay page:</small> <code id="client-sub-url">{{ client_subscription_url }}</code></p>
+  </div>
+
+  <form method="post" class="actions spaced" style="flex-wrap:wrap;gap:10px;align-items:flex-end;">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="create_payment_request">
+    <div class="field" style="min-width:220px;margin:0;">
+      <label for="req-cycle">Billing cycle to show &amp; collect</label>
+      <select id="req-cycle" name="billing_cycle">
+        <option value="annual" {% if not sub.custom_monthly_price_inr or sub.custom_annual_price_inr %}selected{% endif %}>Annual — ₹{{ sub.effective_annual_price }}/yr ({{ sub.get_plan_display }})</option>
+        <option value="monthly" {% if sub.custom_monthly_price_inr and not sub.custom_annual_price_inr %}selected{% endif %}>Monthly — ₹{{ sub.effective_monthly_price }}/mo ({{ sub.get_plan_display }})</option>
+      </select>
+    </div>
+    <button class="button sm" type="submit">Show plan &amp; create payment link →</button>
+  </form>
+
+  {% if sub_orders %}
+  <div class="table-wrap spaced platform-detail-table">
+    <table>
+      <thead><tr><th>Order</th><th>Plan &amp; cycle</th><th>Amount</th><th>Setup</th><th>Link / UTR</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for o in sub_orders %}
+        <tr>
+          <td><strong>{{ o.number }}</strong></td>
+          <td>{{ o.get_plan_display }} · {{ o.get_billing_cycle_display }}</td>
+          <td><strong>₹{{ o.amount_inr }}</strong></td>
+          <td><span class="fee-chip neutral">{{ o.provider|default:'manual' }}</span></td>
+          <td>
+            {% if o.payment_url %}
+              <div class="actions">
+                <a class="button secondary sm" href="{{ o.payment_url }}" target="_blank" rel="noopener">Open pay link ↗</a>
+                <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText('{{ o.payment_url|escapejs }}');this.textContent='Copied';">Copy</button>
+              </div>
+            {% elif o.utr_reference %}
+              <code>{{ o.utr_reference }}</code>
+            {% else %}
+              <span class="muted">Client chooses active setup</span>
+            {% endif %}
+          </td>
+          <td><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status in 'pending,pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
+          <td>{{ o.created_at|date:'d M Y, H:i' }}</td>
+          <td>
+            {% if o.status == 'pending' or o.status == 'pending_verification' %}
+            <div class="actions">
+              <form method="post">{% csrf_token %}<input type="hidden" name="action" value="mark_order_paid"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button sm" type="submit">Verify &amp; Activate</button></form>
+              <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel_order"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button secondary sm" type="submit">Cancel</button></form>
+            </div>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="platform-team-mobile spaced" aria-label="Subscription payment orders">
+    {% for o in sub_orders %}
+    <article class="platform-team-record">
+      <div class="platform-institute-head"><div><strong>{{ o.number }} · ₹{{ o.amount_inr }}</strong><small>{{ o.get_plan_display }} · {{ o.get_billing_cycle_display }}</small></div><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status in 'pending,pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></div>
+      {% if o.payment_url %}<p><a class="button secondary sm" href="{{ o.payment_url }}" target="_blank" rel="noopener">Open pay link ↗</a></p>{% endif %}
+      {% if o.utr_reference %}<p><small>UTR/Ref: <code>{{ o.utr_reference }}</code></small></p>{% endif %}
+      {% if o.status == 'pending' or o.status == 'pending_verification' %}
+      <div class="actions">
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="mark_order_paid"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button sm" type="submit">Verify &amp; Activate</button></form>
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel_order"><input type="hidden" name="order_id" value="{{ o.pk }}"><button class="button secondary sm" type="submit">Cancel</button></form>
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
 <section class="panel spaced platform-team-panel">
   <h2>Team logins &amp; password management ({{ memberships|length }})</h2>
   <p class="muted">Passwords are stored as one-way cryptographic hashes and cannot be read back; use Reset password to set a new preferred password.</p>

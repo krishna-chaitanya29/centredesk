@@ -548,6 +548,8 @@ class PlatformGatewayConfig(models.Model):
         ('cashfree', 'Cashfree PG'),
         ('phonepe', 'PhonePe PG'),
         ('payu', 'PayU'),
+        ('upi_direct', 'Direct UPI ID / QR (0% fee)'),
+        ('custom_link', 'Custom Payment Link'),
     ]
     provider = models.CharField(max_length=20, choices=PROVIDERS, unique=True)
     enabled = models.BooleanField(default=False)

@@ -3188,7 +3188,7 @@ class CustomClientSubscriptionPricingTests(TestCase):
             encrypted_webhook_secret=encrypt_secret('wh_plat'),
         )
         page_with_gw = self.client.get(sub_url)
-        self.assertContains(page_with_gw, 'Pay ₹6000 online &amp; activate')
+        self.assertContains(page_with_gw, 'Pay ₹6000 online via Razorpay &amp; activate')
         with patch('core.platform_billing.create_platform_checkout_link', return_value=('plink_custom_1', 'https://rzp.io/i/custom1')) as mock_link:
             checkout = self.client.post(sub_url, {
                 'action': 'online_checkout',
@@ -3253,3 +3253,70 @@ class CustomClientSubscriptionPricingTests(TestCase):
         rzp_resp = self.client.get(f"{reverse('gateway_settings', kwargs={'slug': self.inst.slug})}?provider=razorpay")
         self.assertContains(rzp_resp, 'What Razorpay does:')
         self.assertContains(rzp_resp, f'/webhooks/razorpay/{self.inst.slug}/')
+
+    def test_superadmin_creates_payment_request_and_client_pays_via_upi_or_custom_setup(self):
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        from .models import PlatformGatewayConfig, SubscriptionOrder
+
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            # 1. Superadmin enables Razorpay + Direct UPI QR + Custom Link simultaneously
+            self.client.force_login(self.superadmin)
+            self.client.post(reverse('platform_gateway'), {
+                'provider': 'razorpay', 'action': 'save', 'key_id': 'rzp_live_plat2',
+                'key_secret': 'sec_plat2', 'webhook_secret': 'wh_plat2', 'enabled': '1',
+            })
+            self.client.post(reverse('platform_gateway'), {
+                'provider': 'upi_direct', 'action': 'save',
+                'upi_id': 'centredesk@okicici', 'payee_name': 'CentreDesk', 'enabled': '1',
+            })
+            self.client.post(reverse('platform_gateway'), {
+                'provider': 'custom_link', 'action': 'save',
+                'payment_url': 'https://rzp.io/l/centredesk-annual',
+                'instructions': 'Pay via Razorpay Pages and enter payment ID.', 'enabled': '1',
+            })
+            self.assertTrue(PlatformGatewayConfig.objects.get(provider='razorpay').enabled)
+            self.assertTrue(PlatformGatewayConfig.objects.get(provider='upi_direct').enabled)
+            self.assertTrue(PlatformGatewayConfig.objects.get(provider='custom_link').enabled)
+
+            # 2. Superadmin sets custom price ₹1 and publishes payment request from institute detail
+            detail_url = reverse('platform_institute_detail', kwargs={'pk': self.inst.pk})
+            self.sub.custom_annual_price_inr = 1
+            self.sub.custom_monthly_price_inr = 1
+            self.sub.save()
+            with patch('core.views.platform.create_platform_checkout_link', return_value=('plink_req_1', 'https://rzp.io/i/req1')):
+                req_res = self.client.post(detail_url, {'action': 'create_payment_request', 'billing_cycle': 'annual'})
+            self.assertEqual(req_res.status_code, 302)
+            req_order = SubscriptionOrder.objects.get(institute=self.inst, provider_order_id='plink_req_1')
+            self.assertEqual(req_order.amount_inr, 1)
+            self.assertContains(self.client.get(detail_url), 'https://rzp.io/i/req1')
+
+            # 3. Center admin sees the requested plan + payment link + Direct UPI + Custom Link on /subscription/
+            self.client.force_login(self.owner)
+            sub_url = reverse('subscription', kwargs={'slug': self.inst.slug})
+            client_page = self.client.get(sub_url)
+            self.assertContains(client_page, req_order.number)
+            self.assertContains(client_page, 'https://rzp.io/i/req1')
+            self.assertContains(client_page, 'centredesk@okicici')
+            self.assertContains(client_page, 'https://rzp.io/l/centredesk-annual')
+
+            # 4. Center admin pays via Direct UPI and submits UTR
+            upi_post = self.client.post(sub_url, {
+                'action': 'upi_checkout',
+                'plan': 'growth',
+                'billing_cycle': 'annual',
+                'utr_reference': '435612987654',
+            })
+            self.assertEqual(upi_post.status_code, 302)
+            upi_order = SubscriptionOrder.objects.get(institute=self.inst, provider='upi_direct', utr_reference='435612987654')
+            self.assertEqual(upi_order.status, 'pending_verification')
+            self.assertEqual(upi_order.amount_inr, 1)
+
+            # 5. Superadmin verifies & activates right inside /platform/institute/<pk>/
+            self.client.force_login(self.superadmin)
+            verify_res = self.client.post(detail_url, {'action': 'mark_order_paid', 'order_id': upi_order.pk})
+            self.assertEqual(verify_res.status_code, 302)
+            upi_order.refresh_from_db()
+            self.sub.refresh_from_db()
+            self.assertEqual(upi_order.status, 'paid')
+            self.assertEqual(self.sub.status, 'active')

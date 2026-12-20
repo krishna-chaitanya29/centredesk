@@ -83,15 +83,88 @@ PLATFORM_PROVIDER_SPECS = {
             {'name': 'merchant_salt', 'label': 'Merchant Salt', 'required': True, 'secret': True, 'placeholder': 'PayU Merchant Salt', 'help': 'PayU Merchant Salt used for SHA-512 transaction hash verification.'},
         ],
     },
+    'upi_direct': {
+        'label': 'Direct UPI ID / QR (0% fee)',
+        'adapter_status': 'ready',
+        'kind': 'manual_qr',
+        'status_label': '0% fee UPI QR ready',
+        'summary': 'Show your UPI ID & amount-locked QR code on every centre’s Subscription page.',
+        'what_it_is': 'Lets institute admins scan a dynamically amount-locked UPI QR code (or tap Pay in UPI app) to send your subscription fee with 0% gateway charges, then submit their UTR for 1-click verification.',
+        'where_to_get': 'Use your bank or merchant VPA (e.g. GPay Business, PhonePe Business, Paytm Business, or bank UPI ID).',
+        'url_label': 'How clients pay with this setup',
+        'webhook_event': 'No webhook needed — each centre sees your UPI QR & Pay button inside /i/<centre>/subscription/ and submits their 12-digit UTR.',
+        'fields': [
+            {'name': 'upi_id', 'label': 'Your UPI ID (VPA)', 'required': True, 'secret': False, 'placeholder': 'kc@okicici', 'help': 'Merchant or personal bank UPI ID where subscription payments arrive.'},
+            {'name': 'payee_name', 'label': 'Payee / Business Name', 'required': True, 'secret': False, 'placeholder': 'CentreDesk', 'help': 'Name displayed inside the customer’s UPI app.'},
+        ],
+    },
+    'custom_link': {
+        'label': 'Custom Payment Link',
+        'adapter_status': 'ready',
+        'kind': 'manual_link',
+        'status_label': 'External payment link ready',
+        'summary': 'Use any external payment page (Razorpay.me, PayU, Instamojo, Stripe, Paytm) with reference verification.',
+        'what_it_is': 'Displays your external HTTPS payment link alongside each institute’s subscription amount due, letting center admins pay there and submit their transaction reference.',
+        'where_to_get': 'Copy your HTTPS payment link from Razorpay Pages/Me, PayU, Instamojo, Paytm Payment Links, or bank portal.',
+        'url_label': 'How clients pay with this setup',
+        'webhook_event': 'No webhook needed — clients open your link from /i/<centre>/subscription/ and enter their payment reference.',
+        'fields': [
+            {'name': 'payment_url', 'label': 'Payment Page URL (https://)', 'required': True, 'secret': False, 'placeholder': 'https://rzp.io/l/centredesk', 'help': 'Must start with https:// — clients open this link to pay.'},
+            {'name': 'instructions', 'label': 'Payment Instructions (optional)', 'required': False, 'secret': False, 'placeholder': 'Pay the exact subscription amount shown and enter your transaction reference below.', 'help': 'Short guidance displayed next to your payment button.'},
+        ],
+    },
 }
 
 RAZORPAY_LINKS_URL = 'https://api.razorpay.com/v1/payment_links'
 
 
+API_PLATFORM_PROVIDERS = ('razorpay', 'cashfree', 'phonepe', 'payu')
+
+
 def get_active_platform_gateway():
     if not os.environ.get('GATEWAY_ENCRYPTION_KEY'):
         return None
-    return PlatformGatewayConfig.objects.filter(enabled=True).order_by('-updated_at').first()
+    return PlatformGatewayConfig.objects.filter(enabled=True, provider__in=API_PLATFORM_PROVIDERS).order_by('-updated_at').first()
+
+
+def get_platform_payment_setups():
+    """Return all payment setups currently enabled by Superadmin (API gateway, Direct UPI, Custom Link)."""
+    api_gw = get_active_platform_gateway()
+    upi_cfg = None
+    upi_data = None
+    custom_cfg = None
+    custom_data = None
+    if os.environ.get('GATEWAY_ENCRYPTION_KEY'):
+        upi_cfg = PlatformGatewayConfig.objects.filter(provider='upi_direct', enabled=True).first()
+        if upi_cfg and upi_cfg.encrypted_config:
+            try:
+                loaded = decrypt_config(upi_cfg)
+                if loaded.get('upi_id'):
+                    upi_data = {'cfg': upi_cfg, 'upi_id': loaded['upi_id'], 'payee_name': loaded.get('payee_name') or 'CentreDesk SaaS'}
+            except ValidationError:
+                upi_data = None
+        custom_cfg = PlatformGatewayConfig.objects.filter(provider='custom_link', enabled=True).first()
+        if custom_cfg and custom_cfg.encrypted_config:
+            try:
+                loaded = decrypt_config(custom_cfg)
+                if loaded.get('payment_url'):
+                    custom_data = {'cfg': custom_cfg, 'payment_url': loaded['payment_url'], 'instructions': loaded.get('instructions') or ''}
+            except ValidationError:
+                custom_data = None
+    active_labels = []
+    if api_gw:
+        active_labels.append(f"{api_gw.get_provider_display()} ({'Test' if api_gw.test_mode else 'Live'})")
+    if upi_data:
+        active_labels.append(f"Direct UPI QR ({upi_data['upi_id']})")
+    if custom_data:
+        active_labels.append('Custom Payment Link')
+    return {
+        'api_gateway': api_gw,
+        'upi': upi_data,
+        'custom_link': custom_data,
+        'has_any': bool(api_gw or upi_data or custom_data),
+        'active_labels': active_labels,
+    }
 
 
 def save_platform_gateway_config(provider, *, enabled, test_mode, posted_data):
@@ -121,20 +194,22 @@ def save_platform_gateway_config(provider, *, enabled, test_mode, posted_data):
                 raise ValidationError(f"{field['label']} is required to save {spec['label']}.")
         else:
             if val:
+                if provider == 'custom_link' and fname == 'payment_url' and not val.startswith('https://'):
+                    raise ValidationError('Custom Payment Page URL must start with https://')
                 new_cfg[fname] = val
-                if fname in ('key_id', 'app_id', 'merchant_id', 'merchant_key'):
-                    obj.key_id = val
+                if fname in ('key_id', 'app_id', 'merchant_id', 'merchant_key', 'upi_id', 'payment_url'):
+                    obj.key_id = val[:160]
             elif field['required'] and not new_cfg.get(fname):
                 raise ValidationError(f"{field['label']} is required to save {spec['label']}.")
 
     if new_cfg:
         obj.encrypted_config = encrypt_config(new_cfg)
-    obj.test_mode = bool(test_mode)
+    obj.test_mode = False if spec.get('kind') in ('manual_qr', 'manual_link') else bool(test_mode)
     obj.enabled = bool(enabled)
 
     with transaction.atomic():
-        if obj.enabled:
-            PlatformGatewayConfig.objects.exclude(provider=provider).update(enabled=False)
+        if obj.enabled and provider in API_PLATFORM_PROVIDERS:
+            PlatformGatewayConfig.objects.filter(provider__in=API_PLATFORM_PROVIDERS).exclude(provider=provider).update(enabled=False)
         obj.save()
     return obj
 

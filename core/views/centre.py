@@ -735,35 +735,43 @@ def revoke_member(request, pk):
     return redirect('team', slug=request.tenant.slug)
 
 
+def _resolve_subscription_charge(sub, plans, plan, requested_cycle):
+    default_cycle = 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual'
+    cycle = requested_cycle or default_cycle
+    if plan not in plans or cycle not in ('monthly', 'annual'):
+        return None, None
+    if plan == sub.plan and sub.has_custom_pricing:
+        if sub.custom_annual_price_inr and not sub.custom_monthly_price_inr:
+            cycle = 'annual'
+            return cycle, int(sub.custom_annual_price_inr)
+        return cycle, (sub.effective_annual_price(plan) if cycle == 'annual' else sub.effective_monthly_price(plan))
+    return cycle, int(plans[plan]['annual_inr'] if cycle == 'annual' else plans[plan]['price_inr'])
+
+
 @tenant_view('subscription')
 def subscription(request):
-    from ..platform_billing import get_active_platform_gateway, create_platform_checkout_link
+    from urllib.parse import quote
+    from ..platform_billing import get_platform_payment_setups, create_platform_checkout_link
     sub = request.tenant.subscription
-    form = PlanForm(request.POST if request.method == 'POST' and request.POST.get('action') not in ('checkout', 'online_checkout') else None, initial={'plan': sub.plan})
-    active_gateway = get_active_platform_gateway()
+    setups = get_platform_payment_setups()
+    active_gateway = setups['api_gateway']
+    upi_setup = setups['upi']
+    custom_link_setup = setups['custom_link']
+    post_action = request.POST.get('action') if request.method == 'POST' else None
+    form = PlanForm(request.POST if (request.method == 'POST' and post_action not in ('checkout', 'online_checkout', 'upi_checkout', 'custom_link_checkout')) else None, initial={'plan': sub.plan})
     plans = Subscription.get_plan_details()
     plan_prices = {k: {'label': v['label'], 'monthly': v['price_inr'], 'annual': v['annual_inr']} for k, v in plans.items()}
+    default_cycle = 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual'
 
-    if request.method == 'POST' and request.POST.get('action') == 'online_checkout':
+    if request.method == 'POST' and post_action == 'online_checkout':
         if not active_gateway:
-            messages.error(request, 'Online subscription gateway is not configured yet. Please contact the CentreDesk team.')
+            messages.error(request, 'Online subscription gateway is not configured yet. Please use another active payment option or contact the CentreDesk team.')
             return redirect('subscription', slug=request.tenant.slug)
         plan = request.POST.get('plan', sub.plan)
-        default_cycle = 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual'
-        cycle = request.POST.get('billing_cycle', default_cycle)
-        if plan not in plans or cycle not in ('monthly', 'annual'):
+        cycle, amount_inr = _resolve_subscription_charge(sub, plans, plan, request.POST.get('billing_cycle', default_cycle))
+        if not cycle:
             messages.error(request, 'Choose a valid plan and billing cycle.')
             return redirect('subscription', slug=request.tenant.slug)
-        if plan == sub.plan and sub.has_custom_pricing:
-            if sub.custom_annual_price_inr and not sub.custom_monthly_price_inr:
-                cycle = 'annual'
-                amount_inr = int(sub.custom_annual_price_inr)
-            elif cycle == 'annual':
-                amount_inr = sub.effective_annual_price(plan)
-            else:
-                amount_inr = sub.effective_monthly_price(plan)
-        else:
-            amount_inr = int(plans[plan]['annual_inr'] if cycle == 'annual' else plans[plan]['price_inr'])
         order = SubscriptionOrder.objects.create(
             institute=request.tenant,
             plan=plan,
@@ -786,8 +794,37 @@ def subscription(request):
             order.save(update_fields=['status'])
             messages.error(request, '; '.join(error.messages))
             return redirect('subscription', slug=request.tenant.slug)
-    elif request.method == 'POST' and request.POST.get('action') == 'checkout':
-        messages.error(request, 'Subscriptions are online-only. Use the Pay online button or contact the CentreDesk team for a custom annual plan.')
+    elif request.method == 'POST' and post_action in ('upi_checkout', 'custom_link_checkout'):
+        target_setup = upi_setup if post_action == 'upi_checkout' else custom_link_setup
+        provider_code = 'upi_direct' if post_action == 'upi_checkout' else 'custom_link'
+        if not target_setup:
+            messages.error(request, 'This payment method is currently disabled by CentreDesk.')
+            return redirect('subscription', slug=request.tenant.slug)
+        plan = request.POST.get('plan', sub.plan)
+        cycle, amount_inr = _resolve_subscription_charge(sub, plans, plan, request.POST.get('billing_cycle', default_cycle))
+        utr = (request.POST.get('utr_reference') or '').strip()[:80]
+        if not cycle:
+            messages.error(request, 'Choose a valid plan and billing cycle.')
+            return redirect('subscription', slug=request.tenant.slug)
+        if len(utr) < 4:
+            messages.error(request, 'Enter a valid UTR / transaction reference ID (at least 4 characters).')
+            return redirect('subscription', slug=request.tenant.slug)
+        order = SubscriptionOrder.objects.create(
+            institute=request.tenant,
+            plan=plan,
+            billing_cycle=cycle,
+            amount_inr=amount_inr,
+            provider=provider_code,
+            test_mode=False,
+            utr_reference=utr,
+            status='pending_verification',
+            created_by=request.user,
+        )
+        audit(request.tenant, request.user, f'submitted {provider_code} subscription payment {order.number} (UTR {utr})', order)
+        messages.success(request, f'Submitted {order.number} (₹{amount_inr}, Ref: {utr}) for CentreDesk verification.')
+        return redirect('subscription', slug=request.tenant.slug)
+    elif request.method == 'POST' and post_action == 'checkout':
+        messages.error(request, 'Subscriptions are online-only. Use the active payment option shown below or contact the CentreDesk team for a custom annual plan.')
         return redirect('subscription', slug=request.tenant.slug)
     elif request.method == 'POST':
         if not settings.SANDBOX_ENABLED: raise PermissionDenied
@@ -808,19 +845,33 @@ def subscription(request):
                     messages.success(request, 'Sandbox plan activated for 30 days. No money charged.')
                     return redirect('subscription', slug=request.tenant.slug)
     orders = list(SubscriptionOrder.objects.filter(institute=request.tenant)[:20])
+    pending_order = next((o for o in orders if o.status in ('pending', 'pending_verification')), None)
     site = OfficialSiteConfig.get_solo()
+    effective_annual = sub.effective_annual_price()
+    effective_monthly = sub.effective_monthly_price()
+    default_amount = effective_monthly if default_cycle == 'monthly' else effective_annual
+    upi_uri = ''
+    if upi_setup:
+        note = f'{request.tenant.slug} {sub.plan} {default_cycle}'[:50]
+        upi_uri = f"upi://pay?pa={quote(upi_setup['upi_id'], safe='@._-')}&pn={quote(upi_setup['payee_name'])}&am={Decimal(default_amount):.2f}&cu=INR&tn={quote(note)}"
     return render(request, 'core/subscription.html', {
         'title': 'Institute subscription',
         'sub': sub,
         'form': form,
         'orders': orders,
+        'pending_order': pending_order,
         'plans': plans,
         'plan_prices': plan_prices,
         'has_custom_pricing': sub.has_custom_pricing,
-        'effective_annual_price': sub.effective_annual_price(),
-        'effective_monthly_price': sub.effective_monthly_price(),
-        'default_cycle': 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual',
+        'effective_annual_price': effective_annual,
+        'effective_monthly_price': effective_monthly,
+        'default_cycle': default_cycle,
+        'default_amount': default_amount,
         'active_gateway': active_gateway,
+        'upi_setup': upi_setup,
+        'upi_uri': upi_uri,
+        'custom_link_setup': custom_link_setup,
+        'has_any_setup': setups['has_any'],
         'support_email': site.contact_email or 'kc.koti85131@gmail.com',
         'support_phone': site.contact_phone or '+91 8309291184',
     })
@@ -828,6 +879,7 @@ def subscription(request):
 
 @tenant_view('subscription')
 def subscription_upi_qr(request):
+    from ..platform_billing import get_platform_payment_setups
     sub = request.tenant.subscription
     plans = Subscription.get_plan_details()
     plan = request.GET.get('plan', sub.plan)
@@ -836,9 +888,10 @@ def subscription_upi_qr(request):
     cycle = request.GET.get('cycle', 'monthly')
     amount = sub.effective_annual_price(plan) if cycle == 'annual' else sub.effective_monthly_price(plan)
     from urllib.parse import quote
+    upi_setup = get_platform_payment_setups().get('upi')
     site = OfficialSiteConfig.get_solo()
-    upi_id = site.checkout_upi_id or os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
-    payee = site.checkout_payee_name or 'CentreDesk SaaS'
+    upi_id = (upi_setup['upi_id'] if upi_setup else '') or site.checkout_upi_id or os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
+    payee = (upi_setup['payee_name'] if upi_setup else '') or site.checkout_payee_name or 'CentreDesk SaaS'
     note = f'{request.tenant.slug} {plan} {cycle}'[:50]
     uri = f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote(payee)}&am={Decimal(amount):.2f}&cu=INR&tn={quote(note)}"
     return _qr_svg_response(uri, box_size=6, border=2, filename='centredesk-upi-qr.svg')

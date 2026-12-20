@@ -13,7 +13,7 @@
 
 <div class="notice info spaced">
   <strong>What is Platform Payment Gateway?</strong>
-  <p class="muted" style="margin:4px 0 0;">This is CentreDesk’s <strong>platform-level SaaS billing gateway</strong>—used when institute owners pay you online on their <em>Subscription</em> page. (Each coaching centre configures its own separate gateway for student fees under <em>Fees → Payment gateway</em>.) Save your provider keys below and paste that provider’s specific Webhook/Callback URL into your merchant dashboard.</p>
+  <p class="muted" style="margin:4px 0 0;">This is CentreDesk’s <strong>platform-level SaaS billing hub</strong>—used when institute owners pay you online on their <em>Subscription</em> page. (Each coaching centre configures its own separate gateway for student fees under <em>Fees → Payment gateway</em>.) You can activate one automated API gateway (<strong>Razorpay</strong>, <strong>Cashfree PG</strong>, or <strong>PhonePe PG</strong>) and also enable <strong>Direct UPI QR (0% fee)</strong> or a <strong>Custom Payment Link</strong> at the same time.</p>
 </div>
 
 {% if not encryption_ready %}
@@ -32,7 +32,7 @@
       </div>
       <div class="fee-chip-row">
         {% if card.cfg.enabled %}
-          <span class="fee-chip success">Active · {% if card.cfg.test_mode %}Test{% else %}Live{% endif %}</span>
+          <span class="fee-chip success">Active · {% if card.is_manual %}Live{% elif card.cfg.test_mode %}Test{% else %}Live{% endif %}</span>
         {% elif card.spec.adapter_status == 'ready' %}
           <span class="fee-chip info">{{ card.spec.status_label }}</span>
         {% else %}
@@ -50,7 +50,7 @@
       {% csrf_token %}
       <input type="hidden" name="provider" value="{{ card.code }}">
       <input type="hidden" name="action" value="save">
-      {% for f in card.spec.fields %}
+      {% for f in card.fields %}
       <div class="field">
         <label for="pg-{{ card.code }}-{{ f.name }}">
           {{ f.label }}
@@ -62,7 +62,7 @@
           name="{{ f.name }}"
           type="{% if f.secret %}password{% else %}text{% endif %}"
           placeholder="{% if f.secret %}Leave blank to keep saved secret{% else %}{{ f.placeholder }}{% endif %}"
-          value="{% if not f.secret and f.name in 'key_id app_id merchant_id merchant_key' %}{{ card.cfg.key_id }}{% endif %}"
+          value="{{ f.value }}"
           autocomplete="off"
         >
         {% if f.help %}<small class="muted">{{ f.help }}</small>{% endif %}
@@ -70,8 +70,8 @@
       {% endfor %}
 
       <div class="fee-chip-row" style="margin:6px 0;">
-        <label class="multi-collect-hold"><input type="checkbox" name="test_mode" value="1" {% if card.cfg.test_mode %}checked{% endif %}> Test / Sandbox mode</label>
-        <label class="multi-collect-hold"><input type="checkbox" name="enabled" value="1" {% if card.cfg.enabled %}checked{% endif %}> Set as active gateway</label>
+        {% if not card.is_manual %}<label class="multi-collect-hold"><input type="checkbox" name="test_mode" value="1" {% if card.cfg.test_mode %}checked{% endif %}> Test / Sandbox mode</label>{% endif %}
+        <label class="multi-collect-hold"><input type="checkbox" name="enabled" value="1" {% if card.cfg.enabled %}checked{% endif %}> Enable for client payments</label>
       </div>
 
       {% if card.webhook_url %}
@@ -81,6 +81,11 @@
           <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('pg-url-{{ card.code }}').textContent);this.textContent='Copied';">Copy URL</button>
         </div>
         <code id="pg-url-{{ card.code }}" style="word-break:break-all;font-size:0.78rem;display:block;margin-bottom:4px;">{{ card.webhook_url }}</code>
+        <small class="muted" style="display:block;">{{ card.spec.webhook_event }}</small>
+      </div>
+      {% else %}
+      <div class="wa-target-box">
+        <strong style="font-size:0.84rem;display:block;margin-bottom:4px;">{{ card.spec.url_label }}</strong>
         <small class="muted" style="display:block;">{{ card.spec.webhook_event }}</small>
       </div>
       {% endif %}
