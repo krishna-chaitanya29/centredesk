@@ -47,8 +47,9 @@
     {% csrf_token %}
     <input type="hidden" name="provider" value="{{ provider }}">
     {% if provider == 'razorpay' %}
+      <input type="hidden" name="test_mode_present" value="1">
       {% include 'core/form_fields.html' %}
-      <label class="multi-collect-hold"><input type="checkbox" name="test_mode" {% if not connection or connection.test_mode %}checked{% endif %}> Test mode (sandbox)</label>
+      <label class="multi-collect-hold"><input type="checkbox" name="test_mode" {% if connection and connection.test_mode or not connection %}checked{% endif %}> Test mode (auto-set from <code>rzp_live_</code> vs <code>rzp_test_</code> key)</label>
       <label class="multi-collect-hold"><input type="checkbox" name="is_default" {% if not connection or connection.is_default %}checked{% endif %}> Set as active default gateway</label>
     {% else %}
       {% for f in field_values %}
@@ -68,9 +69,24 @@
 
   {% if webhook_url %}
   <div class="notice spaced">
-    <strong>Webhook URL</strong>
-    <p class="break-word">{{ webhook_url }}</p>
-    <p class="muted">Paste this public HTTPS URL into your {{ spec.label }} dashboard webhook settings.</p>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <strong>{{ spec.label }} Webhook Setup</strong>
+      <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('gw-webhook-url').textContent);this.textContent='Copied';">Copy Webhook URL</button>
+    </div>
+    <p class="break-word" style="margin:8px 0 4px;"><code id="gw-webhook-url">{{ webhook_url }}</code></p>
+    {% if provider == 'razorpay' %}
+    <p class="muted" style="margin:0;">In <strong>Razorpay Dashboard → Account &amp; Settings → Webhooks → Add New Webhook</strong>:<br>
+    1. Paste the <strong>Webhook URL</strong> above.<br>
+    2. Enter the <strong>exact same Webhook secret</strong> you saved in CentreDesk.<br>
+    3. Under <strong>Active Events</strong>, tick <strong><code>payment_link.paid</code></strong> (under Payment Links).</p>
+    {% else %}
+    <p class="muted" style="margin:0;">Paste this public HTTPS URL into your {{ spec.label }} dashboard webhook settings.</p>
+    {% endif %}
+  </div>
+  {% elif spec.supports_webhook %}
+  <div class="notice spaced">
+    <strong>Where do I get the Webhook URL?</strong>
+    <p class="muted" style="margin:4px 0 0;">Save your {{ spec.label }} keys once above—your unique public HTTPS Webhook URL will appear right here immediately so you can paste it into {{ spec.label }} Dashboard.</p>
   </div>
   {% endif %}
 </section>

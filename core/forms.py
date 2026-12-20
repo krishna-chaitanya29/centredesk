@@ -425,7 +425,7 @@ class BillingWaiverForm(forms.ModelForm):
 
 class PaymentForm(forms.Form):
     amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=0, label='Offline / cash amount (INR)')
-    method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] not in ('sandbox', 'gateway_test')], label='Offline method')
+    method = forms.ChoiceField(choices=[p for p in Payment.METHODS if p[0] not in ('sandbox', 'gateway_test', 'gateway_live')], label='Offline method')
     reference = forms.CharField(max_length=120, required=False, help_text='Required for transfers, UPI and cleared cheques.')
     online_amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=1, required=False, label='Online gateway balance (INR)', help_text='Optional: leave blank for offline-only, or enter the remaining amount to generate an online checkout link.')
     hold_for_confirmation = forms.BooleanField(required=False, label='Hold offline entry for centre admin confirmation', help_text='Requires the centre owner to confirm before an official receipt is issued.')
@@ -439,13 +439,41 @@ class PaymentForm(forms.Form):
         return data
 
 class GatewaySetupForm(forms.Form):
-    key_id = forms.CharField(max_length=120, label='Razorpay test key ID')
-    key_secret = forms.CharField(max_length=200, widget=forms.PasswordInput(render_value=False), label='Test key secret')
-    webhook_secret = forms.CharField(max_length=200, widget=forms.PasswordInput(render_value=False), label='Test webhook secret')
-    enabled = forms.BooleanField(required=False, label='Enable test checkout')
+    key_id = forms.CharField(
+        max_length=120,
+        label='Razorpay Key ID',
+        widget=forms.TextInput(attrs={'placeholder': 'rzp_live_... or rzp_test_...'}),
+        help_text='Use rzp_live_... for real payments or rzp_test_... for sandbox testing.',
+    )
+    key_secret = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.PasswordInput(render_value=False, attrs={'placeholder': 'Razorpay Key Secret'}),
+        label='Key secret',
+    )
+    webhook_secret = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.PasswordInput(render_value=False, attrs={'placeholder': 'Any strong secret string'}),
+        label='Webhook secret',
+        help_text='Use the exact same secret in Razorpay Dashboard → Webhooks → Secret.',
+    )
+    enabled = forms.BooleanField(required=False, label='Enable Razorpay checkout')
+
+    def __init__(self, *args, has_existing=False, **kwargs):
+        self.has_existing = has_existing
+        super().__init__(*args, **kwargs)
+        if not has_existing:
+            self.fields['key_secret'].required = True
+            self.fields['webhook_secret'].required = True
+        else:
+            self.fields['key_secret'].help_text = 'Saved — leave blank to keep existing secret.'
+            self.fields['webhook_secret'].help_text = 'Saved — leave blank to keep existing webhook secret.'
+
     def clean_key_id(self):
         value = self.cleaned_data['key_id'].strip()
-        if not value.startswith('rzp_test_'): raise forms.ValidationError('Use a Razorpay test key. Live keys are not accepted yet.')
+        if not (value.startswith('rzp_live_') or value.startswith('rzp_test_')):
+            raise forms.ValidationError('Enter a valid Razorpay Key ID (starts with rzp_live_ or rzp_test_).')
         return value
 
 class OnlineAmountForm(forms.Form):

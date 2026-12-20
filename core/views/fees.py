@@ -136,7 +136,7 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
     overdue_invoices = [i for i in all_invoices if i.state == 'Overdue']
     overdue_amount = sum((i.balance for i in overdue_invoices), Decimal('0'))
     cash_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method == 'cash'), Decimal('0'))
-    online_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method in ('gateway_test', 'sandbox')), Decimal('0'))
+    online_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method in ('gateway_live', 'gateway_test', 'sandbox')), Decimal('0'))
     other_collected = total_collected - cash_collected - online_collected
 
     student_totals = {}
@@ -640,7 +640,11 @@ def gateway_settings(request):
     spec = PROVIDER_SPECS[provider]
     connection = PaymentGatewayConnection.objects.filter(institute=request.tenant, provider=provider).first()
     existing_cfg = decrypt_config(connection)
-    form = GatewaySetupForm(request.POST if (request.method == 'POST' and provider == 'razorpay') else None, initial={'key_id': connection.key_id if connection else '', 'enabled': connection.enabled if connection else False})
+    form = GatewaySetupForm(
+        request.POST if (request.method == 'POST' and provider == 'razorpay') else None,
+        has_existing=bool(connection and provider == 'razorpay' and connection.encrypted_key_secret and connection.encrypted_webhook_secret),
+        initial={'key_id': connection.key_id if connection else '', 'enabled': connection.enabled if connection else False},
+    )
     if request.method == 'POST':
         try:
             with transaction.atomic():
@@ -650,11 +654,21 @@ def gateway_settings(request):
                 if provider == 'razorpay':
                     if form.is_valid():
                         connection = connection or PaymentGatewayConnection(institute=request.tenant, provider='razorpay')
-                        connection.key_id = form.cleaned_data['key_id']
-                        connection.encrypted_key_secret = encrypt_secret(form.cleaned_data['key_secret'])
-                        connection.encrypted_webhook_secret = encrypt_secret(form.cleaned_data['webhook_secret'])
+                        key_id = form.cleaned_data['key_id']
+                        connection.key_id = key_id
+                        if form.cleaned_data['key_secret']:
+                            connection.encrypted_key_secret = encrypt_secret(form.cleaned_data['key_secret'])
+                        if form.cleaned_data['webhook_secret']:
+                            connection.encrypted_webhook_secret = encrypt_secret(form.cleaned_data['webhook_secret'])
                         connection.enabled = form.cleaned_data['enabled']
-                        connection.test_mode = request.POST.get('test_mode', 'on') == 'on' if 'test_mode' in request.POST else True
+                        if key_id.startswith('rzp_live_'):
+                            connection.test_mode = False
+                        elif key_id.startswith('rzp_test_'):
+                            connection.test_mode = True
+                        elif 'test_mode_present' in request.POST:
+                            connection.test_mode = request.POST.get('test_mode') == 'on'
+                        else:
+                            connection.test_mode = request.POST.get('test_mode', 'on') == 'on'
                         make_default = request.POST.get('is_default') == 'on' or (connection.enabled and not PaymentGatewayConnection.objects.filter(institute=request.tenant, enabled=True, is_default=True).exclude(pk=connection.pk).exists())
                         connection.is_default = make_default
                         connection.full_clean()

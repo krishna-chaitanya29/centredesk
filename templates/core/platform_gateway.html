@@ -65,7 +65,7 @@
 
       {% if card.webhook_url %}
       <div class="wa-target-box">
-        <small class="muted" style="display:block;margin-bottom:4px;">Webhook URL (paste into {{ card.spec.label }} dashboard):</small>
+        <small class="muted" style="display:block;margin-bottom:4px;">Webhook URL (paste into {{ card.spec.label }} dashboard{% if card.code == 'razorpay' %} · Active Event: <code>payment_link.paid</code>{% endif %}):</small>
         <code style="word-break:break-all;font-size:0.78rem;">{{ card.webhook_url }}</code>
       </div>
       {% endif %}

@@ -167,5 +167,9 @@ Replaced generic `Inactive` wording with `Discontinued` across People, Batches, 
 ## ADR-022 — iPhone & Android PWA safe-area topbar & Sign-in tap target fix (accepted 2026-12-20)
 Fixed a critical iPhone standalone PWA bug where `apple-mobile-web-app-status-bar-style="black-translucent"` + `viewport-fit=cover` caused `.topbar` (58px) to render underneath the Dynamic Island / iOS status bar (`env(safe-area-inset-top)` ~59px), making **Sign in**, **Back**, and **Menu** untappable. Added `env(safe-area-inset-top/left/right)` padding and `z-index: 60` to `.topbar`, styled `.topbar-signin-btn` as a 44px mobile pill button, added a direct `Sign in →` CTA button in the landing hero (`templates/core/landing.html`), aligned `theme_color` to `#0e1424`, and narrowed `sw.js` (`centerdesk-static-v2`) to cache only `/static/` assets without intercepting HTML navigations (`?v=20261220-ui16`).
 
+## ADR-023 — Live Razorpay key support & Webhook setup guidance (accepted 2026-12-20)
+Enabled live Razorpay (`rzp_live_...`) keys alongside test keys (`rzp_test_...`) in `GatewaySetupForm`, `gateway_ready()`, and `gateway_settings()` (fixing the checkbox bug that previously forced `test_mode=True` when unchecked and auto-syncing `test_mode` from `rzp_live_` vs `rzp_test_`). Preserved existing encrypted secrets when editing if secret fields are left blank, counted `gateway_live` in Fees `online_collected`, and surfaced the exact Razorpay `payment_link.paid` Active Event + one-click Copy Webhook URL in `gateway_settings.html` and `platform_gateway.html`.
+
+
 
 

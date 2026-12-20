@@ -140,7 +140,7 @@ def build_upi_uri(connection, amount, note):
     return f"upi://pay?pa={quote(upi_id, safe='@._-')}&pn={quote(payee_name)}&am={amt}&cu=INR&tn={quote(note[:50])}"
 
 def gateway_ready(connection):
-    return bool(connection and connection.provider == 'razorpay' and connection.test_mode and connection.enabled and connection.key_id and connection.encrypted_key_secret and connection.encrypted_webhook_secret and os.environ.get('GATEWAY_ENCRYPTION_KEY'))
+    return bool(connection and connection.provider == 'razorpay' and connection.enabled and connection.key_id and connection.encrypted_key_secret and connection.encrypted_webhook_secret and os.environ.get('GATEWAY_ENCRYPTION_KEY'))
 
 def connection_usable_in_runtime(connection, sandbox_enabled):
     if not is_connection_ready(connection):
@@ -200,7 +200,7 @@ def _request(connection, method, suffix='', payload=None):
     return result
 
 def create_payment_link(connection, attempt):
-    if not gateway_ready(connection): raise ValidationError('A Razorpay test connection is required.')
+    if not gateway_ready(connection): raise ValidationError('An active Razorpay connection is required.')
     paise = int(attempt.amount * 100)
     result = _request(connection, 'POST', payload={
         'amount': paise, 'currency': 'INR', 'accept_partial': False,

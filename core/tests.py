@@ -2999,3 +2999,46 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
         sw_res = self.client.get(reverse('service_worker_js'))
         self.assertEqual(sw_res.status_code, 200)
         self.assertContains(sw_res, "if (!url.pathname.startsWith('/static/')) return;")
+
+    def test_live_razorpay_key_setup_and_webhook_settlement(self):
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            gw_url = reverse('gateway_settings', kwargs={'slug': self.inst.slug})
+            save_res = self.client.post(gw_url, {
+                'provider': 'razorpay',
+                'key_id': 'rzp_live_example123',
+                'key_secret': 'live-sec-xyz',
+                'webhook_secret': 'live-wh-sec',
+                'enabled': 'on',
+                'test_mode_present': '1',
+                'test_mode': 'on',
+                'is_default': 'on',
+            })
+            self.assertEqual(save_res.status_code, 302)
+            conn = PaymentGatewayConnection.objects.get(institute=self.inst, provider='razorpay')
+            self.assertFalse(conn.test_mode)
+            self.assertTrue(conn.enabled)
+
+            # Webhook URL shown and live payment settles even when SANDBOX_ENABLED=False
+            with override_settings(SANDBOX_ENABLED=False):
+                gw_get = self.client.get(gw_url)
+                self.assertContains(gw_get, str(conn.webhook_token))
+                self.assertContains(gw_get, 'payment_link.paid')
+
+                def provider_response(c, method, suffix='', payload=None):
+                    if method == 'POST':
+                        return {'id': 'plink_Live1', 'short_url': 'https://rzp.io/i/live1', 'amount': payload['amount'], 'currency': 'INR', 'reference_id': payload['reference_id']}
+                    return {'id': 'plink_Live1', 'status': 'paid', 'amount': 150000, 'amount_paid': 150000, 'currency': 'INR', 'reference_id': attempt.token.hex, 'payments': [{'status': 'captured', 'amount': 150000, 'payment_id': 'pay_live_999'}]}
+
+                with patch('core.online_gateway._request', side_effect=provider_response):
+                    attempt = create_online_attempt(self.inst, self.owner, self.invoice_due.pk, Decimal('1500'), 'public')
+                    event = {'event': 'payment_link.paid', 'payload': {'payment_link': {'entity': {'id': 'plink_Live1'}}}}
+                    raw = json.dumps(event).encode()
+                    sig = hmac.new(b'live-wh-sec', raw, hashlib.sha256).hexdigest()
+                    wh_url = reverse('razorpay_webhook', kwargs={'slug': self.inst.slug, 'token': conn.webhook_token})
+                    wh_res = self.client.post(wh_url, raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=sig, HTTP_X_RAZORPAY_EVENT_ID='evt_live_1')
+                    self.assertEqual(wh_res.status_code, 200)
+                    pay = Payment.objects.get(reference='pay_live_999')
+                    self.assertEqual(pay.method, 'gateway_live')
+                    fees_res = self.client.get(reverse('fees', kwargs={'slug': self.inst.slug}))
+                    self.assertEqual(fees_res.context['online_collected'], Decimal('1500'))
+                    self.assertEqual(fees_res.context['total_collected'], Decimal('3000'))
