@@ -21,17 +21,54 @@ refreshThemeControls();
 document.querySelectorAll('form[data-confirm]').forEach(form => form.addEventListener('submit', event => {
   if (!window.confirm(form.dataset.confirm)) event.preventDefault();
 }));
-document.querySelectorAll('.mobile-account-menu, .topbar-more-menu, .standalone-account-menu').forEach(menu => {
-  document.addEventListener('click', event => {
-    if (menu.open && !menu.contains(event.target)) menu.open = false;
+const navMenus = [...document.querySelectorAll('.mobile-account-menu, .topbar-more-menu, .standalone-account-menu')];
+if (navMenus.length) {
+  const menuBackdrop = document.createElement('div');
+  menuBackdrop.className = 'cd-menu-backdrop';
+  menuBackdrop.hidden = true;
+  document.body.appendChild(menuBackdrop);
+  const syncMenuLock = () => {
+    const openMenu = navMenus.find(menu => menu.open);
+    const isOpen = Boolean(openMenu);
+    menuBackdrop.hidden = !isOpen;
+    document.documentElement.classList.toggle('cd-menu-open', isOpen);
+    document.body.classList.toggle('cd-menu-open', isOpen);
+  };
+  menuBackdrop.addEventListener('click', () => {
+    navMenus.forEach(menu => { menu.open = false; });
+    syncMenuLock();
   });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && menu.open) {
-      menu.open = false;
-      menu.querySelector('summary')?.focus();
+  document.addEventListener('touchmove', event => {
+    if (!document.body.classList.contains('cd-menu-open')) return;
+    const panel = event.target.closest('.standalone-account-panel, .topbar-more-panel, .mobile-account-panel');
+    if (!panel || panel.scrollHeight <= panel.clientHeight) {
+      event.preventDefault();
     }
+  }, { passive: false });
+  navMenus.forEach(menu => {
+    menu.addEventListener('toggle', () => {
+      if (menu.open) {
+        navMenus.forEach(other => { if (other !== menu) other.open = false; });
+        const panel = menu.querySelector('.standalone-account-panel, .topbar-more-panel, .mobile-account-panel');
+        if (panel) panel.scrollTop = 0;
+      }
+      syncMenuLock();
+    });
+    document.addEventListener('click', event => {
+      if (menu.open && !menu.contains(event.target)) {
+        menu.open = false;
+        syncMenuLock();
+      }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && menu.open) {
+        menu.open = false;
+        syncMenuLock();
+        menu.querySelector('summary')?.focus();
+      }
+    });
   });
-});
+}
 const mobileNavigation = document.querySelector('.sidebar nav');
 const activeNavigationLink = mobileNavigation?.querySelector('a[aria-current="page"]');
 if (mobileNavigation && activeNavigationLink && window.matchMedia('(max-width: 760px)').matches) {
