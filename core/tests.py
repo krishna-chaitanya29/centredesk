@@ -3042,3 +3042,45 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
                     fees_res = self.client.get(reverse('fees', kwargs={'slug': self.inst.slug}))
                     self.assertEqual(fees_res.context['online_collected'], Decimal('1500'))
                     self.assertEqual(fees_res.context['total_collected'], Decimal('3000'))
+
+    def test_google_sheets_xlsx_numeric_floats_and_serial_dates_import_cleanly(self):
+        import zipfile
+        ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+        shared_strings = f'''<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="{ns}" count="11" uniqueCount="11">
+  <si><t>role</t></si><si><t>roll_number</t></si><si><t>name</t></si>
+  <si><t>phone</t></si><si><t>guardian</t></si><si><t>standard_fee</t></si>
+  <si><t>batch</t></si><si><t>fee_start_month</t></si><si><t>fee_due_day</t></si>
+  <si><t>student</t></si><si><t>Shiva Koti</t></si>
+</sst>'''
+        sheet1 = f'''<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="{ns}"><sheetData>
+  <row r="1">
+    <c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>
+    <c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c><c r="F1" t="s"><v>5</v></c>
+    <c r="G1" t="s"><v>6</v></c><c r="H1" t="s"><v>7</v></c><c r="I1" t="s"><v>8</v></c>
+  </row>
+  <row r="2">
+    <c r="A2" t="s"><v>9</v></c>
+    <c r="B2"><v>1.0</v></c>
+    <c r="C2" t="s"><v>10</v></c>
+    <c r="D2"><v>9.18978741403E11</v></c>
+    <c r="E2" t="inlineStr"><is><t>Naveen</t></is></c>
+    <c r="F2"><v>1500.0</v></c>
+    <c r="G2" t="inlineStr"><is><t>Morning Batch</t></is></c>
+    <c r="H2"><v>46357</v></c>
+    <c r="I2"><v>5.0</v></c>
+  </row>
+</sheetData></worksheet>'''
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('xl/sharedStrings.xml', shared_strings)
+            zf.writestr('xl/worksheets/sheet1.xml', sheet1)
+        upload = SimpleUploadedFile('gsheets.xlsx', buf.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        res = self.client.post(reverse('student_import', kwargs={'slug': self.inst.slug}), {'csv_file': upload})
+        self.assertEqual(res.status_code, 302)
+        imported = Person.objects.get(institute=self.inst, name='Shiva Koti')
+        self.assertEqual(imported.code, '1')
+        self.assertEqual(imported.phone, '918978741403')
+        self.assertEqual(imported.billing_schedule.due_day, 5)
+        self.assertEqual(imported.billing_schedule.starts_on.strftime('%Y-%m'), '2026-12')

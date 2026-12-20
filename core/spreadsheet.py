@@ -3,6 +3,7 @@ import csv
 import io
 import zipfile
 import xml.etree.ElementTree as ET
+from decimal import Decimal, InvalidOperation
 from xml.sax.saxutils import escape
 from django.core.exceptions import ValidationError
 
@@ -20,6 +21,22 @@ def _col_ref_to_index(cell_ref: str) -> int:
         else:
             break
     return max(0, col - 1)
+
+
+def _normalize_xlsx_numeric(raw_v: str) -> str:
+    """Strip Excel/Google Sheets float artifacts like '1.0', '5.0', or scientific notation on integers."""
+    text = (raw_v or '').strip()
+    if not text:
+        return ''
+    try:
+        dec = Decimal(text)
+        if not dec.is_finite():
+            return text
+        if dec == dec.to_integral_value():
+            return f'{dec.quantize(Decimal(1)):f}'
+        return format(dec.normalize(), 'f')
+    except (InvalidOperation, ArithmeticError):
+        return text
 
 
 def _read_xlsx_rows(raw: bytes):
@@ -69,8 +86,10 @@ def _read_xlsx_rows(raw: bytes):
                                 val = shared_strings[int(raw_v)]
                             except (ValueError, IndexError):
                                 val = raw_v
-                        else:
+                        elif c_type in ('str', 'b', 'e'):
                             val = raw_v
+                        else:
+                            val = _normalize_xlsx_numeric(raw_v)
                 cells[col_idx] = val.strip()
             if max_col >= 0 and any(cells.values()):
                 parsed_rows.append([cells.get(i, '') for i in range(max_col + 1)])

@@ -924,24 +924,31 @@ def import_students_csv(tenant, user, uploaded_file, *, target_batch=None, defau
         row_start_month = default_fee_start_month
         start_month_raw = norm_row.get('fee_start_month') or norm_row.get('start_month') or norm_row.get('billing_start') or ''
         if start_month_raw and kind == 'student':
-            m_match = re.fullmatch(r'(\d{4})-(\d{2})(?:-\d{2})?', start_month_raw)
-            if not m_match:
-                skipped.append(f'Row {idx} ({name}): invalid fee_start_month "{start_month_raw}" (use YYYY-MM).')
-                continue
-            sm_year, sm_month = int(m_match.group(1)), int(m_match.group(2))
-            if not (2000 <= sm_year <= 2100 and 1 <= sm_month <= 12):
-                skipped.append(f'Row {idx} ({name}): invalid fee_start_month "{start_month_raw}".')
-                continue
-            row_start_month = timezone.localdate().replace(year=sm_year, month=sm_month, day=1)
+            if start_month_raw.isdigit() and 36526 <= int(start_month_raw) <= 73050:
+                serial_dt = date(1899, 12, 30) + timedelta(days=int(start_month_raw))
+                row_start_month = timezone.localdate().replace(year=serial_dt.year, month=serial_dt.month, day=1)
+            else:
+                m_match = re.fullmatch(r'(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?', start_month_raw)
+                if not m_match:
+                    skipped.append(f'Row {idx} ({name}): invalid fee_start_month "{start_month_raw}" (use YYYY-MM).')
+                    continue
+                sm_year, sm_month = int(m_match.group(1)), int(m_match.group(2))
+                if not (2000 <= sm_year <= 2100 and 1 <= sm_month <= 12):
+                    skipped.append(f'Row {idx} ({name}): invalid fee_start_month "{start_month_raw}".')
+                    continue
+                row_start_month = timezone.localdate().replace(year=sm_year, month=sm_month, day=1)
         row_due_day = default_fee_due_day
         due_day_raw = norm_row.get('fee_due_day') or norm_row.get('due_day') or norm_row.get('due_date') or ''
         if due_day_raw and kind == 'student':
             try:
-                parsed_day = int(due_day_raw)
+                day_dec = Decimal(due_day_raw)
+                if not day_dec.is_finite() or day_dec != day_dec.to_integral_value():
+                    raise ValueError
+                parsed_day = int(day_dec)
                 if not (1 <= parsed_day <= 28):
                     raise ValueError
                 row_due_day = parsed_day
-            except ValueError:
+            except (InvalidOperation, ValueError):
                 skipped.append(f'Row {idx} ({name}): invalid fee_due_day "{due_day_raw}" (use 1–28).')
                 continue
         person = Person(

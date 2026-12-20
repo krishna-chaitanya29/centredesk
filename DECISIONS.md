@@ -170,6 +170,10 @@ Fixed a critical iPhone standalone PWA bug where `apple-mobile-web-app-status-ba
 ## ADR-023 — Live Razorpay key support & Webhook setup guidance (accepted 2026-12-20)
 Enabled live Razorpay (`rzp_live_...`) keys alongside test keys (`rzp_test_...`) in `GatewaySetupForm`, `gateway_ready()`, and `gateway_settings()` (fixing the checkbox bug that previously forced `test_mode=True` when unchecked and auto-syncing `test_mode` from `rzp_live_` vs `rzp_test_`). Preserved existing encrypted secrets when editing if secret fields are left blank, counted `gateway_live` in Fees `online_collected`, and surfaced the exact Razorpay `payment_link.paid` Active Event + one-click Copy Webhook URL in `gateway_settings.html` and `platform_gateway.html`.
 
+## ADR-024 — Google Sheets / Excel `.xlsx` numeric float & date normalization (accepted 2026-12-20)
+Google Sheets and Excel serialize numeric `.xlsx` cells as floats or scientific notation (`"1.0"`, `"5.0"`, `"9.18978741403E11"`) and dates as 5-digit serial integers (`46357` -> `2026-12`). Added `_normalize_xlsx_numeric` in `core/spreadsheet.py` to strip `.0` / expand integral scientific notation on numeric XML cells, and added Excel serial date + `Decimal`-based whole-number `fee_due_day` parsing in `import_students_csv()`.
+
+
 
 
 
