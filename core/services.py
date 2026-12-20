@@ -841,7 +841,7 @@ def provision_institute_for_owner(*, institute_name, owner_username, owner_email
         raise ValidationError('Invalid subscription status.')
     if days < 1:
         raise ValidationError('Validity days must be at least 1.')
-    user = User.objects.filter(username=owner_username).first()
+    user = User.objects.filter(username__iexact=owner_username).first()
     if user:
         if not add_branch:
             raise ValidationError('This username already exists. Enable "Add branch to existing owner" to attach another institute.')

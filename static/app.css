@@ -3884,6 +3884,8 @@ details[open] > :not(summary) { animation: cdFadeSlideUp var(--dur-fast) var(--e
 .standalone-account-panel, .topbar-more-panel {
   border-radius: 14px !important;
   padding: 8px !important;
+  max-height: calc(100vh - 76px);
+  overflow-y: auto;
   box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.28), 0 0 0 1px var(--border-strong) !important;
 }
 .menu-user-header {

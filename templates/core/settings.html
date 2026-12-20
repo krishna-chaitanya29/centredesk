@@ -38,14 +38,18 @@
         <strong>Academic years &amp; rollover</strong>
         <small class="muted">Create sessions (e.g. 2026–27) and promote batches</small>
       </a>
+      {% if membership.role == 'owner' %}
       <a class="compact-record" href="{% url 'gateway_settings' tenant.slug %}">
         <strong>Payment gateway &amp; UPI</strong>
         <small class="muted">Configure Razorpay, Cashfree, PhonePe, or Direct UPI QR</small>
       </a>
+      {% endif %}
+      {% if 'team' in permissions %}
       <a class="compact-record" href="{% url 'team' tenant.slug %}">
         <strong>Team &amp; access</strong>
         <small class="muted">Manage manager, teacher, and accountant logins</small>
       </a>
+      {% endif %}
     </div>
   </aside>
 </div>

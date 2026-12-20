@@ -740,6 +740,8 @@ def gateway_settings(request):
         'portal_url': portal_url, 'webhook_url': webhook_url, 'webhook_preview_url': webhook_preview_url,
         'encryption_ready': bool(os.environ.get('GATEWAY_ENCRYPTION_KEY')),
         'gateway_ready': is_connection_ready(connection),
+        'back_url': reverse('fees', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to fees',
     })
 
 
@@ -836,7 +838,12 @@ def office_upi_qr(request, pk):
 @tenant_view('finance')
 def payment_share(request):
     url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
-    return render(request, 'core/payment_share.html', {'title': 'Share payment link', 'portal_url': url})
+    return render(request, 'core/payment_share.html', {
+        'title': 'Share payment link',
+        'portal_url': url,
+        'back_url': reverse('fees', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to fees',
+    })
 
 
 @tenant_view('finance')

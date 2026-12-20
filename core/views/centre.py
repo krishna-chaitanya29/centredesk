@@ -993,6 +993,8 @@ def academic_years(request):
         'year_form': year_form,
         'rollover_form': rollover_form,
         'years': years,
+        'back_url': reverse('institute_settings', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to settings',
     })
 
 

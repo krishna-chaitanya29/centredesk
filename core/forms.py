@@ -36,6 +36,17 @@ class InstituteForm(forms.Form):
     contact_phone = forms.RegexField(PHONE_REGEX, max_length=24, label='Phone / WhatsApp number', error_messages={'invalid': PHONE_ERROR}, widget=forms.TextInput(attrs={'type': 'tel', 'inputmode': 'tel'}))
     address = forms.CharField(max_length=300, label='Institute or coaching centre address', widget=forms.Textarea(attrs={'rows': 2}))
 
+def _validate_unique_ci_username(username, *, context_label='login'):
+    uname = (username or '').strip()
+    if uname and User.objects.filter(username__iexact=uname).exists():
+        base = re.sub(r'[^A-Za-z0-9_.-]+', '', uname)[:12] or 'user'
+        suffix = 2
+        while User.objects.filter(username__iexact=f'{base}{suffix}').exists() and suffix < 20:
+            suffix += 1
+        raise forms.ValidationError(f'Username "{uname}" is already taken for a {context_label}. Try "{base}{suffix}" or another unique username.')
+    return uname
+
+
 class SignupForm(UserCreationForm):
     institute_name = forms.CharField(max_length=120, label='Institute or coaching centre name')
     institute_type = forms.ChoiceField(choices=Institute.INSTITUTE_TYPES, initial='coaching', required=False, label='Institute type')
@@ -53,6 +64,8 @@ class SignupForm(UserCreationForm):
         self.fields['institute_name'].widget.attrs['placeholder'] = 'e.g. BrightPath Academy'
         self.fields['contact_phone'].widget.attrs['placeholder'] = '+91 98765 43210'
         self.fields['address'].widget.attrs['placeholder'] = 'Street, area, city, state'
+    def clean_username(self):
+        return _validate_unique_ci_username(self.cleaned_data.get('username'), context_label='CentreDesk account')
 
 class TenantForm(forms.ModelForm):
     def __init__(self, *args, tenant, **kwargs):
@@ -525,6 +538,8 @@ class MemberForm(UserCreationForm):
             self.fields['existing_person'].queryset = Person.objects.filter(
                 institute=tenant, kind__in=('teacher', 'staff'), active=True
             ).order_by('kind', 'name')
+    def clean_username(self):
+        return _validate_unique_ci_username(self.cleaned_data.get('username'), context_label='staff login')
 
 class PlanForm(forms.Form):
     plan = forms.ChoiceField(choices=Subscription.PLANS)

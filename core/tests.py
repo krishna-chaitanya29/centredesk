@@ -3614,3 +3614,77 @@ class RegressionFixesAndSubscriptionBoundaryTests(TestCase):
         self.assertContains(plat_detail, f'Paid {paid_monthly.number}')
         plat_list = self.client.get(reverse('platform'))
         self.assertContains(plat_list, 'Over limit (1)')
+
+    def test_case_insensitive_username_conflict_navigation_permissions_and_route_audit(self):
+        from .services import provision_institute_for_owner
+
+        # 1. SignupForm rejects case-variant of existing username and suggests alternative
+        self.client.logout()
+        conflict = self.client.post(reverse('signup'), {
+            'username': 'FIX_OWNER',
+            'email': 'new@example.com',
+            'admin_name': 'New Owner',
+            'contact_phone': '+91 9876543211',
+            'institute_name': 'Another Academy',
+            'address': '123 Main Rd',
+            'password1': 'StrongPass123!',
+            'password2': 'StrongPass123!',
+        })
+        self.assertEqual(conflict.status_code, 200)
+        self.assertContains(conflict, 'already taken')
+
+        # 2. MemberForm rejects case-variant of existing username
+        self.client.force_login(self.owner)
+        team_url = reverse('team', kwargs={'slug': self.inst.slug})
+        member_conflict = self.client.post(team_url, {
+            'action': 'create_single',
+            'username': 'Fix_Owner',
+            'email': 'staff@example.com',
+            'role': 'teacher',
+            'full_name': 'Test Teacher',
+            'password1': 'StrongPass123!',
+            'password2': 'StrongPass123!',
+        })
+        self.assertEqual(member_conflict.status_code, 200)
+        self.assertContains(member_conflict, 'already taken')
+
+        # 3. provision_institute_for_owner handles case-insensitive branch attachment & blocks conflict without add_branch
+        with self.assertRaises(ValidationError):
+            provision_institute_for_owner(institute_name='Branch Two', owner_username='Fix_Owner', password='StrongPass123!', add_branch=False)
+        branch2, attached_user = provision_institute_for_owner(institute_name='Branch Two', owner_username='Fix_Owner', add_branch=True)
+        self.assertEqual(attached_user.pk, self.owner.pk)
+        self.assertTrue(Membership.objects.filter(institute=branch2, user=self.owner, role='owner').exists())
+
+        # 4. Manager cannot see owner-only Gateway link in /settings/; owner sees it cleanly
+        mgr = User.objects.create_user('mgr_nav', 'mgr@example.com', 'MgrPass123!')
+        Membership.objects.create(institute=self.inst, user=mgr, role='manager')
+        self.client.force_login(mgr)
+        mgr_settings = self.client.get(reverse('institute_settings', kwargs={'slug': self.inst.slug}))
+        self.assertEqual(mgr_settings.status_code, 200)
+        self.assertNotContains(mgr_settings, reverse('gateway_settings', kwargs={'slug': self.inst.slug}))
+        self.assertNotContains(mgr_settings, reverse('team', kwargs={'slug': self.inst.slug}))
+
+        # 5. Subpages set logical hub back links & owner routes return HTTP 200 across all main pages
+        self.client.force_login(self.owner)
+        self.assertContains(self.client.get(reverse('attendance_history', kwargs={'slug': self.inst.slug})), f'href="{reverse("attendance", kwargs={"slug": self.inst.slug})}"')
+        self.assertContains(self.client.get(reverse('gateway_settings', kwargs={'slug': self.inst.slug})), f'href="{reverse("fees", kwargs={"slug": self.inst.slug})}"')
+        self.assertContains(self.client.get(reverse('payment_share', kwargs={'slug': self.inst.slug})), f'href="{reverse("fees", kwargs={"slug": self.inst.slug})}"')
+        self.assertContains(self.client.get(reverse('academic_years', kwargs={'slug': self.inst.slug})), f'href="{reverse("institute_settings", kwargs={"slug": self.inst.slug})}"')
+
+        # 6. Expired banner gives owner a direct link to renew on Subscription
+        self.sub.valid_until = self.today - timedelta(days=1)
+        self.sub.save(update_fields=['valid_until'])
+        expired_home = self.client.get(reverse('centre_home', kwargs={'slug': self.inst.slug}))
+        self.assertContains(expired_home, 'renew or pay online')
+        self.assertContains(expired_home, reverse('subscription', kwargs={'slug': self.inst.slug}))
+
+        # 7. Full owner navigation crawl returns HTTP 200 with Overview/Batches/Team/WhatsApp in hamburger menu
+        for route_name in (
+            'centre_home', 'dashboard', 'attendance', 'attendance_history', 'fees',
+            'fees_collect', 'fees_due', 'fees_batches', 'fees_ledger', 'fees_approvals',
+            'fees_controls', 'gateway_settings', 'payment_share', 'reports', 'people',
+            'batches', 'schedule', 'bulk_id_cards', 'enquiries', 'whatsapp_center',
+            'team', 'subscription', 'institute_settings', 'academic_years', 'audit',
+        ):
+            r = self.client.get(reverse(route_name, kwargs={'slug': self.inst.slug}))
+            self.assertEqual(r.status_code, 200, f'Expected 200 for {route_name}, got {r.status_code}')

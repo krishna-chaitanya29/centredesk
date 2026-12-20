@@ -341,5 +341,7 @@ def attendance_history(request):
         'student_detail': student_detail,
         'staff_detail': staff_detail,
         'period': period,
+        'back_url': reverse('attendance', kwargs={'slug': request.tenant.slug}),
+        'back_label': 'Back to attendance',
     })
 
