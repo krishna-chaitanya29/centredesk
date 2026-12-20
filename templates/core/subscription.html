@@ -19,6 +19,17 @@
     <dl class="details">
       <div><dt>Plan</dt><dd>{{ sub.get_plan_display }}</dd></div>
       <div><dt>Student limit</dt><dd>{{ sub.student_limit }} active students</dd></div>
+      {% if has_custom_pricing %}
+      <div>
+        <dt>Your plan price</dt>
+        <dd>
+          <strong>{% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/year{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/month{% endif %}</strong>
+          <span class="fee-chip info">Custom rate</span>
+        </dd>
+      </div>
+      {% else %}
+      <div><dt>Plan price</dt><dd><strong>₹{{ effective_annual_price }}/year</strong> <span class="muted">(₹{{ effective_monthly_price }}/month)</span></dd></div>
+      {% endif %}
       {% if sub.offered_note %}<div><dt>Offered terms</dt><dd>{{ sub.offered_note }}</dd></div>{% endif %}
       <div><dt>Access through</dt><dd>{{ sub.valid_until|date:'d M Y' }}</dd></div>
       <div><dt>Billing</dt><dd>{% if sub.status == 'trial' %}Free trial active{% elif sub.status == 'paused' %}Paused (read-only){% else %}CentreDesk subscription{% endif %}</dd></div>
@@ -31,33 +42,95 @@
 
   <section class="panel" id="self-serve-checkout">
     <h2>Online subscription checkout</h2>
+    {% if has_custom_pricing %}
+      <div class="notice spaced" style="margin-bottom:12px;">
+        <strong>Your CentreDesk subscription payment ({{ sub.get_plan_display }}):</strong>
+        <span>
+          {% if sub.custom_annual_price_inr %}<strong>₹{{ sub.custom_annual_price_inr }}/year</strong>{% endif %}
+          {% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}
+          {% if sub.custom_monthly_price_inr %}<strong>₹{{ sub.custom_monthly_price_inr }}/month</strong>{% endif %}
+        </span>
+        {% if sub.offered_note %}<div class="muted" style="margin-top:4px;">{{ sub.offered_note }}</div>{% endif %}
+      </div>
+    {% endif %}
     {% if active_gateway %}
       <p class="muted">Pay securely online via <strong>{{ active_gateway.get_provider_display }}</strong>{% if active_gateway.test_mode %} <span class="fee-chip warning">Test mode</span>{% endif %}. Your plan activates automatically once payment is verified.</p>
-      <form method="post" class="stack-form spaced">
+      <form method="post" class="stack-form spaced" id="sub-checkout-form">
         {% csrf_token %}
         <input type="hidden" name="action" value="online_checkout">
-        <div class="field">
-          <label for="sub-online-plan">Select plan</label>
-          <select id="sub-online-plan" name="plan">
-            {% for key, plan in plans.items %}
-              {% if plan.is_active %}
-              <option value="{{ key }}" {% if sub.plan == key %}selected{% endif %}>{{ plan.label }} — ₹{{ plan.annual_inr }}/yr (₹{{ plan.price_inr }}/mo)</option>
+        {% if has_custom_pricing %}
+          <input type="hidden" name="plan" value="{{ sub.plan }}">
+          <div class="wa-target-box">
+            <div><strong>Assigned plan:</strong> {{ sub.get_plan_display }} · Up to {{ sub.student_limit }} students</div>
+            <div><strong>Amount due:</strong> <span id="sub-custom-amount-display">₹{% if default_cycle == 'monthly' %}{{ effective_monthly_price }}/month{% else %}{{ effective_annual_price }}/year{% endif %}</span></div>
+          </div>
+          {% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr or sub.custom_monthly_price_inr and not sub.custom_annual_price_inr %}
+          <div class="field">
+            <label for="sub-online-cycle">Billing cycle</label>
+            <select id="sub-online-cycle" name="billing_cycle">
+              {% if sub.custom_annual_price_inr %}
+                <option value="annual" data-amount="{{ effective_annual_price }}" {% if default_cycle == 'annual' %}selected{% endif %}>Annual — ₹{{ effective_annual_price }}/yr</option>
+              {% elif sub.custom_monthly_price_inr %}
+                <option value="annual" data-amount="{{ effective_annual_price }}">Annual (10 mo rate) — ₹{{ effective_annual_price }}/yr</option>
               {% endif %}
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field">
-          <label for="sub-online-cycle">Billing cycle</label>
-          <select id="sub-online-cycle" name="billing_cycle">
-            <option value="annual" selected>Annual (best value · 2 months free)</option>
-            <option value="monthly">Monthly</option>
-          </select>
-        </div>
-        <button class="button full" type="submit">Pay online &amp; activate →</button>
+              {% if sub.custom_monthly_price_inr %}
+                <option value="monthly" data-amount="{{ effective_monthly_price }}" {% if default_cycle == 'monthly' %}selected{% endif %}>Monthly — ₹{{ effective_monthly_price }}/mo</option>
+              {% endif %}
+            </select>
+          </div>
+          {% else %}
+            <input type="hidden" name="billing_cycle" value="annual">
+          {% endif %}
+          <button class="button full" type="submit" id="sub-pay-btn">Pay ₹{% if default_cycle == 'monthly' %}{{ effective_monthly_price }}{% else %}{{ effective_annual_price }}{% endif %} online &amp; activate →</button>
+        {% else %}
+          <div class="field">
+            <label for="sub-online-plan">Select plan</label>
+            <select id="sub-online-plan" name="plan">
+              {% for key, plan in plans.items %}
+                {% if plan.is_active %}
+                <option value="{{ key }}" data-annual="{{ plan.annual_inr }}" data-monthly="{{ plan.price_inr }}" {% if sub.plan == key %}selected{% endif %}>{{ plan.label }} — ₹{{ plan.annual_inr }}/yr (₹{{ plan.price_inr }}/mo)</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="sub-online-cycle">Billing cycle</label>
+            <select id="sub-online-cycle" name="billing_cycle">
+              <option value="annual" selected>Annual (best value · 2 months free)</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <button class="button full" type="submit" id="sub-pay-btn">Pay ₹{{ effective_annual_price }} online &amp; activate →</button>
+        {% endif %}
       </form>
+      <script>
+      (function () {
+        var planEl = document.getElementById('sub-online-plan');
+        var cycleEl = document.getElementById('sub-online-cycle');
+        var btn = document.getElementById('sub-pay-btn');
+        var amtDisp = document.getElementById('sub-custom-amount-display');
+        if (!btn) return;
+        function syncAmount() {
+          var cycle = cycleEl ? cycleEl.value : 'annual';
+          var amount = '';
+          if (cycleEl && cycleEl.selectedOptions && cycleEl.selectedOptions[0] && cycleEl.selectedOptions[0].dataset.amount) {
+            amount = cycleEl.selectedOptions[0].dataset.amount;
+          } else if (planEl && planEl.selectedOptions && planEl.selectedOptions[0]) {
+            amount = cycle === 'monthly' ? planEl.selectedOptions[0].dataset.monthly : planEl.selectedOptions[0].dataset.annual;
+          }
+          if (amount) {
+            btn.textContent = 'Pay ₹' + amount + ' online & activate →';
+            if (amtDisp) amtDisp.textContent = '₹' + amount + (cycle === 'monthly' ? '/month' : '/year');
+          }
+        }
+        if (planEl) planEl.addEventListener('change', syncAmount);
+        if (cycleEl) cycleEl.addEventListener('change', syncAmount);
+        syncAmount();
+      })();
+      </script>
     {% else %}
       <div class="notice spaced">
-        <strong>Online checkout is being configured.</strong> For immediate activation or a negotiated annual plan based on your student strength, contact our team directly:
+        <strong>Online checkout is being configured.</strong> For immediate activation{% if has_custom_pricing %} of your ₹{% if sub.custom_annual_price_inr %}{{ sub.custom_annual_price_inr }}/year{% else %}{{ sub.custom_monthly_price_inr }}/month{% endif %} plan{% else %} or a negotiated annual plan based on your student strength{% endif %}, contact our team directly:
       </div>
       <div class="wa-target-box spaced">
         <div><strong>Email:</strong> <a href="mailto:{{ support_email }}">{{ support_email }}</a></div>
@@ -96,7 +169,7 @@
           <td><span class="fee-chip info">{{ o.get_plan_display }}</span></td>
           <td><span class="fee-chip neutral">{{ o.get_billing_cycle_display }}</span></td>
           <td><strong>₹{{ o.amount_inr }}</strong></td>
-          <td><code>{{ o.utr_reference }}</code></td>
+          <td><code>{{ o.utr_reference|default:o.provider_order_id|default:'Online' }}</code></td>
           <td><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
           <td>{{ o.created_at|date:'d M Y' }}</td>
         </tr>
@@ -116,7 +189,7 @@
         <span class="fee-chip neutral">{{ o.get_billing_cycle_display }}</span>
         <span class="fee-chip success">₹{{ o.amount_inr }}</span>
       </div>
-      <small class="muted">UTR: <code>{{ o.utr_reference }}</code></small>
+      <small class="muted">Reference: <code>{{ o.utr_reference|default:o.provider_order_id|default:'Online' }}</code></small>
     </article>
     {% endfor %}
   </div>

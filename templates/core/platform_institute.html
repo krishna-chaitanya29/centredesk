@@ -29,6 +29,11 @@
     <div class="fee-chip-row" style="margin:10px 0;">
       <span class="fee-chip {% if sub.writable %}success{% elif sub.status == 'paused' %}warning{% else %}danger{% endif %}">{{ sub.get_status_display }}</span>
       <span class="fee-chip info">Valid through {{ sub.valid_until|date:'d M Y' }}</span>
+      {% if sub.has_custom_pricing %}
+        <span class="fee-chip tone-period">Client price: {% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}</span>
+      {% else %}
+        <span class="fee-chip tone-muted">Standard rate: ₹{{ sub.effective_annual_price }}/yr</span>
+      {% endif %}
     </div>
     {% if sub.status == 'paused' and sub.pause_reason %}
       <div class="notice warning" style="margin:10px 0;"><strong>Paused reason:</strong> {{ sub.pause_reason }}</div>
@@ -73,7 +78,7 @@
       <div><dt>Attendance marks</dt><dd>{{ counts.attendance }}</dd></div>
       <div><dt>Invoices &amp; payments</dt><dd>{{ counts.invoices }} invoices · {{ counts.payments_confirmed }} confirmed · {{ counts.payments_pending }} pending admin</dd></div>
       <div><dt>Online gateway attempts</dt><dd>{{ counts.online_attempts }}</dd></div>
-      <div><dt>Razorpay test gateway</dt><dd>{% if gateway and gateway.enabled %}Enabled ({{ gateway.key_id }}){% else %}Not enabled{% endif %}</dd></div>
+      <div><dt>Online fee gateway</dt><dd>{% if gateway and gateway.enabled %}Enabled ({{ gateway.get_provider_display }} · {{ gateway.key_id|default:'Configured' }}){% else %}Not enabled{% endif %}</dd></div>
       <div><dt>Admin payment confirmation</dt><dd>{% if inst.require_admin_payment_confirmation %}Required for staff{% else %}Direct receipts{% endif %}</dd></div>
       <div><dt>WhatsApp manual links</dt><dd>{% if whatsapp and whatsapp.enabled %}Enabled ({{ whatsapp.phone }}) · {{ counts.whatsapp_opt_in }} opt-ins{% else %}Disabled · {{ counts.whatsapp_opt_in }} opt-ins{% endif %}</dd></div>
       <div><dt>Audit events</dt><dd>{{ counts.audit_events }}</dd></div>

@@ -773,7 +773,7 @@ def cancel_online_attempt(tenant, user, token):
     return None
 
 @transaction.atomic
-def provision_institute_for_owner(*, institute_name, owner_username, owner_email='', password='', code_prefix='CD', plan='starter', days=30, status='active', add_branch=False, custom_student_limit=None, offered_note=''):
+def provision_institute_for_owner(*, institute_name, owner_username, owner_email='', password='', code_prefix='CD', plan='starter', days=30, status='active', add_branch=False, custom_student_limit=None, custom_monthly_price_inr=None, custom_annual_price_inr=None, offered_note=''):
     User = get_user_model()
     institute_name = institute_name.strip()
     owner_username = owner_username.strip()
@@ -801,7 +801,7 @@ def provision_institute_for_owner(*, institute_name, owner_username, owner_email
     slug = f'{slugify(institute_name)[:40] or "institute"}-{uuid.uuid4().hex[:8]}'
     tenant = Institute.objects.create(name=institute_name, slug=slug, person_code_prefix=prefix)
     Membership.objects.create(user=user, institute=tenant, role='owner')
-    Subscription.objects.create(institute=tenant, plan=plan, status=status, valid_until=timezone.localdate() + timedelta(days=days), custom_student_limit=custom_student_limit or None, offered_note=(offered_note or '').strip(), sandbox=False)
+    Subscription.objects.create(institute=tenant, plan=plan, status=status, valid_until=timezone.localdate() + timedelta(days=days), custom_student_limit=custom_student_limit or None, custom_monthly_price_inr=custom_monthly_price_inr or None, custom_annual_price_inr=custom_annual_price_inr or None, offered_note=(offered_note or '').strip(), sandbox=False)
     audit(tenant, user, 'institute provisioned by operator', tenant)
     return tenant, user
 

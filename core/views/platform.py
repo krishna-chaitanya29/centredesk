@@ -224,6 +224,8 @@ def platform(request):
                     days=cd['days'],
                     add_branch=cd['add_branch'],
                     custom_student_limit=cd.get('custom_student_limit'),
+                    custom_monthly_price_inr=cd.get('custom_monthly_price_inr'),
+                    custom_annual_price_inr=cd.get('custom_annual_price_inr'),
                     offered_note=cd.get('offered_note') or '',
                 )
                 messages.success(request, f'Provisioned {tenant.name} (/i/{tenant.slug}/) for {owner_user.username}. Share the new password through a secure channel.')
@@ -302,6 +304,8 @@ def platform_provision(request):
                 days=cd['days'],
                 add_branch=cd['add_branch'],
                 custom_student_limit=cd.get('custom_student_limit'),
+                custom_monthly_price_inr=cd.get('custom_monthly_price_inr'),
+                custom_annual_price_inr=cd.get('custom_annual_price_inr'),
                 offered_note=cd.get('offered_note') or '',
             )
             messages.success(request, f'Provisioned {tenant.name} (/i/{tenant.slug}/) for {owner_user.username}. Share the new password through a secure channel.')

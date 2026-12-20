@@ -179,6 +179,9 @@ In `import_students_csv()`, when a spreadsheet row specifies a `batch` name that
 ## ADR-026 — Production payment status banners & live vs test checkout copy (accepted 2026-12-20)
 Updated `public_fee_profile.html`, `online_status.html`, `core/views/public.py`, and `core/views/fees.py` so `TEST MODE` / `test payment` / `test checkout` wording only appears when `connection.test_mode` is `True`; live connections display production wording (`View pending online payment`, `Pay securely via Razorpay`, `Online payment confirmed and recorded`). Added a clear `Saved & running` status summary banner with `Key ID`, `Key secret: Saved`, and `Webhook secret: Saved` indicators on `gateway_settings.html`, and disabled `SANDBOX_ENABLED=0` in production `.env`.
 
+## ADR-027 — Per-client custom subscription pricing from Superadmin to Client Checkout (accepted 2026-12-20)
+Added optional `custom_annual_price_inr` and `custom_monthly_price_inr` fields (`0037_subscription_custom_annual_price_inr_and_more`) to `Subscription` along with `has_custom_pricing`, `effective_annual_price()`, and `effective_monthly_price()`. Superadmins can set per-client negotiated prices during provisioning (`/platform/provision/`) or anytime on `/platform/institute/<pk>/`. On `/i/<slug>/subscription/` (`core/views/centre.py` & `templates/core/subscription.html`), clients immediately see their negotiated price under **Your current plan** and in **Online subscription checkout** (`Pay ₹<amount> online & activate →`), and server-side `online_checkout` (and `subscription_upi_qr`) enforces the client's custom price when creating `SubscriptionOrder` links via `PlatformGatewayConfig`. Also updated the stale `Razorpay test gateway` label on `platform_institute.html` to `Online fee gateway`.
+
 
 
 

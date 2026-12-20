@@ -3129,3 +3129,106 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
         self.assertEqual(imp3.status_code, 302)
         night_batch = Batch.objects.get(institute=self.inst, name='Night Foundation Batch')
         self.assertContains(self.client.get(reverse('batches', kwargs={'slug': self.inst.slug})), 'Night Foundation Batch')
+
+
+class CustomClientSubscriptionPricingTests(TestCase):
+    def setUp(self):
+        self.superadmin = User.objects.create_superuser('super_custom_price', 'super@example.com', 'SuperPass123!')
+        self.owner = User.objects.create_user('owner_custom_price', 'owner@example.com', 'OwnerPass123!')
+        self.inst = Institute.objects.create(name='Apex Scholars', slug='apex-scholars', person_code_prefix='AP')
+        Membership.objects.create(user=self.owner, institute=self.inst, role='owner')
+        self.sub = Subscription.objects.create(
+            institute=self.inst,
+            plan='growth',
+            status='trial',
+            valid_until=timezone.localdate() + timedelta(days=14),
+        )
+
+    def test_superadmin_sets_custom_price_and_client_sees_and_pays_custom_amount(self):
+        from unittest.mock import patch
+        from .models import PlatformGatewayConfig, SubscriptionOrder
+        from .online_gateway import encrypt_secret
+
+        # 1. Superadmin sets custom annual rate for Apex Scholars
+        self.client.force_login(self.superadmin)
+        detail_url = reverse('platform_institute_detail', kwargs={'pk': self.inst.pk})
+        res = self.client.post(detail_url, {
+            'action': 'save_subscription',
+            'plan': 'growth',
+            'status': 'trial',
+            'valid_until': (timezone.localdate() + timedelta(days=14)).isoformat(),
+            'custom_student_limit': 150,
+            'custom_annual_price_inr': 6000,
+            'custom_monthly_price_inr': '',
+            'offered_note': 'Negotiated yearly deal (150 students)',
+        })
+        self.assertEqual(res.status_code, 302)
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.custom_annual_price_inr, 6000)
+        self.assertIsNone(self.sub.custom_monthly_price_inr)
+        self.assertEqual(self.sub.effective_annual_price(), 6000)
+        self.assertTrue(self.sub.has_custom_pricing)
+        self.assertContains(self.client.get(detail_url), 'Client price: ₹6000/yr')
+
+        # 2. Client subscription page clearly displays their custom price even before gateway setup
+        self.client.force_login(self.owner)
+        sub_url = reverse('subscription', kwargs={'slug': self.inst.slug})
+        page_no_gw = self.client.get(sub_url)
+        self.assertContains(page_no_gw, '₹6000/year')
+        self.assertContains(page_no_gw, 'Custom rate')
+        self.assertContains(page_no_gw, 'Negotiated yearly deal (150 students)')
+
+        # 3. With active platform gateway, client sees exact Pay button amount & creates custom-priced order
+        PlatformGatewayConfig.objects.create(
+            provider='razorpay',
+            enabled=True,
+            test_mode=False,
+            key_id='rzp_live_plat',
+            encrypted_key_secret=encrypt_secret('sec_plat'),
+            encrypted_webhook_secret=encrypt_secret('wh_plat'),
+        )
+        page_with_gw = self.client.get(sub_url)
+        self.assertContains(page_with_gw, 'Pay ₹6000 online &amp; activate')
+        with patch('core.platform_billing.create_platform_checkout_link', return_value=('plink_custom_1', 'https://rzp.io/i/custom1')) as mock_link:
+            checkout = self.client.post(sub_url, {
+                'action': 'online_checkout',
+                'plan': 'growth',
+                'billing_cycle': 'monthly',  # tampered cycle should still enforce custom annual price when monthly is blank
+            })
+        self.assertEqual(checkout.status_code, 302)
+        self.assertEqual(checkout.url, 'https://rzp.io/i/custom1')
+        order = SubscriptionOrder.objects.get(institute=self.inst, provider_order_id='plink_custom_1')
+        self.assertEqual(order.amount_inr, 6000)
+        self.assertEqual(order.billing_cycle, 'annual')
+        mock_link.assert_called_once()
+
+    def test_superadmin_provision_with_custom_prices_and_clear_fallback(self):
+        self.client.force_login(self.superadmin)
+        prov_res = self.client.post(reverse('platform_provision'), {
+            'institute_name': 'Vision Tuitions',
+            'owner_username': 'vision_owner',
+            'owner_email': 'vision@example.com',
+            'password': 'VisionPass123!',
+            'code_prefix': 'VT',
+            'plan': 'starter',
+            'custom_student_limit': 120,
+            'custom_annual_price_inr': 4500,
+            'custom_monthly_price_inr': 500,
+            'offered_note': 'Year 1 launch rate',
+            'days': 365,
+        })
+        self.assertEqual(prov_res.status_code, 302)
+        vis_inst = Institute.objects.get(name='Vision Tuitions')
+        vis_sub = vis_inst.subscription
+        self.assertEqual(vis_sub.custom_annual_price_inr, 4500)
+        self.assertEqual(vis_sub.custom_monthly_price_inr, 500)
+        self.assertEqual(vis_sub.effective_annual_price(), 4500)
+        self.assertEqual(vis_sub.effective_monthly_price(), 500)
+
+        # Clearing custom prices reverts cleanly to standard plan defaults
+        vis_sub.custom_annual_price_inr = None
+        vis_sub.custom_monthly_price_inr = None
+        vis_sub.save()
+        self.assertFalse(vis_sub.has_custom_pricing)
+        self.assertEqual(vis_sub.effective_annual_price(), Subscription.get_plan_details()['starter']['annual_inr'])
+        self.assertEqual(vis_sub.effective_monthly_price(), Subscription.get_plan_details()['starter']['price_inr'])

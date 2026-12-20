@@ -792,15 +792,26 @@ class PlatformProvisionForm(forms.Form):
     add_branch = forms.BooleanField(required=False, label='Add branch to existing owner username')
     plan = forms.ChoiceField(choices=Subscription.PLANS, initial='starter')
     custom_student_limit = forms.IntegerField(min_value=1, max_value=100000, required=False, label='Custom student limit (optional)', help_text='Leave blank to use the selected plan limit.')
-    offered_note = forms.CharField(max_length=240, required=False, label='Offered plan terms / price note', help_text='Shown on the institute’s Subscription page, e.g. ₹499/month · Founding centre.')
+    custom_annual_price_inr = forms.IntegerField(min_value=1, max_value=10000000, required=False, label='Custom annual price ₹ (optional)', help_text='Negotiated yearly price shown to this client on their Subscription page.')
+    custom_monthly_price_inr = forms.IntegerField(min_value=1, max_value=1000000, required=False, label='Custom monthly price ₹ (optional)', help_text='Optional monthly rate for this client.')
+    offered_note = forms.CharField(max_length=240, required=False, label='Offered plan terms / price note', help_text='Shown on the institute’s Subscription page, e.g. Founding centre · Annual deal.')
     days = forms.IntegerField(min_value=1, max_value=3650, initial=30, label='Validity (days)')
 
 class PlatformSubscriptionForm(forms.ModelForm):
     class Meta:
         model = Subscription
-        fields = ['plan', 'status', 'valid_until', 'custom_student_limit', 'offered_note']
+        fields = ['plan', 'status', 'valid_until', 'custom_student_limit', 'custom_annual_price_inr', 'custom_monthly_price_inr', 'offered_note']
         widgets = {'valid_until': forms.DateInput(attrs={'type': 'date'})}
-        labels = {'custom_student_limit': 'Custom student limit (optional)', 'offered_note': 'Offered plan terms / price note'}
+        labels = {
+            'custom_student_limit': 'Custom student limit (optional)',
+            'custom_annual_price_inr': 'Custom annual price ₹ (optional)',
+            'custom_monthly_price_inr': 'Custom monthly price ₹ (optional)',
+            'offered_note': 'Offered plan terms / price note',
+        }
+        help_texts = {
+            'custom_annual_price_inr': 'Shown directly as the client’s annual payment amount on their Subscription page.',
+            'custom_monthly_price_inr': 'Optional custom monthly price for this client (leave blank to use annual-only or standard price).',
+        }
 
 class PlatformPasswordResetForm(forms.Form):
     username = forms.CharField(max_length=150, label='Username')

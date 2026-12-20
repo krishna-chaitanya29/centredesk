@@ -122,6 +122,8 @@ class Subscription(models.Model):
     paused_at = models.DateTimeField(null=True, blank=True)
     pause_reason = models.CharField(max_length=240, blank=True)
     custom_student_limit = models.PositiveIntegerField(null=True, blank=True)
+    custom_monthly_price_inr = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    custom_annual_price_inr = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
     offered_note = models.CharField(max_length=240, blank=True)
     sandbox = models.BooleanField(default=True)
     @property
@@ -132,6 +134,24 @@ class Subscription(models.Model):
             return self.custom_student_limit
         details = self.get_plan_details()
         return details.get(self.plan, {}).get('students', 100)
+    @property
+    def has_custom_pricing(self):
+        return bool(self.custom_annual_price_inr or self.custom_monthly_price_inr)
+    def effective_annual_price(self, plan=None):
+        target = plan or self.plan
+        if target == self.plan:
+            if self.custom_annual_price_inr:
+                return int(self.custom_annual_price_inr)
+            if self.custom_monthly_price_inr:
+                return int(self.custom_monthly_price_inr) * 10
+        details = self.get_plan_details()
+        return int(details.get(target, details.get('starter', {})).get('annual_inr', 4990))
+    def effective_monthly_price(self, plan=None):
+        target = plan or self.plan
+        if target == self.plan and self.custom_monthly_price_inr:
+            return int(self.custom_monthly_price_inr)
+        details = self.get_plan_details()
+        return int(details.get(target, details.get('starter', {})).get('price_inr', 499))
     @classmethod
     def get_plan_details(cls):
         details = {k: dict(v, annual_inr=v['price_inr'] * 10, is_featured=(k == 'growth'), is_active=True) for k, v in cls.PLAN_DETAILS.items()}

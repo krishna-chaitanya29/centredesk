@@ -127,6 +127,7 @@
             <div class="fee-chip-row">
               <span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span>
               <span class="fee-chip tone-muted">{{ sub.get_plan_display }} · {{ sub.valid_until|date:'d M Y' }}</span>
+              {% if sub.has_custom_pricing %}<span class="fee-chip info">{% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}</span>{% endif %}
             </div>
             {% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}
           </td>
@@ -154,7 +155,7 @@
       <div class="platform-institute-head"><div><strong>{{ inst.name }}</strong><small>/i/{{ inst.slug }}/</small></div><span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span></div>
       {% if inst.admin_name or inst.contact_phone or inst.address %}<p><small>{% if inst.admin_name %}{{ inst.admin_name }}{% endif %}{% if inst.contact_phone %} · {{ inst.contact_phone }}{% endif %}{% if inst.address %} · {{ inst.address }}{% endif %}</small></p>{% endif %}
       <p><strong>{{ row.active_students }} / {{ sub.student_limit }}</strong> active students <span aria-hidden="true">·</span> {{ row.team_count }} logins</p>
-      <small>{{ sub.get_plan_display }} · through {{ sub.valid_until|date:'d M Y' }}</small>
+      <small>{{ sub.get_plan_display }} · through {{ sub.valid_until|date:'d M Y' }}{% if sub.has_custom_pricing %} · {% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} / {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}{% endif %}</small>
       {% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}
       <div class="actions"><a class="button secondary" href="{% url 'platform_institute_detail' inst.pk %}">View institute</a><details><summary>Extend plan</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="extend_sub"><input type="hidden" name="institute_id" value="{{ inst.pk }}"><label for="mobile-plan-{{ inst.pk }}">Plan</label><select id="mobile-plan-{{ inst.pk }}" name="plan">{% for code, label in plans %}<option value="{{ code }}" {% if sub.plan == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="button secondary">Extend 30 days</button></form></details></div>
     </article>

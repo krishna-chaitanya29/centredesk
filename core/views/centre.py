@@ -749,11 +749,21 @@ def subscription(request):
             messages.error(request, 'Online subscription gateway is not configured yet. Please contact the CentreDesk team.')
             return redirect('subscription', slug=request.tenant.slug)
         plan = request.POST.get('plan', sub.plan)
-        cycle = request.POST.get('billing_cycle', 'annual')
+        default_cycle = 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual'
+        cycle = request.POST.get('billing_cycle', default_cycle)
         if plan not in plans or cycle not in ('monthly', 'annual'):
             messages.error(request, 'Choose a valid plan and billing cycle.')
             return redirect('subscription', slug=request.tenant.slug)
-        amount_inr = int(plans[plan]['annual_inr'] if cycle == 'annual' else plans[plan]['price_inr'])
+        if plan == sub.plan and sub.has_custom_pricing:
+            if sub.custom_annual_price_inr and not sub.custom_monthly_price_inr:
+                cycle = 'annual'
+                amount_inr = int(sub.custom_annual_price_inr)
+            elif cycle == 'annual':
+                amount_inr = sub.effective_annual_price(plan)
+            else:
+                amount_inr = sub.effective_monthly_price(plan)
+        else:
+            amount_inr = int(plans[plan]['annual_inr'] if cycle == 'annual' else plans[plan]['price_inr'])
         order = SubscriptionOrder.objects.create(
             institute=request.tenant,
             plan=plan,
@@ -806,6 +816,10 @@ def subscription(request):
         'orders': orders,
         'plans': plans,
         'plan_prices': plan_prices,
+        'has_custom_pricing': sub.has_custom_pricing,
+        'effective_annual_price': sub.effective_annual_price(),
+        'effective_monthly_price': sub.effective_monthly_price(),
+        'default_cycle': 'monthly' if (sub.custom_monthly_price_inr and not sub.custom_annual_price_inr) else 'annual',
         'active_gateway': active_gateway,
         'support_email': site.contact_email or 'kc.koti85131@gmail.com',
         'support_phone': site.contact_phone or '+91 8309291184',
@@ -814,13 +828,13 @@ def subscription(request):
 
 @tenant_view('subscription')
 def subscription_upi_qr(request):
+    sub = request.tenant.subscription
     plans = Subscription.get_plan_details()
-    plan = request.GET.get('plan', request.tenant.subscription.plan)
+    plan = request.GET.get('plan', sub.plan)
     if plan not in plans:
         plan = 'starter'
     cycle = request.GET.get('cycle', 'monthly')
-    info = plans[plan]
-    amount = info['annual_inr'] if cycle == 'annual' else info['price_inr']
+    amount = sub.effective_annual_price(plan) if cycle == 'annual' else sub.effective_monthly_price(plan)
     from urllib.parse import quote
     site = OfficialSiteConfig.get_solo()
     upi_id = site.checkout_upi_id or os.getenv('CENTREDESK_UPI_ID', 'centredesk@icici')
