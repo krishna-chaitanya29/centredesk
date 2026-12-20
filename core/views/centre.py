@@ -880,7 +880,20 @@ def subscription(request):
                     messages.success(request, 'Sandbox plan activated for 30 days. No money charged.')
                     return redirect('subscription', slug=request.tenant.slug)
     orders = list(SubscriptionOrder.objects.filter(institute=request.tenant)[:20])
-    pending_order = next((o for o in orders if o.status in ('pending', 'pending_verification')), None)
+    latest_paid_order = next((o for o in orders if o.status == 'paid'), None)
+    pending_order = next(
+        (
+            o for o in orders
+            if o.status in ('pending', 'pending_verification')
+            and (o.status == 'pending_verification' or not latest_paid_order or o.pk > latest_paid_order.pk)
+        ),
+        None,
+    )
+    active_students = Person.objects.filter(institute=request.tenant, kind='student', active=True).count()
+    student_limit = sub.student_limit or 0
+    over_limit_count = max(0, active_students - student_limit)
+    usage_pct = min(100, round(active_students * 100 / student_limit)) if student_limit > 0 else 100
+    display_offered_note = '' if (sub.status == 'active' and (sub.offered_note or '').startswith('Auto-granted by system:')) else sub.offered_note
     site = OfficialSiteConfig.get_solo()
     effective_annual = sub.effective_annual_price()
     effective_monthly = sub.effective_monthly_price()
@@ -894,7 +907,15 @@ def subscription(request):
         'sub': sub,
         'form': form,
         'orders': orders,
+        'latest_paid_order': latest_paid_order,
         'pending_order': pending_order,
+        'active_students': active_students,
+        'over_limit_count': over_limit_count,
+        'at_limit': student_limit > 0 and active_students >= student_limit,
+        'usage_pct': usage_pct,
+        'days_remaining': sub.days_remaining,
+        'days_remaining_abs': abs(sub.days_remaining),
+        'display_offered_note': display_offered_note,
         'plans': plans,
         'plan_prices': plan_prices,
         'has_custom_pricing': sub.has_custom_pricing,

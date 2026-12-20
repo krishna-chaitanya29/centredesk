@@ -129,6 +129,10 @@ class Subscription(models.Model):
     @property
     def writable(self): return self.status in ('trial', 'active') and self.valid_until >= timezone.localdate()
     @property
+    def days_remaining(self): return (self.valid_until - timezone.localdate()).days
+    @property
+    def is_expired(self): return self.valid_until < timezone.localdate()
+    @property
     def student_limit(self):
         if self.custom_student_limit:
             return self.custom_student_limit

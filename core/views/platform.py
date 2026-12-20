@@ -262,6 +262,8 @@ def platform(request):
         active_students = sum(1 for p in people if p.kind == 'student' and p.active)
         photo_bytes = sum(p.photo_size_bytes or (len(p.photo_jpeg) if p.photo_jpeg else 0) for p in people)
         limit = inst.subscription.student_limit or 0
+        over_limit_count = max(0, active_students - limit)
+        days_left = inst.subscription.days_remaining
         rows.append({
             'institute': inst,
             'owners': owners,
@@ -270,12 +272,19 @@ def platform(request):
             'team_count': inst.membership_set.count(),
             'photo_kb': round(photo_bytes / 1024, 1),
             'usage_pct': min(100, round(active_students * 100 / limit)) if limit > 0 else 0,
+            'is_over_limit': over_limit_count > 0,
+            'over_limit_count': over_limit_count,
+            'days_remaining': days_left,
+            'days_remaining_abs': abs(days_left),
+            'is_expiring': days_left <= 7,
         })
     pending_orders_count = SubscriptionOrder.objects.filter(status='pending_verification').count()
     return render(request, 'core/platform.html', {
         'title': 'Platform operator',
         'rows': rows,
         'writable_count': sum(1 for r in rows if r['institute'].subscription.writable),
+        'over_limit_total': sum(1 for r in rows if r['is_over_limit']),
+        'expiring_total': sum(1 for r in rows if r['is_expiring']),
         'total_students': sum(r['active_students'] for r in rows),
         'total_people_all': sum(r['total_people'] for r in rows),
         'total_photo_mb': round(sum(r['photo_kb'] for r in rows) / 1024, 2),
@@ -505,12 +514,21 @@ def platform_institute_detail(request, pk):
     }
     total_rows = sum(counts[k] for k in ('total_people', 'batches_active', 'batches_inactive', 'sessions', 'attendance', 'invoices', 'payments_confirmed', 'payments_pending', 'online_attempts', 'audit_events')) + len(memberships)
     sub_orders = list(SubscriptionOrder.objects.filter(institute=inst)[:15])
+    latest_paid_order = next((o for o in sub_orders if o.status == 'paid'), None)
+    student_limit = sub.student_limit or 0
+    over_limit_count = max(0, counts['active_students'] - student_limit)
+    usage_pct = min(100, round(counts['active_students'] * 100 / student_limit)) if student_limit > 0 else 100
     return render(request, 'core/platform_institute.html', {
         'title': f'Platform · {inst.name}',
         'inst': inst,
         'sub': sub,
         'sub_form': sub_form,
         'counts': counts,
+        'over_limit_count': over_limit_count,
+        'usage_pct': usage_pct,
+        'days_remaining': sub.days_remaining,
+        'days_remaining_abs': abs(sub.days_remaining),
+        'latest_paid_order': latest_paid_order,
         'photo_count': photo_count,
         'photo_kb': round(photo_bytes / 1024, 1),
         'photo_mb': round(photo_bytes / (1024 * 1024), 2),

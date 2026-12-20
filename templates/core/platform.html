@@ -92,7 +92,9 @@
     <div class="segmented-control" role="group" aria-label="Filter institute status">
       <button type="button" class="platform-status-pill is-active" data-platform-status="all">All</button>
       <button type="button" class="platform-status-pill" data-platform-status="writable">Active / Trial</button>
-      <button type="button" class="platform-status-pill" data-platform-status="readonly">Expired</button>
+      <button type="button" class="platform-status-pill" data-platform-status="expiring">Expiring / Expired ({{ expiring_total }})</button>
+      <button type="button" class="platform-status-pill" data-platform-status="overlimit">Over limit ({{ over_limit_total }})</button>
+      <button type="button" class="platform-status-pill" data-platform-status="readonly">Read-only</button>
     </div>
   </div>
   <div class="filters spaced">
@@ -107,7 +109,7 @@
       <tbody>
         {% for row in rows %}
         {% with inst=row.institute sub=row.institute.subscription %}
-        <tr data-inst-row data-search="{{ inst.name|lower }} {{ inst.slug|lower }} {{ inst.admin_name|lower }} {{ inst.contact_phone|lower }} {{ inst.city|lower }} {{ row.owners|join:' '|lower }}" data-writable="{{ sub.writable|yesno:'writable,readonly' }}">
+        <tr data-inst-row data-search="{{ inst.name|lower }} {{ inst.slug|lower }} {{ inst.admin_name|lower }} {{ inst.contact_phone|lower }} {{ inst.city|lower }} {{ row.owners|join:' '|lower }}" data-writable="{{ sub.writable|yesno:'writable,readonly' }}" data-overlimit="{{ row.is_over_limit|yesno:'overlimit,' }}" data-expiring="{{ row.is_expiring|yesno:'expiring,' }}">
           <td>
             <strong><a href="{% url 'platform_institute_detail' inst.pk %}">{{ inst.name }}</a></strong>
             <div class="fee-chip-row">
@@ -120,13 +122,14 @@
           <td>{% for u in row.owners %}<strong>{{ u }}</strong>{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}<small>{{ row.team_count }} login(s)</small></td>
           <td>
             <strong>{{ row.active_students }} / {{ sub.student_limit }}</strong> students
+            {% if row.is_over_limit %}<span class="badge warning" style="margin-left:4px;">+{{ row.over_limit_count }} over</span>{% endif %}
             <div class="progress-track platform-mini-bar" aria-hidden="true"><div class="progress-fill" style="width:{{ row.usage_pct }}%"></div></div>
             <small>{{ row.total_people }} total · {{ row.photo_kb }} KB</small>
           </td>
           <td>
             <div class="fee-chip-row">
               <span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span>
-              <span class="fee-chip tone-muted">{{ sub.get_plan_display }} · {{ sub.valid_until|date:'d M Y' }}</span>
+              <span class="fee-chip {% if sub.is_expired %}danger{% elif row.is_expiring %}warning{% else %}tone-muted{% endif %}">{{ sub.get_plan_display }} · {% if sub.is_expired %}Expired {{ row.days_remaining_abs }}d ago{% else %}{{ sub.valid_until|date:'d M Y' }} ({{ row.days_remaining }}d){% endif %}</span>
               {% if sub.has_custom_pricing %}<span class="fee-chip info">{% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}</span>{% endif %}
             </div>
             {% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}
@@ -151,11 +154,11 @@
   </div>
   <div class="platform-institute-mobile spaced" aria-label="Institutes">
     {% for row in rows %}{% with inst=row.institute sub=row.institute.subscription %}
-    <article class="platform-institute-record" data-inst-card data-search="{{ inst.name|lower }} {{ inst.slug|lower }} {{ inst.admin_name|lower }} {{ inst.contact_phone|lower }} {{ inst.city|lower }} {{ row.owners|join:' '|lower }}" data-writable="{{ sub.writable|yesno:'writable,readonly' }}">
+    <article class="platform-institute-record" data-inst-card data-search="{{ inst.name|lower }} {{ inst.slug|lower }} {{ inst.admin_name|lower }} {{ inst.contact_phone|lower }} {{ inst.city|lower }} {{ row.owners|join:' '|lower }}" data-writable="{{ sub.writable|yesno:'writable,readonly' }}" data-overlimit="{{ row.is_over_limit|yesno:'overlimit,' }}" data-expiring="{{ row.is_expiring|yesno:'expiring,' }}">
       <div class="platform-institute-head"><div><strong>{{ inst.name }}</strong><small>/i/{{ inst.slug }}/</small></div><span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span></div>
       {% if inst.admin_name or inst.contact_phone or inst.address %}<p><small>{% if inst.admin_name %}{{ inst.admin_name }}{% endif %}{% if inst.contact_phone %} · {{ inst.contact_phone }}{% endif %}{% if inst.address %} · {{ inst.address }}{% endif %}</small></p>{% endif %}
-      <p><strong>{{ row.active_students }} / {{ sub.student_limit }}</strong> active students <span aria-hidden="true">·</span> {{ row.team_count }} logins</p>
-      <small>{{ sub.get_plan_display }} · through {{ sub.valid_until|date:'d M Y' }}{% if sub.has_custom_pricing %} · {% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} / {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}{% endif %}</small>
+      <p><strong>{{ row.active_students }} / {{ sub.student_limit }}</strong> active students{% if row.is_over_limit %} <span class="badge warning">+{{ row.over_limit_count }} over limit</span>{% endif %} <span aria-hidden="true">·</span> {{ row.team_count }} logins</p>
+      <small>{{ sub.get_plan_display }} · {% if sub.is_expired %}expired {{ row.days_remaining_abs }}d ago{% else %}expires {{ sub.valid_until|date:'d M Y' }} ({{ row.days_remaining }}d left){% endif %}{% if sub.has_custom_pricing %} · {% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} / {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}{% endif %}</small>
       {% if sub.offered_note %}<span class="badge {% if 'Auto-granted' in sub.offered_note %}success{% else %}neutral{% endif %}">{{ sub.offered_note }}</span>{% endif %}
       <div class="actions"><a class="button secondary" href="{% url 'platform_institute_detail' inst.pk %}">View institute</a><details><summary>Extend plan</summary><form method="post">{% csrf_token %}<input type="hidden" name="action" value="extend_sub"><input type="hidden" name="institute_id" value="{{ inst.pk }}"><label for="mobile-plan-{{ inst.pk }}">Plan</label><select id="mobile-plan-{{ inst.pk }}" name="plan">{% for code, label in plans %}<option value="{{ code }}" {% if sub.plan == code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="button secondary">Extend 30 days</button></form></details></div>
     </article>

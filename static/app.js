@@ -808,7 +808,10 @@ if (platSearch || platPills.length) {
     const q = (platSearch?.value || '').trim().toLowerCase();
     document.querySelectorAll('[data-inst-row], [data-inst-card]').forEach(el => {
       const matchesQ = !q || (el.dataset.search || '').includes(q);
-      const matchesS = activeStatus === 'all' || el.dataset.writable === activeStatus;
+      const matchesS = activeStatus === 'all'
+        || (activeStatus === 'overlimit' ? el.dataset.overlimit === 'overlimit'
+          : activeStatus === 'expiring' ? el.dataset.expiring === 'expiring'
+          : el.dataset.writable === activeStatus);
       el.hidden = !(matchesQ && matchesS);
     });
   };

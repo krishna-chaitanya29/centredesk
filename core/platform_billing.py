@@ -420,8 +420,17 @@ def activate_paid_subscription_order(order_id, *, provider_payment_id, event_id=
             sub.sandbox = bool(order.test_mode)
             sub.paused_at = None
             sub.pause_reason = ''
+            if (sub.offered_note or '').startswith('Auto-granted by system:'):
+                sub.offered_note = ''
             sub.valid_until = max(sub.valid_until, timezone.localdate()) + timedelta(days=days)
             sub.save()
+
+            # Close older abandoned pending links so an already-activated client is not prompted to pay old attempts.
+            SubscriptionOrder.objects.filter(
+                institute=order.institute,
+                status='pending',
+                pk__lt=order.pk,
+            ).update(status='cancelled')
 
             AuditEvent.objects.create(
                 institute=order.institute,

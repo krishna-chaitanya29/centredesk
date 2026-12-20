@@ -3568,3 +3568,49 @@ class RegressionFixesAndSubscriptionBoundaryTests(TestCase):
             self.assertEqual(self.client.post(pp_wh, json.dumps({'response': inner}).encode(), content_type='application/json', HTTP_X_VERIFY=x_verify).status_code, 200)
             o_pp.refresh_from_db()
             self.assertEqual(o_pp.status, 'paid')
+
+    def test_subscription_expiry_over_limit_clarity_and_stale_pending_cleanup(self):
+        from .models import SubscriptionOrder
+        from .platform_billing import activate_paid_subscription_order
+
+        self.sub.plan = 'scale'
+        self.sub.status = 'trial'
+        self.sub.custom_student_limit = 2
+        self.sub.custom_monthly_price_inr = 1
+        self.sub.custom_annual_price_inr = 1
+        self.sub.offered_note = 'Auto-granted by system: First 14 days free'
+        self.sub.save()
+
+        # 3 active students while limit is 2 -> over limit warning & existing students still work
+        for i in (1, 2, 3):
+            Person.objects.create(institute=self.inst, kind='student', code=f'OV{i}', name=f'Over {i}', active=True)
+
+        old_pending = SubscriptionOrder.objects.create(
+            institute=self.inst, plan='scale', billing_cycle='annual', amount_inr=1,
+            provider='razorpay', provider_order_id='plink_old', status='pending', created_by=self.owner,
+        )
+        paid_monthly = SubscriptionOrder.objects.create(
+            institute=self.inst, plan='scale', billing_cycle='monthly', amount_inr=1,
+            provider='razorpay', provider_order_id='plink_paid', status='pending', created_by=self.owner,
+        )
+        activate_paid_subscription_order(paid_monthly.pk, provider_payment_id='pay_m1', actor=self.owner)
+
+        old_pending.refresh_from_db()
+        self.sub.refresh_from_db()
+        self.assertEqual(old_pending.status, 'cancelled')
+        self.assertEqual(self.sub.offered_note, '')
+
+        sub_page = self.client.get(reverse('subscription', kwargs={'slug': self.inst.slug}))
+        self.assertContains(sub_page, 'Expires on')
+        self.assertContains(sub_page, 'Student limit exceeded (3 / 2 active students')
+        self.assertNotContains(sub_page, 'Auto-granted by system: First 14 days free')
+        self.assertNotContains(sub_page, 'Starter · ₹')
+        self.assertNotContains(sub_page, f'Plan payment request · {old_pending.number}')
+
+        super_user = User.objects.create_superuser('sa_clarity', 'sa_clarity@example.com', 'SuperPass123!')
+        self.client.force_login(super_user)
+        plat_detail = self.client.get(reverse('platform_institute_detail', kwargs={'pk': self.inst.pk}))
+        self.assertContains(plat_detail, 'Student count exceeds plan limit (3 / 2 · 1 over)')
+        self.assertContains(plat_detail, f'Paid {paid_monthly.number}')
+        plat_list = self.client.get(reverse('platform'))
+        self.assertContains(plat_list, 'Over limit (1)')

@@ -16,7 +16,7 @@
 </div>
 
 <section class="stats" aria-label="Centre usage metrics">
-  <div class="stat"><span>Active students</span><strong>{{ counts.active_students }} <em>/ {{ sub.student_limit }}</em></strong><small>{{ counts.inactive_students }} inactive · {{ counts.teachers }} teachers · {{ counts.staff }} staff</small></div>
+  <div class="stat {% if over_limit_count %}warning{% endif %}"><span>Active students</span><strong>{{ counts.active_students }} <em>/ {{ sub.student_limit }}</em></strong><small>{% if over_limit_count %}<strong style="color:var(--danger,#b91c1c);">{{ over_limit_count }} over limit</strong> · {% endif %}{{ counts.inactive_students }} inactive · {{ counts.teachers }} teachers · {{ counts.staff }} staff</small></div>
   <div class="stat accent"><span>Confirmed revenue</span><strong><em>₹</em>{{ total_collected|floatformat:0 }}</strong><small>Billed ₹{{ total_billed|floatformat:0 }} · Pending ₹{{ total_pending|floatformat:0 }}</small></div>
   <div class="stat"><span>Photo storage</span><strong>{{ photo_kb }} <em>KB</em></strong><small>{{ photo_count }} photo(s) ({{ photo_mb }} MB)</small></div>
   <div class="stat"><span>Total DB records</span><strong>{{ total_rows }}</strong><small>{{ counts.attendance }} attendance · {{ counts.invoices }} invoices</small></div>
@@ -28,13 +28,27 @@
     <p class="muted">Changes here appear directly on the centre’s <strong>Subscription</strong> page.</p>
     <div class="fee-chip-row" style="margin:10px 0;">
       <span class="fee-chip {% if sub.writable %}success{% elif sub.status == 'paused' %}warning{% else %}danger{% endif %}">{{ sub.get_status_display }}</span>
-      <span class="fee-chip info">Valid through {{ sub.valid_until|date:'d M Y' }}</span>
+      <span class="fee-chip {% if sub.is_expired %}danger{% elif days_remaining <= 7 %}warning{% else %}info{% endif %}">
+        {% if sub.is_expired %}Expired {{ days_remaining_abs }}d ago ({{ sub.valid_until|date:'d M Y' }}){% elif days_remaining == 0 %}Expires today ({{ sub.valid_until|date:'d M Y' }}){% else %}Expires {{ sub.valid_until|date:'d M Y' }} · {{ days_remaining }}d left{% endif %}
+      </span>
+      <span class="fee-chip {% if over_limit_count %}danger{% elif counts.active_students >= sub.student_limit %}warning{% else %}success{% endif %}">
+        Students: {{ counts.active_students }} / {{ sub.student_limit }}{% if over_limit_count %} (+{{ over_limit_count }} over){% endif %}
+      </span>
+      {% if latest_paid_order %}
+        <span class="fee-chip neutral">Paid {{ latest_paid_order.number }} ({{ latest_paid_order.get_billing_cycle_display|truncatewords:1 }} · ₹{{ latest_paid_order.amount_inr }})</span>
+      {% endif %}
       {% if sub.has_custom_pricing %}
         <span class="fee-chip tone-period">Client price: {% if sub.custom_annual_price_inr %}₹{{ sub.custom_annual_price_inr }}/yr{% endif %}{% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}{% if sub.custom_monthly_price_inr %}₹{{ sub.custom_monthly_price_inr }}/mo{% endif %}</span>
       {% else %}
         <span class="fee-chip tone-muted">Standard rate: ₹{{ sub.effective_annual_price }}/yr</span>
       {% endif %}
     </div>
+    {% if over_limit_count %}
+      <div class="notice warning" style="margin:10px 0;">
+        <strong>Student count exceeds plan limit ({{ counts.active_students }} / {{ sub.student_limit }} · {{ over_limit_count }} over):</strong>
+        Existing students remain usable for attendance &amp; fee collection, while adding, importing, or reactivating new active students is blocked. Raise <em>Custom student limit</em> or upgrade the plan below to allow more students.
+      </div>
+    {% endif %}
     {% if sub.status == 'paused' and sub.pause_reason %}
       <div class="notice warning" style="margin:10px 0;"><strong>Paused reason:</strong> {{ sub.pause_reason }}</div>
     {% endif %}

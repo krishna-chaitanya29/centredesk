@@ -2,10 +2,32 @@
 <div class="page-heading">
   <div>
     <h1>Institute subscription</h1>
-    <p class="muted">14-day free trial followed by annual or monthly online subscription plans.</p>
+    <p class="muted">
+      {% if sub.status == 'trial' %}
+        Free trial active · expires {{ sub.valid_until|date:'d M Y' }}{% if days_remaining >= 0 %} ({{ days_remaining }} day{{ days_remaining|pluralize }} left){% endif %}.
+      {% elif sub.is_expired %}
+        Expired on {{ sub.valid_until|date:'d M Y' }} · workspace is read-only until renewed.
+      {% elif sub.status == 'paused' %}
+        Subscription paused · read-only mode.
+      {% else %}
+        Active{% if latest_paid_order %} ({{ latest_paid_order.get_billing_cycle_display|truncatewords:1 }}){% endif %} · expires {{ sub.valid_until|date:'d M Y' }} ({{ days_remaining }} day{{ days_remaining|pluralize }} remaining).
+      {% endif %}
+    </p>
   </div>
   <span class="badge {% if sub.writable %}success{% else %}warning{% endif %}">{{ sub.get_status_display }}</span>
 </div>
+
+{% if over_limit_count %}
+<div class="notice warning spaced">
+  <strong>Student limit exceeded ({{ active_students }} / {{ sub.student_limit }} active students · {{ over_limit_count }} over limit).</strong>
+  Existing students’ attendance and fees keep working normally, while adding, importing, or reactivating new active students is blocked until you upgrade your plan or discontinue {{ over_limit_count }} student{{ over_limit_count|pluralize }}.
+</div>
+{% elif at_limit %}
+<div class="notice info spaced">
+  <strong>Student capacity reached ({{ active_students }} / {{ sub.student_limit }}).</strong>
+  Upgrade or contact {{ support_email }} / {{ support_phone }} if you need to add more active students.
+</div>
+{% endif %}
 
 {% if sub.status == 'paused' %}
 <div class="notice warning spaced">
@@ -50,7 +72,33 @@
     <h2>Your current plan</h2>
     <dl class="details">
       <div><dt>Plan</dt><dd>{{ sub.get_plan_display }}</dd></div>
-      <div><dt>Student limit</dt><dd>{{ sub.student_limit }} active students</dd></div>
+      <div>
+        <dt>Billing cycle</dt>
+        <dd>{% if latest_paid_order and sub.status == 'active' %}{{ latest_paid_order.get_billing_cycle_display|truncatewords:1 }} <span class="fee-chip success">Paid · ₹{{ latest_paid_order.amount_inr }}</span>{% elif sub.status == 'trial' %}Free trial{% else %}CentreDesk subscription{% endif %}</dd>
+      </div>
+      <div>
+        <dt>Expires on</dt>
+        <dd>
+          <strong>{{ sub.valid_until|date:'d M Y' }}</strong>
+          {% if sub.is_expired %}
+            <span class="fee-chip danger">Expired {{ days_remaining_abs }}d ago</span>
+          {% elif days_remaining == 0 %}
+            <span class="fee-chip warning">Expires today</span>
+          {% elif days_remaining <= 7 %}
+            <span class="fee-chip warning">{{ days_remaining }} day{{ days_remaining|pluralize }} left</span>
+          {% else %}
+            <span class="fee-chip info">{{ days_remaining }} days left</span>
+          {% endif %}
+        </dd>
+      </div>
+      <div>
+        <dt>Students used</dt>
+        <dd>
+          <strong>{{ active_students }}</strong> / {{ sub.student_limit }} active students
+          {% if over_limit_count %}<span class="fee-chip danger" style="margin-left:6px;">{{ over_limit_count }} over limit</span>{% elif at_limit %}<span class="fee-chip warning" style="margin-left:6px;">Limit reached</span>{% endif %}
+          <div class="progress-track" style="margin-top:6px;max-width:240px;" aria-hidden="true"><div class="progress-fill" style="width:{{ usage_pct }}%"></div></div>
+        </dd>
+      </div>
       {% if has_custom_pricing %}
       <div>
         <dt>Your plan price</dt>
@@ -62,9 +110,8 @@
       {% else %}
       <div><dt>Plan price</dt><dd><strong>₹{{ effective_annual_price }}/year</strong> <span class="muted">(₹{{ effective_monthly_price }}/month)</span></dd></div>
       {% endif %}
-      {% if sub.offered_note %}<div><dt>Offered terms</dt><dd>{{ sub.offered_note }}</dd></div>{% endif %}
-      <div><dt>Access through</dt><dd>{{ sub.valid_until|date:'d M Y' }}</dd></div>
-      <div><dt>Billing</dt><dd>{% if sub.status == 'trial' %}Free trial active{% elif sub.status == 'paused' %}Paused (read-only){% else %}CentreDesk subscription{% endif %}</dd></div>
+      {% if display_offered_note %}<div><dt>Offered terms</dt><dd>{{ display_offered_note }}</dd></div>{% endif %}
+      {% if sub.status == 'paused' %}<div><dt>Access status</dt><dd><span class="fee-chip warning">Paused (read-only)</span></dd></div>{% endif %}
     </dl>
     {% if sandbox_enabled %}
     <div class="notice warning spaced">Testing mode: sandbox plan switch simulates 30 days with no charge.</div>
@@ -82,7 +129,7 @@
           {% if sub.custom_annual_price_inr and sub.custom_monthly_price_inr %} · {% endif %}
           {% if sub.custom_monthly_price_inr %}<strong>₹{{ sub.custom_monthly_price_inr }}/month</strong>{% endif %}
         </span>
-        {% if sub.offered_note %}<div class="muted" style="margin-top:4px;">{{ sub.offered_note }}</div>{% endif %}
+        {% if display_offered_note %}<div class="muted" style="margin-top:4px;">{{ display_offered_note }}</div>{% endif %}
       </div>
     {% endif %}
     {% if has_any_setup %}
@@ -246,6 +293,7 @@
   </section>
 </div>
 
+{% if not has_custom_pricing %}
 <div class="card-grid spaced">
   {% for key, plan in plans.items %}
   {% if plan.is_active %}
@@ -261,23 +309,24 @@
   {% endif %}
   {% endfor %}
 </div>
+{% endif %}
 
 {% if orders %}
 <section class="panel spaced">
   <h2>Subscription checkout history</h2>
   <div class="table-wrap platform-institutes-table">
     <table>
-      <thead><tr><th>Order</th><th>Plan</th><th>Cycle</th><th>Amount</th><th>UTR / Reference</th><th>Status</th><th>Date</th></tr></thead>
+      <thead><tr><th>Order</th><th>Plan</th><th>Cycle</th><th>Amount</th><th>Reference</th><th>Status</th><th>Date</th></tr></thead>
       <tbody>
         {% for o in orders %}
         <tr>
-          <td><strong>{{ o.number }}</strong></td>
-          <td><span class="fee-chip info">{{ o.get_plan_display }}</span></td>
-          <td><span class="fee-chip neutral">{{ o.get_billing_cycle_display }}</span></td>
-          <td><strong>₹{{ o.amount_inr }}</strong></td>
-          <td><code>{{ o.utr_reference|default:o.provider_order_id|default:'Online' }}</code></td>
+          <td style="white-space:nowrap;"><strong>{{ o.number }}</strong></td>
+          <td>{{ o.get_plan_display }}</td>
+          <td><span class="fee-chip neutral">{{ o.get_billing_cycle_display|truncatewords:1 }}</span></td>
+          <td style="white-space:nowrap;"><strong>₹{{ o.amount_inr }}</strong></td>
+          <td><code style="font-size:0.75rem;word-break:break-all;">{{ o.utr_reference|default:o.provider_order_id|default:'Online' }}</code></td>
           <td><span class="fee-chip {% if o.status == 'paid' %}success{% elif o.status == 'pending_verification' %}warning{% else %}neutral{% endif %}">{{ o.get_status_display }}</span></td>
-          <td>{{ o.created_at|date:'d M Y' }}</td>
+          <td style="white-space:nowrap;">{{ o.created_at|date:'d M Y' }}</td>
         </tr>
         {% endfor %}
       </tbody>
