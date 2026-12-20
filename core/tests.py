@@ -3101,3 +3101,15 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
         self.assertEqual(Enrollment.objects.filter(institute=self.inst, batch=created_batch).count(), 2)
         s702 = Person.objects.get(institute=self.inst, code='S-702')
         self.assertEqual(s702.billing_schedule.amount, Decimal('2500'))
+
+        # All-lowercase batch name in Excel/CSV displays in Title Case on frontend
+        lower_csv = SimpleUploadedFile(
+            'lower_batch.csv',
+            b'role,roll_number,name,phone,guardian,standard_fee,batch\n'
+            b'student,S-703,Ravi Lower,919876543217,Parent R,1200,night foundation batch\n',
+            content_type='text/csv',
+        )
+        imp3 = self.client.post(reverse('student_import', kwargs={'slug': self.inst.slug}), {'csv_file': lower_csv})
+        self.assertEqual(imp3.status_code, 302)
+        night_batch = Batch.objects.get(institute=self.inst, name='Night Foundation Batch')
+        self.assertContains(self.client.get(reverse('batches', kwargs={'slug': self.inst.slug})), 'Night Foundation Batch')

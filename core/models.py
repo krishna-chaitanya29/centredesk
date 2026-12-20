@@ -280,6 +280,13 @@ class Batch(TenantModel):
             idx += 1
         return candidate
     def save(self, *args, **kwargs):
+        for attr in ('name', 'course'):
+            raw_val = getattr(self, attr, '')
+            if raw_val:
+                cleaned = ' '.join(raw_val.split())
+                if cleaned == cleaned.lower():
+                    cleaned = ' '.join(w.capitalize() for w in cleaned.split())
+                setattr(self, attr, cleaned)
         if not self.slug:
             self.slug = self._generate_unique_slug()
         super().save(*args, **kwargs)

@@ -972,10 +972,11 @@ def import_students_csv(tenant, user, uploaded_file, *, target_batch=None, defau
             clean_batch_name = batch_name.strip()[:100]
             batch_obj = batches_by_name.get(clean_batch_name.lower())
             if not batch_obj:
+                display_batch = ' '.join(w.capitalize() for w in clean_batch_name.split()) if clean_batch_name == clean_batch_name.lower() else clean_batch_name
                 batch_kwargs = {
                     'institute': tenant,
-                    'name': clean_batch_name,
-                    'course': clean_batch_name,
+                    'name': display_batch,
+                    'course': display_batch,
                     'active': True,
                 }
                 if fee and fee > 0:

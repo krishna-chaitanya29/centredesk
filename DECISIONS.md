@@ -174,7 +174,8 @@ Enabled live Razorpay (`rzp_live_...`) keys alongside test keys (`rzp_test_...`)
 Google Sheets and Excel serialize numeric `.xlsx` cells as floats or scientific notation (`"1.0"`, `"5.0"`, `"9.18978741403E11"`) and dates as 5-digit serial integers (`46357` -> `2026-12`). Added `_normalize_xlsx_numeric` in `core/spreadsheet.py` to strip `.0` / expand integral scientific notation on numeric XML cells, and added Excel serial date + `Decimal`-based whole-number `fee_due_day` parsing in `import_students_csv()`.
 
 ## ADR-025 — Auto-create missing batches during spreadsheet import (accepted 2026-12-20)
-In `import_students_csv()`, when a spreadsheet row specifies a `batch` name that does not yet exist in the institute's active batches, CentreDesk automatically creates the `Batch` (setting monthly `default_fee` and `due_day` from that row if supplied) and audits the auto-creation so subsequent rows with the same batch name enroll directly and inherit those batch fee defaults.
+In `import_students_csv()`, when a spreadsheet row specifies a `batch` name that does not yet exist in the institute's active batches, CentreDesk automatically creates the `Batch` (setting monthly `default_fee` and `due_day` from that row if supplied) and audits the auto-creation so subsequent rows with the same batch name enroll directly and inherit those batch fee defaults. All-lowercase batch names (e.g. `evening batch`) are automatically formatted into Title Case (`Evening Batch`) on save and import while preserving intentional mixed casing (`JEE Foundation`).
+
 
 
 
