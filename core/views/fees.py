@@ -721,17 +721,24 @@ def gateway_settings(request):
             'test_mode': bool(c and c.test_mode),
             'ready': is_connection_ready(c), 'active_tab': key == provider,
         })
+    portal_url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
     webhook_url = None
-    if connection and spec['supports_webhook']:
-        if provider == 'razorpay':
-            webhook_url = request.build_absolute_uri(reverse('razorpay_webhook', kwargs={'slug': request.tenant.slug, 'token': connection.webhook_token}))
+    webhook_preview_url = None
+    if spec['supports_webhook']:
+        if connection:
+            if provider == 'razorpay':
+                webhook_url = request.build_absolute_uri(reverse('razorpay_webhook', kwargs={'slug': request.tenant.slug, 'token': connection.webhook_token}))
+            else:
+                webhook_url = request.build_absolute_uri(reverse('gateway_webhook', kwargs={'provider': provider, 'slug': request.tenant.slug, 'token': connection.webhook_token}))
         else:
-            webhook_url = request.build_absolute_uri(reverse('gateway_webhook', kwargs={'provider': provider, 'slug': request.tenant.slug, 'token': connection.webhook_token}))
+            prefix = f"/webhooks/razorpay/{request.tenant.slug}/" if provider == 'razorpay' else f"/webhooks/gateway/{provider}/{request.tenant.slug}/"
+            webhook_preview_url = request.build_absolute_uri(prefix) + '<unique-token>/'
     field_values = [{**f, 'value': '' if f['secret'] else existing_cfg.get(f['name'], ''), 'has_secret': bool(existing_cfg.get(f['name']))} for f in spec['fields']]
     return render(request, 'core/gateway_settings.html', {
         'title': 'Payment gateway setup', 'form': form, 'connection': connection,
         'provider': provider, 'spec': spec, 'provider_cards': provider_cards, 'field_values': field_values,
-        'webhook_url': webhook_url, 'encryption_ready': bool(os.environ.get('GATEWAY_ENCRYPTION_KEY')),
+        'portal_url': portal_url, 'webhook_url': webhook_url, 'webhook_preview_url': webhook_preview_url,
+        'encryption_ready': bool(os.environ.get('GATEWAY_ENCRYPTION_KEY')),
         'gateway_ready': is_connection_ready(connection),
     })
 

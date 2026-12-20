@@ -3232,3 +3232,24 @@ class CustomClientSubscriptionPricingTests(TestCase):
         self.assertFalse(vis_sub.has_custom_pricing)
         self.assertEqual(vis_sub.effective_annual_price(), Subscription.get_plan_details()['starter']['annual_inr'])
         self.assertEqual(vis_sub.effective_monthly_price(), Subscription.get_plan_details()['starter']['price_inr'])
+
+    def test_gateway_settings_pages_show_explanations_and_specific_urls(self):
+        from .models import PlatformGatewayConfig
+        self.client.force_login(self.superadmin)
+        plat_resp = self.client.get(reverse('platform_gateway'))
+        self.assertEqual(plat_resp.status_code, 200)
+        self.assertContains(plat_resp, 'What is Platform Payment Gateway?')
+        for code in ('razorpay', 'cashfree', 'phonepe', 'payu'):
+            cfg = PlatformGatewayConfig.objects.get(provider=code)
+            self.assertContains(plat_resp, f'/webhooks/platform/{code}/{cfg.webhook_token}/')
+        self.assertContains(plat_resp, 'Platform Razorpay Webhook URL')
+        self.assertContains(plat_resp, 'Platform PhonePe S2S Callback URL')
+
+        self.client.force_login(self.owner)
+        for prov in ('razorpay', 'upi_direct'):
+            gw_resp = self.client.get(f"{reverse('gateway_settings', kwargs={'slug': self.inst.slug})}?provider={prov}")
+            self.assertEqual(gw_resp.status_code, 200)
+            self.assertContains(gw_resp, f'/pay/{self.inst.slug}/')
+        rzp_resp = self.client.get(f"{reverse('gateway_settings', kwargs={'slug': self.inst.slug})}?provider=razorpay")
+        self.assertContains(rzp_resp, 'What Razorpay does:')
+        self.assertContains(rzp_resp, f'/webhooks/razorpay/{self.inst.slug}/')

@@ -504,12 +504,13 @@ def platform_gateway(request):
     for code, spec in PLATFORM_PROVIDER_SPECS.items():
         cfg = existing.get(code)
         if not cfg:
-            cfg = PlatformGatewayConfig(provider=code, test_mode=True, enabled=False)
-        webhook_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': code, 'token': cfg.webhook_token})) if cfg.pk else ''
+            cfg, _ = PlatformGatewayConfig.objects.get_or_create(provider=code, defaults={'test_mode': True, 'enabled': False})
+        webhook_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': code, 'token': cfg.webhook_token}))
         cards.append({
             'code': code,
             'spec': spec,
             'cfg': cfg,
+            'has_key': bool(cfg.key_id),
             'has_secret': bool(cfg.encrypted_key_secret),
             'has_webhook_secret': bool(cfg.encrypted_webhook_secret),
             'webhook_url': webhook_url,

@@ -11,6 +11,11 @@
   </div>
 </div>
 
+<div class="notice info spaced">
+  <strong>What is Platform Payment Gateway?</strong>
+  <p class="muted" style="margin:4px 0 0;">This is CentreDesk’s <strong>platform-level SaaS billing gateway</strong>—used when institute owners pay you online on their <em>Subscription</em> page. (Each coaching centre configures its own separate gateway for student fees under <em>Fees → Payment gateway</em>.) Save your provider keys below and paste that provider’s specific Webhook/Callback URL into your merchant dashboard.</p>
+</div>
+
 {% if not encryption_ready %}
 <div class="notice error spaced">
   <strong>GATEWAY_ENCRYPTION_KEY is not set on this server.</strong> Add a Fernet key to <code>.env</code> before saving encrypted gateway secrets.
@@ -36,6 +41,11 @@
       </div>
     </div>
 
+    <div class="notice spaced" style="margin-top:8px;">
+      <p style="margin:0 0 4px;"><strong>What this does:</strong> {{ card.spec.what_it_is }}</p>
+      <p class="muted" style="margin:0;font-size:0.84rem;"><strong>Where to get credentials:</strong> {{ card.spec.where_to_get }}</p>
+    </div>
+
     <form method="post" class="stack-form spaced">
       {% csrf_token %}
       <input type="hidden" name="provider" value="{{ card.code }}">
@@ -55,6 +65,7 @@
           value="{% if not f.secret and f.name in 'key_id app_id merchant_id merchant_key' %}{{ card.cfg.key_id }}{% endif %}"
           autocomplete="off"
         >
+        {% if f.help %}<small class="muted">{{ f.help }}</small>{% endif %}
       </div>
       {% endfor %}
 
@@ -65,8 +76,12 @@
 
       {% if card.webhook_url %}
       <div class="wa-target-box">
-        <small class="muted" style="display:block;margin-bottom:4px;">Webhook URL (paste into {{ card.spec.label }} dashboard{% if card.code == 'razorpay' %} · Active Event: <code>payment_link.paid</code>{% endif %}):</small>
-        <code style="word-break:break-all;font-size:0.78rem;">{{ card.webhook_url }}</code>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+          <strong style="font-size:0.84rem;">{{ card.spec.url_label }}</strong>
+          <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('pg-url-{{ card.code }}').textContent);this.textContent='Copied';">Copy URL</button>
+        </div>
+        <code id="pg-url-{{ card.code }}" style="word-break:break-all;font-size:0.78rem;display:block;margin-bottom:4px;">{{ card.webhook_url }}</code>
+        <small class="muted" style="display:block;">{{ card.spec.webhook_event }}</small>
       </div>
       {% endif %}
 

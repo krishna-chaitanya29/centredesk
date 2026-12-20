@@ -7,6 +7,18 @@
   <a class="button secondary" href="{% url 'fees' tenant.slug %}">Back to fees</a>
 </div>
 
+<div class="notice info spaced">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+    <strong>{{ tenant.name }} Student Fee Payment Portal URL</strong>
+    <div class="actions">
+      <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('gw-portal-url').textContent);this.textContent='Copied';">Copy Portal URL</button>
+      <a class="button secondary sm" href="{% url 'payment_share' tenant.slug %}">QR Poster →</a>
+    </div>
+  </div>
+  <p class="break-word" style="margin:6px 0 4px;"><code id="gw-portal-url">{{ portal_url }}</code></p>
+  <small class="muted">What this is: your institute’s public parent/student fee payment page (payments go to your centre’s configured gateway/UPI below, completely separate from CentreDesk subscriptions).</small>
+</div>
+
 <section class="panel gateway-choice-panel">
   <h2>Choose a payment provider</h2>
   <div class="gateway-provider-grid">
@@ -39,6 +51,13 @@
     {% if connection %}<span class="badge {% if gateway_ready %}success{% else %}warning{% endif %}">{% if gateway_ready %}Saved &amp; running · {% if spec.kind == 'api' %}{% if connection.test_mode %}Test mode{% else %}Live mode{% endif %}{% else %}Live{% endif %}{% else %}Saved · disabled or incomplete{% endif %}</span>{% endif %}
   </div>
 
+  {% if spec.what_it_is %}
+  <div class="notice spaced">
+    <p style="margin:0 0 4px;"><strong>What {{ spec.label }} does:</strong> {{ spec.what_it_is }}</p>
+    <p class="muted" style="margin:0;"><strong>Where to get details:</strong> {{ spec.where_to_get }}</p>
+  </div>
+  {% endif %}
+
   {% if gateway_ready %}
   <div class="notice success spaced">
     <strong>{{ spec.label }} configuration is saved &amp; running ({% if spec.kind == 'api' %}{% if connection.test_mode %}Test / Sandbox{% else %}Live real payments{% endif %}{% else %}Active{% endif %}).</strong>
@@ -70,6 +89,7 @@
       <div class="field">
         <label for="cfg_{{ f.name }}">{{ f.label }}{% if f.secret and f.has_secret %} <small class="muted">(saved — leave blank to keep existing)</small>{% endif %}</label>
         <input id="cfg_{{ f.name }}" name="cfg_{{ f.name }}" type="{% if f.secret %}password{% else %}text{% endif %}" value="{{ f.value }}" placeholder="{{ f.placeholder }}" {% if f.required and not f.has_secret %}required{% endif %}>
+        {% if f.help %}<small class="muted">{{ f.help }}</small>{% endif %}
       </div>
       {% endfor %}
       {% if spec.supports_test_mode %}
@@ -84,23 +104,26 @@
   {% if webhook_url %}
   <div class="notice spaced">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-      <strong>{{ spec.label }} Webhook Setup</strong>
+      <strong>{{ spec.url_label }}</strong>
       <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('gw-webhook-url').textContent);this.textContent='Copied';">Copy Webhook URL</button>
     </div>
     <p class="break-word" style="margin:8px 0 4px;"><code id="gw-webhook-url">{{ webhook_url }}</code></p>
-    {% if provider == 'razorpay' %}
-    <p class="muted" style="margin:0;">In <strong>Razorpay Dashboard → Account &amp; Settings → Webhooks → Add New Webhook</strong>:<br>
-    1. Paste the <strong>Webhook URL</strong> above.<br>
-    2. Enter the <strong>exact same Webhook secret</strong> you saved in CentreDesk.<br>
-    3. Under <strong>Active Events</strong>, tick <strong><code>payment_link.paid</code></strong> (under Payment Links).</p>
-    {% else %}
-    <p class="muted" style="margin:0;">Paste this public HTTPS URL into your {{ spec.label }} dashboard webhook settings.</p>
-    {% endif %}
+    <p class="muted" style="margin:0;">{{ spec.webhook_event }}</p>
   </div>
   {% elif spec.supports_webhook %}
   <div class="notice spaced">
-    <strong>Where do I get the Webhook URL?</strong>
-    <p class="muted" style="margin:4px 0 0;">Save your {{ spec.label }} keys once above—your unique public HTTPS Webhook URL will appear right here immediately so you can paste it into {{ spec.label }} Dashboard.</p>
+    <strong>{{ spec.url_label }}</strong>
+    {% if webhook_preview_url %}<p class="break-word" style="margin:6px 0 4px;"><code>{{ webhook_preview_url }}</code></p>{% endif %}
+    <p class="muted" style="margin:4px 0 0;">Save your {{ spec.label }} settings once above to generate and lock your centre’s unique secret token URL here. {{ spec.webhook_event }}</p>
+  </div>
+  {% else %}
+  <div class="notice spaced">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <strong>{{ spec.url_label }}</strong>
+      <button type="button" class="button secondary sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('gw-provider-portal-url').textContent);this.textContent='Copied';">Copy URL</button>
+    </div>
+    <p class="break-word" style="margin:6px 0 4px;"><code id="gw-provider-portal-url">{{ portal_url }}</code></p>
+    <p class="muted" style="margin:0;">{{ spec.webhook_event }}</p>
   </div>
   {% endif %}
 </section>
