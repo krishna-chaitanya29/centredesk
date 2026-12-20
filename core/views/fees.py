@@ -750,7 +750,16 @@ def start_office_online(request, pk):
     form = OnlineAmountForm(request.POST)
     if form.is_valid():
         try:
-            attempt = create_online_attempt(request.tenant, request.user, invoice.pk, form.cleaned_data['amount'], 'office')
+            conn = get_active_connection(request.tenant)
+            callback_url = ''
+            if conn:
+                callback_url = request.build_absolute_uri(
+                    reverse('razorpay_webhook', kwargs={'slug': request.tenant.slug, 'token': conn.webhook_token})
+                    if conn.provider == 'razorpay'
+                    else reverse('gateway_webhook', kwargs={'provider': conn.provider, 'slug': request.tenant.slug, 'token': conn.webhook_token})
+                )
+            return_url = request.build_absolute_uri(reverse('invoice', kwargs={'slug': request.tenant.slug, 'pk': invoice.pk}))
+            attempt = create_online_attempt(request.tenant, request.user, invoice.pk, form.cleaned_data['amount'], 'office', return_url=return_url, callback_url=callback_url)
             return redirect('office_online_status', slug=request.tenant.slug, token=attempt.token)
         except ValidationError as error: messages.error(request, '; '.join(error.messages))
     else: messages.error(request, 'Enter an online amount from ₹1 up to the outstanding balance.')

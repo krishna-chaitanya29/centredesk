@@ -818,7 +818,8 @@ def subscription(request):
         )
         try:
             return_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': request.tenant.slug}))
-            link_id, payment_url = create_platform_checkout_link(active_gateway, order, return_url=return_url)
+            callback_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': active_gateway.provider, 'token': active_gateway.webhook_token}))
+            link_id, payment_url = create_platform_checkout_link(active_gateway, order, return_url=return_url, callback_url=callback_url)
             order.provider_order_id = link_id
             order.payment_url = payment_url
             order.save(update_fields=['provider_order_id', 'payment_url'])

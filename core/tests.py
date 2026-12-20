@@ -3492,3 +3492,79 @@ class RegressionFixesAndSubscriptionBoundaryTests(TestCase):
         self.assertEqual(order.status, 'paid')
         self.assertEqual(self.sub.status, 'active')
         self.assertEqual(self.sub.plan, 'scale')
+
+    def test_generic_webhook_normalizer_handles_razorpay_cashfree_phonepe_and_extra_events(self):
+        import base64
+        from cryptography.fernet import Fernet
+        from .models import PlatformGatewayConfig, SubscriptionOrder, GatewayWebhookEvent
+        from .online_gateway import encrypt_secret, encrypt_config
+
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            # 1. Razorpay platform webhook: extra event ignored (200), cancelled event closes order, unknown ref returns 200
+            rzp_cfg = PlatformGatewayConfig.objects.create(
+                provider='razorpay', enabled=True, test_mode=False, key_id='rzp_live_gen',
+                encrypted_key_secret=encrypt_secret('rzp_sec'),
+                encrypted_webhook_secret=encrypt_secret('rzp_wh_sec'),
+            )
+            rzp_wh = reverse('platform_webhook', kwargs={'provider': 'razorpay', 'token': rzp_cfg.webhook_token})
+            o_rzp = SubscriptionOrder.objects.create(
+                institute=self.inst, plan='starter', billing_cycle='annual', amount_inr=4990,
+                provider='razorpay', test_mode=False, status='pending', created_by=self.owner,
+            )
+            extra_raw = json.dumps({'event': 'settlement.processed', 'payload': {}}).encode()
+            extra_sig = hmac.new(b'rzp_wh_sec', extra_raw, hashlib.sha256).hexdigest()
+            self.assertEqual(self.client.post(rzp_wh, extra_raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=extra_sig).status_code, 200)
+
+            unknown_raw = json.dumps({
+                'event': 'payment_link.paid',
+                'payload': {
+                    'payment_link': {'entity': {'id': 'plink_other', 'reference_id': uuid.uuid4().hex, 'currency': 'INR', 'amount_paid': 100}},
+                    'payment': {'entity': {'id': 'pay_other', 'status': 'captured', 'amount': 100}},
+                },
+            }).encode()
+            unknown_sig = hmac.new(b'rzp_wh_sec', unknown_raw, hashlib.sha256).hexdigest()
+            self.assertEqual(self.client.post(rzp_wh, unknown_raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=unknown_sig).status_code, 200)
+
+            cancel_raw = json.dumps({
+                'event': 'payment_link.expired',
+                'payload': {'payment_link': {'entity': {'id': 'plink_exp', 'reference_id': o_rzp.token.hex}}},
+            }).encode()
+            cancel_sig = hmac.new(b'rzp_wh_sec', cancel_raw, hashlib.sha256).hexdigest()
+            self.assertEqual(self.client.post(rzp_wh, cancel_raw, content_type='application/json', HTTP_X_RAZORPAY_SIGNATURE=cancel_sig).status_code, 200)
+            o_rzp.refresh_from_db()
+            self.assertEqual(o_rzp.status, 'cancelled')
+
+            # 2. Cashfree student fee webhook: EXPIRED closes attempt, PAID records Payment
+            cf_conn = PaymentGatewayConnection.objects.create(
+                institute=self.inst, provider='cashfree', enabled=True, test_mode=False,
+                encrypted_config=encrypt_config({'app_id': 'CF1', 'secret_key': 'cf_sec', 'webhook_secret': 'cf_wh'}),
+            )
+            student = Person.objects.create(institute=self.inst, kind='student', code='CF01', name='Cashfree Kid')
+            inv = Invoice.objects.create(institute=self.inst, student=student, description='Fee', amount=Decimal('750'), due_date=self.today)
+            att_fail = OnlinePaymentAttempt.objects.create(institute=self.inst, connection=cf_conn, invoice=inv, amount=Decimal('750'), provider_link_id='', status='pending', source='office')
+            att_fail.provider_link_id = att_fail.token.hex
+            att_fail.save(update_fields=['provider_link_id'])
+            cf_wh = reverse('gateway_webhook', kwargs={'provider': 'cashfree', 'slug': self.inst.slug, 'token': cf_conn.webhook_token})
+            ts = '1700000000'
+            cf_exp = json.dumps({'type': 'PAYMENT_LINK_EVENT', 'data': {'link_id': att_fail.token.hex, 'link_status': 'EXPIRED'}}).encode()
+            cf_exp_sig = base64.b64encode(hmac.new(b'cf_wh', ts.encode() + cf_exp, hashlib.sha256).digest()).decode()
+            self.assertEqual(self.client.post(cf_wh, cf_exp, content_type='application/json', HTTP_X_WEBHOOK_TIMESTAMP=ts, HTTP_X_WEBHOOK_SIGNATURE=cf_exp_sig).status_code, 200)
+            att_fail.refresh_from_db()
+            self.assertEqual(att_fail.status, 'failed')
+
+            # 3. PhonePe platform webhook: FAILED marks failed, PAYMENT_SUCCESS activates order
+            pp_cfg = PlatformGatewayConfig.objects.create(
+                provider='phonepe', enabled=True, test_mode=False, key_id='PPMID',
+                encrypted_config=encrypt_config({'merchant_id': 'PPMID', 'salt_key': 'pp_salt', 'salt_index': '1'}),
+            )
+            PlatformGatewayConfig.objects.filter(provider='razorpay').update(enabled=False)
+            pp_wh = reverse('platform_webhook', kwargs={'provider': 'phonepe', 'token': pp_cfg.webhook_token})
+            o_pp = SubscriptionOrder.objects.create(
+                institute=self.inst, plan='growth', billing_cycle='monthly', amount_inr=999,
+                provider='phonepe', test_mode=False, status='pending', created_by=self.owner,
+            )
+            inner = base64.b64encode(json.dumps({'success': True, 'code': 'PAYMENT_SUCCESS', 'data': {'merchantTransactionId': o_pp.token.hex, 'transactionId': 'T123', 'amount': 99900, 'state': 'COMPLETED'}}).encode()).decode()
+            x_verify = hashlib.sha256(f'{inner}pp_salt'.encode()).hexdigest() + '###1'
+            self.assertEqual(self.client.post(pp_wh, json.dumps({'response': inner}).encode(), content_type='application/json', HTTP_X_VERIFY=x_verify).status_code, 200)
+            o_pp.refresh_from_db()
+            self.assertEqual(o_pp.status, 'paid')

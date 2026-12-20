@@ -32,8 +32,8 @@ from ..models import Institute, Membership, Subscription, Person, Batch, Enrollm
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
-from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
-from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
+from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, record_webhook_online_settlement, mark_webhook_attempt_closed, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, normalize_gateway_webhook_event, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
 from ..storage import read_person_photo
@@ -177,7 +177,16 @@ def start_public_online(request, slug, pk):
     if form.is_valid():
         try:
             cache.set(key, cache.get(key, 0) + 1, 3600)
-            attempt = create_online_attempt(institute, None, invoice.pk, form.cleaned_data['amount'], 'public')
+            conn = get_active_connection(institute)
+            callback_url = ''
+            if conn:
+                callback_url = request.build_absolute_uri(
+                    reverse('razorpay_webhook', kwargs={'slug': slug, 'token': conn.webhook_token})
+                    if conn.provider == 'razorpay'
+                    else reverse('gateway_webhook', kwargs={'provider': conn.provider, 'slug': slug, 'token': conn.webhook_token})
+                )
+            return_url = request.build_absolute_uri(reverse('public_fee_profile', kwargs={'slug': slug, 'pk': student.pk}))
+            attempt = create_online_attempt(institute, None, invoice.pk, form.cleaned_data['amount'], 'public', return_url=return_url, callback_url=callback_url)
             return redirect('public_online_status', slug=slug, pk=student.pk, token=attempt.token)
         except ValidationError as error: messages.error(request, '; '.join(error.messages))
     else: messages.error(request, 'Enter an online amount from ₹1 up to the outstanding balance.')
@@ -230,67 +239,40 @@ def gateway_webhook(request, provider, slug, token):
     connection = PaymentGatewayConnection.objects.filter(institute__slug=slug, provider=provider, webhook_token=token, enabled=True).first()
     if not connection or (connection.test_mode and not settings.SANDBOX_ENABLED):
         raise Http404
-    if provider == 'razorpay':
-        try:
-            payload = verify_webhook(connection, request.body, request.headers.get('X-Razorpay-Signature', ''))
-            event_id = request.headers.get('X-Razorpay-Event-Id', '')
-            if not event_id or len(event_id) > 120: raise ValidationError('Missing event ID.')
-            if payload.get('event') != 'payment_link.paid': return HttpResponse(status=200)
-            link_id = payload.get('payload', {}).get('payment_link', {}).get('entity', {}).get('id', '')
-            attempt = OnlinePaymentAttempt.objects.filter(institute=connection.institute, connection=connection, provider_link_id=link_id).first()
-            if not attempt: raise ValidationError('Unknown payment link.')
-            settle_online_attempt(connection, attempt, event_id)
-        except (ValidationError, AttributeError, TypeError):
-            return HttpResponse('Gateway event was not accepted.', status=400)
-        return HttpResponse(status=200)
-    if provider == 'cashfree':
-        try:
-            payload = verify_cashfree_webhook(connection, request.body, request.headers.get('x-webhook-signature', ''), request.headers.get('x-webhook-timestamp', ''))
-            if payload.get('type') != 'PAYMENT_LINK_EVENT':
-                return HttpResponse(status=200)
-            data = payload.get('data') or {}
-            if data.get('link_status') != 'PAID':
-                return HttpResponse(status=200)
-            link_id = data.get('link_id', '')
-            attempt = OnlinePaymentAttempt.objects.filter(institute=connection.institute, connection=connection, provider_link_id=link_id).first()
-            if not attempt: raise ValidationError('Unknown payment link.')
-            event_id = str(data.get('cf_link_id') or f'cf:{attempt.token.hex}')[:120]
-            with transaction.atomic():
-                Institute.objects.select_for_update().get(pk=attempt.institute_id)
-                attempt = OnlinePaymentAttempt.objects.select_for_update().select_related('invoice').get(pk=attempt.pk, connection=connection)
-                if not GatewayWebhookEvent.objects.filter(connection=connection, event_id=event_id).exists() and attempt.status in ('pending', 'reconcile'):
-                    method = 'gateway_test' if connection.test_mode else 'gateway_live'
-                    payment = Payment.objects.create(institute=attempt.institute, invoice=attempt.invoice, amount=attempt.amount, method=method, reference=str(data.get('order_id') or link_id)[:120], idempotency_key=attempt.token)
-                    attempt.payment, attempt.status = payment, 'paid'
-                    attempt.save(update_fields=['payment', 'status'])
-                    GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
-                    audit(attempt.institute, None, 'gateway payment confirmed', payment)
-        except (ValidationError, AttributeError, TypeError):
-            return HttpResponse('Gateway event was not accepted.', status=400)
-        return HttpResponse(status=200)
-    if provider == 'phonepe':
-        try:
-            decoded = verify_phonepe_webhook(connection, request.body, request.headers.get('X-VERIFY', ''))
-            data = decoded.get('data') or {}
-            if not decoded.get('success') or data.get('state') != 'COMPLETED':
-                return HttpResponse(status=200)
-            tx_id = data.get('merchantTransactionId', '')
-            attempt = OnlinePaymentAttempt.objects.filter(institute=connection.institute, connection=connection, provider_link_id=tx_id).first()
-            if not attempt: raise ValidationError('Unknown transaction.')
-            event_id = str(data.get('transactionId') or f'pp:{attempt.token.hex}')[:120]
-            with transaction.atomic():
-                Institute.objects.select_for_update().get(pk=attempt.institute_id)
-                attempt = OnlinePaymentAttempt.objects.select_for_update().select_related('invoice').get(pk=attempt.pk, connection=connection)
-                if not GatewayWebhookEvent.objects.filter(connection=connection, event_id=event_id).exists() and attempt.status in ('pending', 'reconcile'):
-                    method = 'gateway_test' if connection.test_mode else 'gateway_live'
-                    payment = Payment.objects.create(institute=attempt.institute, invoice=attempt.invoice, amount=attempt.amount, method=method, reference=event_id, idempotency_key=attempt.token)
-                    attempt.payment, attempt.status = payment, 'paid'
-                    attempt.save(update_fields=['payment', 'status'])
-                    GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
-                    audit(attempt.institute, None, 'gateway payment confirmed', payment)
-        except (ValidationError, AttributeError, TypeError):
-            return HttpResponse('Gateway event was not accepted.', status=400)
-        return HttpResponse(status=200)
+    try:
+        event = normalize_gateway_webhook_event(provider, connection, request.body, request.headers, is_platform=False)
+        if event['outcome'] == 'ignored':
+            return HttpResponse(status=200)
+        attempt = None
+        if event['provider_link_id']:
+            attempt = OnlinePaymentAttempt.objects.filter(institute=connection.institute, connection=connection, provider_link_id=event['provider_link_id']).first()
+        if not attempt and event['reference_id']:
+            try:
+                attempt = OnlinePaymentAttempt.objects.filter(institute=connection.institute, connection=connection, token=uuid.UUID(event['reference_id'])).first()
+            except ValueError:
+                attempt = None
+        if not attempt:
+            # Signature verified, but event belongs to a non-fee link (e.g. shared Razorpay account platform order)
+            return HttpResponse(status=200)
+        if event['outcome'] in ('cancelled', 'failed'):
+            mark_webhook_attempt_closed(connection, attempt, status_value='failed', event_id=event['event_id'])
+            return HttpResponse(status=200)
+        if event['outcome'] == 'paid':
+            if provider == 'razorpay':
+                event_id = event['event_id'] or f"rzp:{event['payment_id'] or attempt.token.hex}"
+                settle_online_attempt(connection, attempt, event_id[:120])
+            else:
+                event_id = (event['event_id'] or f"{provider}:{attempt.token.hex}")[:120]
+                record_webhook_online_settlement(
+                    connection,
+                    attempt,
+                    event_id=event_id,
+                    payment_ref=event['payment_id'],
+                    paid_amount_inr=event['amount_inr'],
+                )
+            return HttpResponse(status=200)
+    except (ValidationError, AttributeError, TypeError, ValueError):
+        return HttpResponse('Gateway event was not accepted.', status=400)
     return HttpResponse(status=200)
 
 

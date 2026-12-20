@@ -24,7 +24,7 @@ PROVIDER_SPECS = {
         'what_it_is': 'Generates Razorpay Payment Links for student fee invoices (UPI, cards, netbanking) and automatically marks invoices Paid once Razorpay confirms the webhook.',
         'where_to_get': 'Razorpay Dashboard → Account & Settings → API Keys (Key ID & Key Secret) and Webhooks → Add New Webhook.',
         'url_label': 'Centre Razorpay Webhook URL',
-        'webhook_event': 'Active Event to tick: payment_link.paid (under Payment Links). Use the exact same Webhook secret in Razorpay Dashboard.',
+        'webhook_event': 'Tick payment_link.paid (optionally also payment_link.expired & payment_link.cancelled) in Razorpay Dashboard → Webhooks. Extra ticked events are safely ignored.',
         'supports_webhook': True,
         'supports_test_mode': True,
         'fields': [
@@ -40,7 +40,7 @@ PROVIDER_SPECS = {
         'what_it_is': 'Creates Cashfree Payment Links for student fee invoices and auto-confirms payments via signed webhooks.',
         'where_to_get': 'Cashfree Merchant Dashboard → Developers → API Keys (App ID & Secret Key) and Developers → Webhooks.',
         'url_label': 'Centre Cashfree Webhook URL',
-        'webhook_event': 'Paste this URL in Cashfree Developers → Webhooks and enable PAYMENT_LINK_EVENT.',
+        'webhook_event': 'Paste in Cashfree Developers → Webhooks and enable PAYMENT_LINK_EVENT (CentreDesk also sends notify_url per link and handles PAID, EXPIRED, and CANCELLED).',
         'supports_webhook': True,
         'supports_test_mode': True,
         'fields': [
@@ -56,7 +56,7 @@ PROVIDER_SPECS = {
         'what_it_is': 'Redirects parents/students to PhonePe PG v1 checkout for student fee invoices and validates payment completion with SHA-256 X-VERIFY callbacks.',
         'where_to_get': 'PhonePe Business Dashboard → Developer Settings / UAT or Production Credentials.',
         'url_label': 'Centre PhonePe S2S Callback URL',
-        'webhook_event': 'Sent automatically as callbackUrl on each payment attempt and verified via X-VERIFY.',
+        'webhook_event': 'Automatic: CentreDesk sends this exact URL as callbackUrl on every PhonePe payment and verifies COMPLETED / FAILED via X-VERIFY.',
         'supports_webhook': True,
         'supports_test_mode': True,
         'fields': [
@@ -269,7 +269,139 @@ def cancel_payment_link(connection, link_id, expected_amount, reference_id):
     paise = int(Decimal(expected_amount) * 100)
     return (result.get('id'), result.get('amount'), result.get('amount_paid'), result.get('currency'), result.get('reference_id')) == (link_id, paise, 0, 'INR', reference_id) and result.get('status') in ('expired', 'cancelled')
 
-def create_checkout(connection, attempt):
+def normalize_gateway_webhook_event(provider, connection_or_cfg, raw_body, headers, *, is_platform=False):
+    """Verify signature and map Razorpay/Cashfree/PhonePe webhooks into one canonical event contract."""
+    if provider == 'razorpay':
+        sig = headers.get('X-Razorpay-Signature', '')
+        event_id = headers.get('X-Razorpay-Event-Id', '') or None
+        if is_platform:
+            secret = decrypt_secret(connection_or_cfg.encrypted_webhook_secret)
+            expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+            if not sig or not hmac.compare_digest(expected, sig):
+                raise ValidationError('Invalid platform webhook signature.')
+            try:
+                payload = json.loads(raw_body)
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValidationError('Invalid webhook payload.') from error
+            if not isinstance(payload, dict):
+                raise ValidationError('Invalid webhook payload.')
+        else:
+            payload = verify_webhook(connection_or_cfg, raw_body, sig)
+        event_type = payload.get('event', '')
+        link_entity = ((payload.get('payload') or {}).get('payment_link') or {}).get('entity') or {}
+        pay_entity = ((payload.get('payload') or {}).get('payment') or {}).get('entity') or {}
+        if event_type == 'payment_link.paid':
+            if is_platform and (link_entity.get('currency') != 'INR' or pay_entity.get('status') != 'captured'):
+                raise ValidationError('Unverified payment')
+            paise = link_entity.get('amount_paid') or pay_entity.get('amount')
+            return {
+                'outcome': 'paid',
+                'reference_id': str(link_entity.get('reference_id') or ''),
+                'provider_link_id': str(link_entity.get('id') or ''),
+                'payment_id': str(pay_entity.get('id') or ''),
+                'amount_inr': Decimal(paise) / Decimal('100') if paise is not None else None,
+                'event_id': event_id,
+            }
+        if event_type in ('payment_link.expired', 'payment_link.cancelled'):
+            return {
+                'outcome': 'cancelled',
+                'reference_id': str(link_entity.get('reference_id') or ''),
+                'provider_link_id': str(link_entity.get('id') or ''),
+                'payment_id': '',
+                'amount_inr': None,
+                'event_id': event_id,
+            }
+        return {'outcome': 'ignored', 'reference_id': '', 'provider_link_id': '', 'payment_id': '', 'amount_inr': None, 'event_id': event_id}
+
+    if provider == 'cashfree':
+        ts = headers.get('x-webhook-timestamp', '')
+        sig = headers.get('x-webhook-signature', '')
+        if is_platform:
+            if not getattr(connection_or_cfg, 'encrypted_webhook_secret', ''):
+                raise ValidationError('Cashfree webhook secret is not configured.')
+            secret = decrypt_secret(connection_or_cfg.encrypted_webhook_secret)
+            signed = f'{ts}'.encode() + raw_body
+            expected = base64.b64encode(hmac.new(secret.encode(), signed, hashlib.sha256).digest()).decode()
+            if not sig or not hmac.compare_digest(expected, sig):
+                raise ValidationError('Invalid Cashfree webhook signature.')
+            try:
+                payload = json.loads(raw_body)
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValidationError('Invalid Cashfree webhook payload.') from error
+        else:
+            payload = verify_cashfree_webhook(connection_or_cfg, raw_body, sig, ts)
+        data = payload.get('data') or {}
+        link_data = data.get('link') or data
+        status = str(link_data.get('link_status') or '').upper()
+        link_id = str(link_data.get('link_id') or '')
+        if status == 'PAID':
+            amt = link_data.get('link_amount_paid') or link_data.get('link_amount')
+            return {
+                'outcome': 'paid',
+                'reference_id': link_id,
+                'provider_link_id': link_id,
+                'payment_id': str(data.get('cf_payment_id') or data.get('order_id') or link_data.get('cf_link_id') or link_id),
+                'amount_inr': Decimal(str(amt)) if amt is not None else None,
+                'event_id': headers.get('x-webhook-id') or (f"cf:{link_data.get('cf_link_id')}" if link_data.get('cf_link_id') else None),
+            }
+        if status in ('EXPIRED', 'CANCELLED', 'TERMINATED'):
+            return {
+                'outcome': 'cancelled',
+                'reference_id': link_id,
+                'provider_link_id': link_id,
+                'payment_id': '',
+                'amount_inr': None,
+                'event_id': headers.get('x-webhook-id') or None,
+            }
+        return {'outcome': 'ignored', 'reference_id': link_id, 'provider_link_id': link_id, 'payment_id': '', 'amount_inr': None, 'event_id': None}
+
+    if provider == 'phonepe':
+        x_verify = headers.get('X-VERIFY', '')
+        if is_platform:
+            cfg = decrypt_config(connection_or_cfg)
+            salt_key = cfg.get('salt_key', '')
+            salt_index = str(cfg.get('salt_index', '1'))
+            try:
+                body_json = json.loads(raw_body)
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValidationError('Invalid PhonePe webhook payload.') from error
+            response_b64 = body_json.get('response', '') if isinstance(body_json, dict) else ''
+            expected = hashlib.sha256(f'{response_b64}{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
+            if not response_b64 or not x_verify or not hmac.compare_digest(expected, x_verify):
+                raise ValidationError('Invalid PhonePe webhook signature.')
+            decoded = json.loads(base64.b64decode(response_b64))
+        else:
+            decoded = verify_phonepe_webhook(connection_or_cfg, raw_body, x_verify)
+        data = decoded.get('data') or {}
+        state = str(data.get('state') or '').upper()
+        code = str(decoded.get('code') or '').upper()
+        tx_id = str(data.get('merchantTransactionId') or '')
+        pay_id = str(data.get('transactionId') or tx_id)
+        paise = data.get('amount')
+        if code == 'PAYMENT_SUCCESS' or (decoded.get('success') and state == 'COMPLETED'):
+            return {
+                'outcome': 'paid',
+                'reference_id': tx_id,
+                'provider_link_id': tx_id,
+                'payment_id': pay_id,
+                'amount_inr': Decimal(paise) / Decimal('100') if paise is not None else None,
+                'event_id': f'pp:{pay_id}' if pay_id else None,
+            }
+        if code in ('PAYMENT_ERROR', 'PAYMENT_DECLINED', 'PAYMENT_CANCELLED', 'TIMED_OUT') or state in ('FAILED', 'CANCELLED', 'DECLINED'):
+            return {
+                'outcome': 'failed',
+                'reference_id': tx_id,
+                'provider_link_id': tx_id,
+                'payment_id': '',
+                'amount_inr': None,
+                'event_id': None,
+            }
+        return {'outcome': 'ignored', 'reference_id': tx_id, 'provider_link_id': tx_id, 'payment_id': '', 'amount_inr': None, 'event_id': None}
+
+    raise ValidationError('Unsupported payment gateway provider.')
+
+
+def create_checkout(connection, attempt, *, return_url='', callback_url=''):
     """Unified checkout link creator across API providers (Razorpay, Cashfree, PhonePe)."""
     if connection.provider == 'razorpay':
         return create_payment_link(connection, attempt)
@@ -284,6 +416,13 @@ def create_checkout(connection, attempt):
             'customer_details': {'customer_phone': (attempt.invoice.student.phone or '9999999999')[-10:]},
             'link_partial_payments': False,
         }
+        link_meta = {}
+        if return_url and return_url.startswith('https://'):
+            link_meta['return_url'] = return_url
+        if callback_url and callback_url.startswith('https://'):
+            link_meta['notify_url'] = callback_url
+        if link_meta:
+            payload['link_meta'] = link_meta
         req = Request(
             base_url,
             data=json.dumps(payload).encode(),
@@ -314,6 +453,10 @@ def create_checkout(connection, attempt):
             'redirectMode': 'REDIRECT',
             'paymentInstrument': {'type': 'PAY_PAGE'},
         }
+        if return_url and return_url.startswith('https://'):
+            body_dict['redirectUrl'] = return_url
+        if callback_url and callback_url.startswith('https://'):
+            body_dict['callbackUrl'] = callback_url
         encoded = base64.b64encode(json.dumps(body_dict).encode()).decode()
         checksum_raw = f'{encoded}/pg/v1/pay{cfg.get("salt_key", "")}'
         checksum = hashlib.sha256(checksum_raw.encode()).hexdigest() + f'###{cfg.get("salt_index", "1")}'

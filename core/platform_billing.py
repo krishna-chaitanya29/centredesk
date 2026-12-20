@@ -32,7 +32,7 @@ PLATFORM_PROVIDER_SPECS = {
         'what_it_is': 'Collects CentreDesk SaaS subscription payments from institute owners via Razorpay Payment Links (UPI, cards, netbanking) directly into your CentreDesk account.',
         'where_to_get': 'Razorpay Dashboard → Account & Settings → API Keys (Key ID & Key Secret) and Webhooks → Add New Webhook.',
         'url_label': 'Platform Razorpay Webhook URL',
-        'webhook_event': 'Paste this URL in Razorpay → Webhooks → Add New Webhook and tick payment_link.paid (under Payment Links).',
+        'webhook_event': 'Paste this URL in Razorpay → Webhooks → Add New Webhook and tick payment_link.paid (optionally also payment_link.expired & payment_link.cancelled). Extra events you tick are safely ignored without error.',
         'fields': [
             {'name': 'key_id', 'label': 'Key ID', 'required': True, 'secret': False, 'placeholder': 'rzp_test_... or rzp_live_...', 'help': 'Public Razorpay API Key ID from Account & Settings → API Keys (starts with rzp_live_ or rzp_test_).'},
             {'name': 'key_secret', 'label': 'Key Secret', 'required': True, 'secret': True, 'placeholder': 'Razorpay Key Secret', 'help': 'Private API Secret paired with Key ID (encrypted with Fernet at rest).'},
@@ -47,7 +47,7 @@ PLATFORM_PROVIDER_SPECS = {
         'what_it_is': 'Collects CentreDesk SaaS subscription payments via Cashfree Payment Links with automatic signature verification.',
         'where_to_get': 'Cashfree Merchant Dashboard → Developers → API Keys (App ID & Secret Key) and Developers → Webhooks.',
         'url_label': 'Platform Cashfree Webhook URL',
-        'webhook_event': 'Configure this endpoint in Cashfree Developers → Webhooks and enable Payment Link Paid events (PAYMENT_LINK_EVENT).',
+        'webhook_event': 'Configure this endpoint in Cashfree Developers → Webhooks and enable PAYMENT_LINK_EVENT (CentreDesk also passes notify_url automatically and handles PAID, EXPIRED, and CANCELLED).',
         'fields': [
             {'name': 'app_id', 'label': 'App ID (Client ID)', 'required': True, 'secret': False, 'placeholder': 'CF...', 'help': 'Cashfree x-client-id / App ID from Developers → API Keys.'},
             {'name': 'secret_key', 'label': 'Secret Key', 'required': True, 'secret': True, 'placeholder': 'cfsk_...', 'help': 'Cashfree x-client-secret generated alongside App ID.'},
@@ -62,7 +62,7 @@ PLATFORM_PROVIDER_SPECS = {
         'what_it_is': 'Collects CentreDesk SaaS subscription payments via PhonePe PG v1 Pay Page with server-to-server SHA-256 X-VERIFY verification.',
         'where_to_get': 'PhonePe Business Dashboard → Developer Settings / Production or UAT Credentials.',
         'url_label': 'Platform PhonePe S2S Callback URL',
-        'webhook_event': 'CentreDesk sends this URL automatically as callbackUrl on every checkout (also whitelist your domain in PhonePe if prompted).',
+        'webhook_event': 'Automatic: CentreDesk sends this exact URL as callbackUrl on every PhonePe checkout and normalizes COMPLETED / FAILED responses via X-VERIFY.',
         'fields': [
             {'name': 'merchant_id', 'label': 'Merchant ID', 'required': True, 'secret': False, 'placeholder': 'PGTESTPAYUAT or live MID', 'help': 'PhonePe Merchant ID (MID) issued for UAT sandbox or Production.'},
             {'name': 'salt_key', 'label': 'Salt Key', 'required': True, 'secret': True, 'placeholder': 'PhonePe Salt Key', 'help': 'PhonePe API Salt Key used to sign checkout payloads and verify callbacks.'},
@@ -227,7 +227,7 @@ def _http_json(url, *, method='POST', headers=None, payload=None):
     return result
 
 
-def create_platform_checkout_link(config, order, return_url=''):
+def create_platform_checkout_link(config, order, return_url='', callback_url=''):
     """Create a hosted online payment link for a SubscriptionOrder using CentreDesk's platform gateway."""
     if not config or not config.enabled:
         raise ValidationError('Online subscription gateway is not enabled by the platform admin.')
@@ -287,8 +287,13 @@ def create_platform_checkout_link(config, order, return_url=''):
             'customer_details': {'customer_phone': digits},
             'link_partial_payments': False,
         }
+        link_meta = {}
         if return_url and return_url.startswith('https://'):
-            payload['link_meta'] = {'return_url': return_url}
+            link_meta['return_url'] = return_url
+        if callback_url and callback_url.startswith('https://'):
+            link_meta['notify_url'] = callback_url
+        if link_meta:
+            payload['link_meta'] = link_meta
         res = _http_json(
             base_url,
             method='POST',
@@ -323,6 +328,8 @@ def create_platform_checkout_link(config, order, return_url=''):
             'redirectMode': 'REDIRECT',
             'paymentInstrument': {'type': 'PAY_PAGE'},
         }
+        if callback_url and callback_url.startswith('https://'):
+            payload_obj['callbackUrl'] = callback_url
         b64 = base64.b64encode(json.dumps(payload_obj).encode()).decode()
         checksum = hashlib.sha256(f'{b64}/pg/v1/pay{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
         res = _http_json(

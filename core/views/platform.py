@@ -35,7 +35,7 @@ from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
 from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
-from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
+from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, normalize_gateway_webhook_event, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
 from ..storage import read_person_photo
@@ -446,7 +446,8 @@ def platform_institute_detail(request, pk):
             if api_gw and api_gw.provider != 'payu':
                 try:
                     return_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': inst.slug}))
-                    link_id, payment_url = create_platform_checkout_link(api_gw, order, return_url=return_url)
+                    callback_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': api_gw.provider, 'token': api_gw.webhook_token}))
+                    link_id, payment_url = create_platform_checkout_link(api_gw, order, return_url=return_url, callback_url=callback_url)
                     order.provider_order_id = link_id
                     order.payment_url = payment_url
                     order.save(update_fields=['provider_order_id', 'payment_url'])
@@ -643,76 +644,33 @@ def platform_webhook(request, provider, token):
     cfg = get_object_or_404(PlatformGatewayConfig, provider=provider, webhook_token=token)
     if not cfg.enabled:
         return HttpResponse('Gateway disabled', status=403)
-    raw_body = request.body
     try:
-        if provider == 'razorpay':
-            payload = verify_platform_razorpay_signature(cfg, raw_body, request.headers.get('X-Razorpay-Signature', ''))
-            event_id = request.headers.get('X-Razorpay-Event-Id', '') or None
-            event_type = payload.get('event', '')
-            if event_type != 'payment_link.paid':
-                return HttpResponse('Ignored', status=200)
-            link_entity = ((payload.get('payload') or {}).get('payment_link') or {}).get('entity') or {}
-            pay_entity = ((payload.get('payload') or {}).get('payment') or {}).get('entity') or {}
-            ref_hex = link_entity.get('reference_id', '')
-            paise = link_entity.get('amount_paid') or pay_entity.get('amount')
-            payment_id = str(pay_entity.get('id') or '')
-            if link_entity.get('currency') != 'INR' or pay_entity.get('status') != 'captured' or not ref_hex:
-                return HttpResponse('Unverified payment', status=400)
-            order = SubscriptionOrder.objects.filter(token=uuid.UUID(ref_hex)).first()
-            if not order:
-                return HttpResponse('Order not found', status=404)
+        event = normalize_gateway_webhook_event(provider, cfg, request.body, request.headers, is_platform=True)
+        if event['outcome'] == 'ignored' or not event['reference_id']:
+            return HttpResponse('Ignored', status=200)
+        try:
+            ref_uuid = uuid.UUID(event['reference_id'])
+        except ValueError:
+            return HttpResponse('Ignored', status=200)
+        order = SubscriptionOrder.objects.filter(token=ref_uuid).first()
+        if not order:
+            # Valid signature for an order created outside platform billing (e.g. shared merchant account)
+            return HttpResponse('Ignored', status=200)
+        if event['outcome'] in ('cancelled', 'failed'):
+            if order.status in ('pending', 'pending_verification'):
+                order.status = 'cancelled' if event['outcome'] == 'cancelled' else 'failed'
+                order.save(update_fields=['status'])
+                audit(order.institute, None, f"subscription payment {event['outcome']} ({provider}) · {order.number}", order)
+            return HttpResponse('OK', status=200)
+        if event['outcome'] == 'paid':
             activate_paid_subscription_order(
                 order.pk,
-                provider_payment_id=payment_id,
-                event_id=event_id,
-                paid_amount_inr=Decimal(paise) / Decimal('100') if paise is not None else None,
+                provider_payment_id=event['payment_id'],
+                event_id=event['event_id'],
+                paid_amount_inr=event['amount_inr'],
             )
             return HttpResponse('OK', status=200)
-
-        if provider == 'cashfree':
-            payload = verify_platform_cashfree_signature(
-                cfg,
-                raw_body,
-                request.headers.get('x-webhook-timestamp', ''),
-                request.headers.get('x-webhook-signature', ''),
-            )
-            data = payload.get('data') or {}
-            link_data = data.get('link') or data
-            ref_hex = str(link_data.get('link_id') or '')
-            if not ref_hex or str(link_data.get('link_status') or '').upper() != 'PAID':
-                return HttpResponse('Ignored', status=200)
-            order = SubscriptionOrder.objects.filter(token=uuid.UUID(ref_hex)).first()
-            if not order:
-                return HttpResponse('Order not found', status=404)
-            activate_paid_subscription_order(
-                order.pk,
-                provider_payment_id=str(data.get('cf_payment_id') or link_data.get('cf_link_id') or ''),
-                event_id=request.headers.get('x-webhook-id') or None,
-                paid_amount_inr=link_data.get('link_amount_paid') or link_data.get('link_amount'),
-            )
-            return HttpResponse('OK', status=200)
-
-        if provider == 'phonepe':
-            import json as _json
-            body_json = _json.loads(raw_body)
-            payload = verify_platform_phonepe_signature(cfg, body_json.get('response', ''), request.headers.get('X-VERIFY', ''))
-            data = payload.get('data') or {}
-            if payload.get('code') != 'PAYMENT_SUCCESS':
-                return HttpResponse('Ignored', status=200)
-            ref_hex = str(data.get('merchantTransactionId') or '')
-            paise = data.get('amount')
-            order = SubscriptionOrder.objects.filter(token=uuid.UUID(ref_hex)).first()
-            if not order:
-                return HttpResponse('Order not found', status=404)
-            activate_paid_subscription_order(
-                order.pk,
-                provider_payment_id=str(data.get('transactionId') or ''),
-                event_id=f"phonepe:{data.get('transactionId')}" if data.get('transactionId') else None,
-                paid_amount_inr=Decimal(paise) / Decimal('100') if paise is not None else None,
-            )
-            return HttpResponse('OK', status=200)
-
-        return HttpResponse('Unsupported provider', status=400)
+        return HttpResponse('Ignored', status=200)
     except (ValidationError, ValueError) as exc:
         return HttpResponse(str(exc), status=400)
 

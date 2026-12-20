@@ -678,7 +678,7 @@ def collect_split_payment(tenant, user, invoice_id, cash_amount, online_amount, 
         attempt = create_online_attempt(tenant, user, invoice_id, online_amount, 'office')
     return payment, attempt
 
-def create_online_attempt(tenant, user, invoice_id, amount, source):
+def create_online_attempt(tenant, user, invoice_id, amount, source, *, return_url='', callback_url=''):
     from django.conf import settings
     if source not in ('office', 'public'): raise ValidationError('Invalid payment source.')
     with transaction.atomic():
@@ -694,7 +694,7 @@ def create_online_attempt(tenant, user, invoice_id, amount, source):
             raise ValidationError('This centre has not enabled an active online payment gateway for this environment.')
         attempt = OnlinePaymentAttempt.objects.create(institute=tenant, connection=connection, invoice=invoice, amount=amount, source=source, created_by=user)
     try:
-        link_id, url = create_payment_link(connection, attempt) if connection.provider == 'razorpay' else create_checkout(connection, attempt)
+        link_id, url = create_payment_link(connection, attempt) if connection.provider == 'razorpay' else create_checkout(connection, attempt, return_url=return_url, callback_url=callback_url)
     except ValidationError:
         # The provider may have created the link before our network failed. Keep the invoice reserved.
         OnlinePaymentAttempt.objects.filter(pk=attempt.pk, status='creating').update(status='reconcile')
@@ -703,6 +703,57 @@ def create_online_attempt(tenant, user, invoice_id, amount, source):
     attempt.save(update_fields=['provider_link_id', 'checkout_url', 'status'])
     audit(tenant, user, 'online payment link created', attempt)
     return attempt
+
+
+def record_webhook_online_settlement(connection, attempt, *, event_id, payment_ref, paid_amount_inr=None):
+    """Idempotently record a webhook-verified payment across Cashfree/PhonePe/other non-Razorpay gateways."""
+    if paid_amount_inr is not None and Decimal(str(paid_amount_inr)) != attempt.amount:
+        raise ValidationError('Paid amount does not match the payment link amount.')
+    with transaction.atomic():
+        Institute.objects.select_for_update().get(pk=attempt.institute_id)
+        attempt = OnlinePaymentAttempt.objects.select_for_update().select_related('invoice').get(pk=attempt.pk, connection=connection)
+        if GatewayWebhookEvent.objects.filter(connection=connection, event_id=event_id).exists() or attempt.status == 'paid':
+            return attempt.payment
+        if attempt.status not in ('pending', 'reconcile'):
+            return None
+        if attempt.amount > attempt.invoice.balance:
+            attempt.status = 'reconcile'
+            attempt.save(update_fields=['status'])
+            GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
+            audit(attempt.institute, None, 'gateway payment needs reconciliation', attempt)
+            return None
+        method = 'gateway_test' if connection.test_mode else 'gateway_live'
+        payment = Payment(
+            institute=attempt.institute,
+            invoice=attempt.invoice,
+            amount=attempt.amount,
+            method=method,
+            reference=str(payment_ref or event_id)[:120],
+            idempotency_key=attempt.token,
+            recorded_by=None,
+        )
+        payment.full_clean()
+        payment.save()
+        attempt.payment, attempt.status = payment, 'paid'
+        attempt.save(update_fields=['payment', 'status'])
+        GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
+        audit(attempt.institute, None, 'gateway payment confirmed', payment)
+        return payment
+
+
+def mark_webhook_attempt_closed(connection, attempt, *, status_value='failed', event_id=None):
+    """Mark an open OnlinePaymentAttempt as failed/cancelled when the gateway reports expiry/cancellation."""
+    with transaction.atomic():
+        Institute.objects.select_for_update().get(pk=attempt.institute_id)
+        attempt = OnlinePaymentAttempt.objects.select_for_update().get(pk=attempt.pk, connection=connection)
+        if attempt.status in ('pending', 'reconcile'):
+            attempt.status = status_value
+            attempt.save(update_fields=['status'])
+            if event_id and not GatewayWebhookEvent.objects.filter(connection=connection, event_id=event_id).exists():
+                GatewayWebhookEvent.objects.create(institute=attempt.institute, connection=connection, attempt=attempt, event_id=event_id)
+            audit(attempt.institute, None, 'gateway link closed without payment', attempt)
+            return True
+    return False
 
 def settle_online_attempt(connection, attempt, event_id):
     provider_payment_id = fetch_paid_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
