@@ -176,6 +176,10 @@ Google Sheets and Excel serialize numeric `.xlsx` cells as floats or scientific 
 ## ADR-025 — Auto-create missing batches during spreadsheet import (accepted 2026-12-20)
 In `import_students_csv()`, when a spreadsheet row specifies a `batch` name that does not yet exist in the institute's active batches, CentreDesk automatically creates the `Batch` (setting monthly `default_fee` and `due_day` from that row if supplied) and audits the auto-creation so subsequent rows with the same batch name enroll directly and inherit those batch fee defaults. All-lowercase batch names (e.g. `evening batch`) are automatically formatted into Title Case (`Evening Batch`) on save and import while preserving intentional mixed casing (`JEE Foundation`).
 
+## ADR-026 — Production payment status banners & live vs test checkout copy (accepted 2026-12-20)
+Updated `public_fee_profile.html`, `online_status.html`, `core/views/public.py`, and `core/views/fees.py` so `TEST MODE` / `test payment` / `test checkout` wording only appears when `connection.test_mode` is `True`; live connections display production wording (`View pending online payment`, `Pay securely via Razorpay`, `Online payment confirmed and recorded`). Added a clear `Saved & running` status summary banner with `Key ID`, `Key secret: Saved`, and `Webhook secret: Saved` indicators on `gateway_settings.html`, and disabled `SANDBOX_ENABLED=0` in production `.env`.
+
+
 
 
 

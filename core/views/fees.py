@@ -718,6 +718,7 @@ def gateway_settings(request):
         provider_cards.append({
             'key': key, 'label': meta['label'], 'summary': meta['summary'], 'kind': meta['kind'],
             'configured': bool(c), 'enabled': bool(c and c.enabled), 'is_default': bool(c and c.is_default),
+            'test_mode': bool(c and c.test_mode),
             'ready': is_connection_ready(c), 'active_tab': key == provider,
         })
     webhook_url = None
@@ -780,7 +781,7 @@ def verify_office_online(request, token):
         return redirect('office_online_status', slug=request.tenant.slug, token=token)
     try:
         payment = settle_online_attempt(attempt.connection, attempt, f'manual:{attempt.token.hex}')
-        if payment: messages.success(request, 'Provider-confirmed test payment recorded.')
+        if payment: messages.success(request, 'Provider-confirmed test payment recorded.' if attempt.connection.test_mode else 'Online payment confirmed and recorded.')
         else: messages.warning(request, 'Provider payment needs reconciliation; no receipt was created.')
     except ValidationError as error:
         try:

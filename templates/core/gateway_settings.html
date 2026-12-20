@@ -15,9 +15,9 @@
       <div class="panel-heading">
         <strong>{{ card.label }}</strong>
         {% if card.is_default and card.enabled %}
-          <span class="badge success">Active default</span>
+          <span class="badge success">Active default · {% if card.kind == 'api' %}{% if card.test_mode %}Test{% else %}Live{% endif %}{% else %}Live{% endif %}</span>
         {% elif card.enabled %}
-          <span class="badge">Enabled</span>
+          <span class="badge">Enabled · {% if card.kind == 'api' %}{% if card.test_mode %}Test{% else %}Live{% endif %}{% else %}Live{% endif %}</span>
         {% elif card.configured %}
           <span class="badge neutral">Saved</span>
         {% else %}
@@ -36,8 +36,22 @@
       <h2>Configure {{ spec.label }}</h2>
       <p class="muted">{{ spec.summary }}</p>
     </div>
-    {% if connection %}<span class="badge {% if gateway_ready %}success{% else %}warning{% endif %}">{% if gateway_ready %}Ready{% else %}Incomplete or disabled{% endif %}</span>{% endif %}
+    {% if connection %}<span class="badge {% if gateway_ready %}success{% else %}warning{% endif %}">{% if gateway_ready %}Saved &amp; running · {% if spec.kind == 'api' %}{% if connection.test_mode %}Test mode{% else %}Live mode{% endif %}{% else %}Live{% endif %}{% else %}Saved · disabled or incomplete{% endif %}</span>{% endif %}
   </div>
+
+  {% if gateway_ready %}
+  <div class="notice success spaced">
+    <strong>{{ spec.label }} configuration is saved &amp; running ({% if spec.kind == 'api' %}{% if connection.test_mode %}Test / Sandbox{% else %}Live real payments{% endif %}{% else %}Active{% endif %}).</strong>
+    {% if provider == 'razorpay' %}
+    <div class="fee-chip-row" style="margin-top:6px;">
+      <span class="fee-chip info">Key ID: {{ connection.key_id }}</span>
+      <span class="fee-chip success">Key secret: Saved ✓</span>
+      <span class="fee-chip success">Webhook secret: Saved ✓</span>
+    </div>
+    {% endif %}
+    <small class="muted" style="display:block;margin-top:6px;">You can edit any field below anytime (leave secrets blank to keep saved values) and click <strong>Save {{ spec.label }} settings</strong>.</small>
+  </div>
+  {% endif %}
 
   {% if spec.kind == 'api' and not encryption_ready %}
   <div class="notice warning">Server setup required: set <code>GATEWAY_ENCRYPTION_KEY</code> in <code>.env</code> before saving API credentials.</div>

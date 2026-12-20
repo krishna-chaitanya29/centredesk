@@ -3023,6 +3023,8 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
                 gw_get = self.client.get(gw_url)
                 self.assertContains(gw_get, str(conn.webhook_token))
                 self.assertContains(gw_get, 'payment_link.paid')
+                self.assertContains(gw_get, 'Live real payments')
+                self.assertContains(gw_get, 'Key secret: Saved')
 
                 def provider_response(c, method, suffix='', payload=None):
                     if method == 'POST':
@@ -3031,6 +3033,20 @@ class DiscontinueAndDeleteLifecycleTests(TestCase):
 
                 with patch('core.online_gateway._request', side_effect=provider_response):
                     attempt = create_online_attempt(self.inst, self.owner, self.invoice_due.pk, Decimal('1500'), 'public')
+                    # Verify parent portal & online status show LIVE wording (not test/sandbox wording)
+                    self.client.logout()
+                    s = self.client.session
+                    s[f'public_fee_verified_{self.inst.pk}'] = [self.student.pk]
+                    s.save()
+                    portal_res = self.client.get(reverse('public_fee_profile', kwargs={'slug': self.inst.slug, 'pk': self.student.pk}))
+                    self.assertNotContains(portal_res, 'TEST MODE')
+                    self.assertNotContains(portal_res, 'View pending test payment')
+                    self.assertContains(portal_res, 'View pending online payment')
+                    status_res = self.client.get(reverse('public_online_status', kwargs={'slug': self.inst.slug, 'pk': self.student.pk, 'token': attempt.token}))
+                    self.assertNotContains(status_res, 'TEST MODE')
+                    self.assertContains(status_res, 'Pay securely via Razorpay')
+                    self.client.force_login(self.owner)
+
                     event = {'event': 'payment_link.paid', 'payload': {'payment_link': {'entity': {'id': 'plink_Live1'}}}}
                     raw = json.dumps(event).encode()
                     sig = hmac.new(b'live-wh-sec', raw, hashlib.sha256).hexdigest()

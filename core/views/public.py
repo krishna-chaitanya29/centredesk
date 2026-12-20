@@ -208,7 +208,7 @@ def verify_public_online(request, slug, pk, token):
         return redirect('public_online_status', slug=slug, pk=student.pk, token=token)
     try:
         payment = settle_online_attempt(attempt.connection, attempt, f'manual:{attempt.token.hex}')
-        if payment: messages.success(request, 'Provider-confirmed test payment recorded.')
+        if payment: messages.success(request, 'Provider-confirmed test payment recorded.' if attempt.connection.test_mode else 'Online payment confirmed and recorded.')
         else: messages.warning(request, 'The centre needs to reconcile this payment.')
     except ValidationError as error:
         try:

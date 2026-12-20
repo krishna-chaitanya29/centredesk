@@ -22,11 +22,15 @@
   </div>
 
   {% if attempt.status == 'pending' %}
+    {% if attempt.connection.test_mode %}
     <div class="notice warning">TEST MODE — no real money moves. This is a payment request, not a receipt. Only a signed provider webhook and a matching provider fetch can confirm it.</div>
-    {% if not public %}
-      <img class="online-qr" src="{% url 'office_online_qr' tenant.slug attempt.token %}" alt="QR code for the Razorpay test checkout link">
+    {% else %}
+    <div class="notice">Complete your payment securely via <strong>{{ attempt.connection.get_provider_display }}</strong>. Your official receipt will be issued automatically once confirmed.</div>
     {% endif %}
-    <p><a class="button" href="{{ attempt.checkout_url }}" target="_blank" rel="noopener noreferrer">Open Razorpay test checkout</a></p>
+    {% if not public %}
+      <img class="online-qr" src="{% url 'office_online_qr' tenant.slug attempt.token %}" alt="QR code for the online checkout link">
+    {% endif %}
+    <p><a class="button" href="{{ attempt.checkout_url }}" target="_blank" rel="noopener noreferrer">{% if attempt.connection.test_mode %}Open {{ attempt.connection.get_provider_display }} test checkout{% else %}Pay securely via {{ attempt.connection.get_provider_display }} →{% endif %}</a></p>
     <div class="actions" style="justify-content:center">
       {% if public %}
         <form method="post" action="{% url 'verify_public_online' institute.slug attempt.invoice.student.pk attempt.token %}">
@@ -45,7 +49,7 @@
     </div>
     <p class="muted spaced">This asks Razorpay to verify the exact amount and captured payment. If checkout is still processing, wait and check again.</p>
   {% elif attempt.status == 'paid' %}
-    <div class="notice success">Provider-confirmed test payment recorded. Receipt {{ attempt.payment.number }} is available in the fee account.</div>
+    <div class="notice success">{% if attempt.connection.test_mode %}Provider-confirmed test payment recorded.{% else %}Online payment confirmed and recorded.{% endif %} Receipt {{ attempt.payment.number }} is available in the fee account.</div>
   {% elif attempt.status == 'reconcile' or attempt.status == 'creating' %}
     <div class="notice warning">
       {% if attempt.provider_link_id %}
