@@ -78,15 +78,31 @@
     </div>
   </div>
 
-  {% if site.demo_video_url %}
-  <div class="demo-video-embed spaced">
-    {% if '.mp4' in site.demo_video_url or '.webm' in site.demo_video_url %}
-      <video controls autoplay muted loop playsinline preload="metadata" poster="{% static 'demo-poster.svg' %}" src="{{ site.demo_video_url }}"></video>
-    {% else %}
-      <a class="button secondary" href="{{ site.demo_video_url }}" target="_blank" rel="noopener noreferrer">Watch hosted product video ↗</a>
-    {% endif %}
+  {% static 'demo.mp4' as default_demo_video %}
+  {% firstof site.demo_video_url default_demo_video as active_demo_video %}
+  <div class="demo-video-showcase spaced">
+    <div class="demo-video-embed">
+      {% if '.mp4' in active_demo_video or '.webm' in active_demo_video %}
+        <video controls autoplay muted loop playsinline preload="metadata" poster="{% static 'demo-poster.jpg' %}" src="{{ active_demo_video }}"></video>
+      {% else %}
+        <a class="button secondary" href="{{ active_demo_video }}" target="_blank" rel="noopener noreferrer">Watch hosted product video ↗</a>
+      {% endif %}
+    </div>
+    <div class="demo-video-copy">
+      <span class="badge info">40-second product film</span>
+      <h3>See how coaching centres run daily operations on CentreDesk</h3>
+      <ul class="demo-video-points">
+        <li>Mark batch attendance cleanly on mobile in under 30 seconds</li>
+        <li>Track student fees month-by-month with 0% UPI QR or Razorpay / Cashfree / PhonePe</li>
+        <li>Bulk import students &amp; teachers from Excel or Google Sheets with custom roll numbers</li>
+        <li>Full owner control with staff role permissions &amp; read-only expiry protection</li>
+      </ul>
+      <div class="actions">
+        <a class="button" href="{% url 'signup' %}">{{ site.primary_cta_label }}</a>
+        <a class="button secondary" href="#pricing">View annual plans</a>
+      </div>
+    </div>
   </div>
-  {% endif %}
 
   <div class="demo-browser-frame" data-scene="0" id="demo-viewport">
     <div class="demo-progress-bar"><span id="demo-progress-fill"></span></div>

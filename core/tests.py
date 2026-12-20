@@ -1238,6 +1238,9 @@ class AppTests(TestCase):
         self.assertContains(landing, 'kc.koti85131@gmail.com')
         self.assertContains(landing, '+91 8309291184')
         self.assertContains(landing, 'id="demo-cinema"')
+        landing_html = landing.content.decode()
+        self.assertRegex(landing_html, r'demo(?:\.[0-9a-f]+)?\.mp4')
+        self.assertRegex(landing_html, r'demo-poster(?:\.[0-9a-f]+)?\.jpg')
         reg = self.client.post(reverse('signup'), {
             'username': 'myacademy_owner',
             'email': 'owner@myacademy.in',
