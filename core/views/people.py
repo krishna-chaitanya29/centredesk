@@ -119,6 +119,7 @@ def person_detail(request, pk):
     invoices = []
     fee_billed = fee_paid = fee_pending = Decimal('0')
     has_billing_setup = False
+    fee_status_label = 'No bills'
     unpaid_invoices_count = 0
     if person.kind == 'student' and 'finance' in request.permissions:
         all_student_invoices = list(Invoice.objects.filter(institute=request.tenant, student=person).prefetch_related('payments').order_by('-due_date', '-pk'))
@@ -127,7 +128,16 @@ def person_detail(request, pk):
         fee_paid = sum((i.paid for i in all_student_invoices), Decimal('0'))
         fee_pending = sum((i.balance for i in all_student_invoices), Decimal('0'))
         unpaid_invoices_count = sum(1 for i in all_student_invoices if not i.waived and i.balance > 0)
-        has_billing_setup = bool(all_student_invoices) or BillingSchedule.objects.filter(institute=request.tenant, student=person).exists()
+        schedule = BillingSchedule.objects.filter(institute=request.tenant, student=person).first()
+        has_billing_setup = bool(all_student_invoices) or bool(schedule)
+        if fee_pending > 0:
+            fee_status_label = f'₹{fee_pending:.0f} due' if fee_pending == int(fee_pending) else f'₹{fee_pending:.2f} due'
+        elif not all_student_invoices:
+            fee_status_label = 'Inactive plan' if (schedule and not schedule.active) else 'No bills'
+        elif fee_paid > 0:
+            fee_status_label = 'Paid'
+        else:
+            fee_status_label = 'No payment due'
     elif person.kind == 'student':
         unpaid_invoices_count = sum(
             1 for i in Invoice.objects.filter(institute=request.tenant, student=person, waived=False).prefetch_related('payments')
@@ -154,6 +164,7 @@ def person_detail(request, pk):
         'fee_paid': fee_paid,
         'fee_pending': fee_pending,
         'has_billing_setup': has_billing_setup,
+        'fee_status_label': fee_status_label,
         'unpaid_invoices_count': unpaid_invoices_count,
         'delete_impact': delete_impact,
         'discontinued_event': discontinued_event,

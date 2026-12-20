@@ -63,7 +63,7 @@ def centre_home(request):
     has_gateway = PaymentGatewayConnection.objects.filter(institute=t, enabled=True).exists()
     onboarding_steps = [
         {'done': has_gateway, 'label': 'Connect UPI ID or payment gateway', 'url': reverse('gateway_settings', kwargs={'slug': t.slug}) if request.membership.role == 'owner' else reverse('institute_settings', kwargs={'slug': t.slug})},
-        {'done': teachers_count > 0, 'label': 'Add teaching staff', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'person'})},
+        {'done': teachers_count > 0, 'label': 'Add teaching staff', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'teacher'})},
         {'done': batches_count > 0, 'label': 'Create first batch', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'batch'})},
         {'done': students_count > 0 and sessions_count > 0, 'label': 'Enroll students & schedule', 'url': reverse('add', kwargs={'slug': t.slug, 'kind': 'session'})},
     ]

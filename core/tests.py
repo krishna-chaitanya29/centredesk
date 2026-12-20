@@ -3320,3 +3320,132 @@ class CustomClientSubscriptionPricingTests(TestCase):
             self.sub.refresh_from_db()
             self.assertEqual(upi_order.status, 'paid')
             self.assertEqual(self.sub.status, 'active')
+
+
+class RegressionFixesAndSubscriptionBoundaryTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user('fix_owner', 'fix@example.com', 'FixPass123!')
+        self.inst = Institute.objects.create(name='Zenith Prep', slug='zenith-prep', person_code_prefix='ZP')
+        Membership.objects.create(user=self.owner, institute=self.inst, role='owner')
+        self.today = timezone.localdate()
+        self.sub = Subscription.objects.create(
+            institute=self.inst,
+            plan='starter',
+            status='active',
+            valid_until=self.today + timedelta(days=20),
+            custom_student_limit=2,
+        )
+        self.client.force_login(self.owner)
+
+    def test_f04_home_checklist_add_teaching_staff_targets_add_teacher(self):
+        home_res = self.client.get(reverse('centre_home', kwargs={'slug': self.inst.slug}))
+        self.assertEqual(home_res.status_code, 200)
+        teacher_url = reverse('add', kwargs={'slug': self.inst.slug, 'kind': 'teacher'})
+        self.assertContains(home_res, teacher_url)
+        # Teacher add view renders without student guardian/fee fields
+        add_teacher_res = self.client.get(teacher_url)
+        self.assertEqual(add_teacher_res.status_code, 200)
+        self.assertNotContains(add_teacher_res, 'Guardian name')
+
+    def test_t23_profile_fee_status_distinguishes_inactive_plan_no_bills_and_paid(self):
+        student = Person.objects.create(institute=self.inst, kind='student', code='QA001', name='QA Student', active=True)
+        detail_url = reverse('person_detail', kwargs={'slug': self.inst.slug, 'pk': student.pk})
+
+        # 1. No billing setup and no invoices -> "No bills" (never "Paid")
+        res0 = self.client.get(detail_url)
+        self.assertContains(res0, '<span>Fee status</span><strong>No bills</strong>', html=True)
+
+        # 2. Inactive billing plan and 0 invoices -> "Inactive plan"
+        sched = BillingSchedule.objects.create(
+            institute=self.inst,
+            student=student,
+            amount=Decimal('1'),
+            starts_on=self.today + timedelta(days=12),
+            due_day=5,
+            active=False,
+        )
+        res1 = self.client.get(detail_url)
+        self.assertContains(res1, '<span>Fee status</span><strong>Inactive plan</strong>', html=True)
+
+        # 3. Waived invoice with 0 payments -> "No payment due"
+        inv = Invoice.objects.create(
+            institute=self.inst,
+            student=student,
+            description='Tuition · Jan',
+            amount=Decimal('500'),
+            due_date=self.today,
+            waived=True,
+        )
+        res2 = self.client.get(detail_url)
+        self.assertContains(res2, '<span>Fee status</span><strong>No payment due</strong>', html=True)
+
+        # 4. Real unpaid invoice -> "₹500 due"; once paid -> "Paid"
+        inv.waived = False
+        inv.save(update_fields=['waived'])
+        self.assertContains(self.client.get(detail_url), '<span>Fee status</span><strong>₹500 due</strong>', html=True)
+        Payment.objects.create(institute=self.inst, invoice=inv, amount=Decimal('500'), method='cash', status='confirmed')
+        self.assertContains(self.client.get(detail_url), '<span>Fee status</span><strong>Paid</strong>', html=True)
+        sched.delete()
+
+    def test_people_mobile_css_mutual_exclusion_and_search_renders_cleanly(self):
+        Person.objects.create(institute=self.inst, kind='student', code='QA001', name='QA Alpha', active=True)
+        people_res = self.client.get(f"{reverse('people', kwargs={'slug': self.inst.slug})}?q=QA001")
+        self.assertEqual(people_res.status_code, 200)
+        self.assertContains(people_res, 'QA Alpha')
+        # Verify static CSS explicitly keeps desktop list hidden at <=900px even after .batch-member-list
+        with open(os.path.join(settings.BASE_DIR, 'static', 'app.css'), encoding='utf-8') as f:
+            css = f.read()
+        self.assertIn('.batch-member-list.people-desktop-list', css)
+
+    def test_subscription_purchase_renewal_expiry_and_student_plan_limit_boundary(self):
+        from .models import SubscriptionOrder
+        from .platform_billing import activate_paid_subscription_order
+
+        # 1. Plan-limit boundary: 2 active students allowed, 3rd blocked when custom_student_limit=2
+        add_student_url = reverse('add', kwargs={'slug': self.inst.slug, 'kind': 'person'})
+        def _student_payload(idx):
+            return {
+                'name': f'Student {idx}',
+                'kind': 'student',
+                'code_prefix': 'ZP',
+                'guardian': f'Guardian {idx}',
+                'phone': f'987654320{idx}',
+                'joined_on': self.today.isoformat(),
+                'active': 'on',
+            }
+        for idx in (1, 2):
+            ok = self.client.post(add_student_url, _student_payload(idx))
+            self.assertEqual(ok.status_code, 302)
+        self.assertEqual(Person.objects.filter(institute=self.inst, kind='student', active=True).count(), 2)
+
+        blocked = self.client.post(add_student_url, _student_payload(3))
+        self.assertEqual(blocked.status_code, 200)
+        self.assertContains(blocked, 'Active student limit reached for this plan.')
+        self.assertEqual(Person.objects.filter(institute=self.inst, kind='student', active=True).count(), 2)
+
+        # 2. Purchase + renewal: activating annual Growth order extends valid_until (+365 days) and increases student limit to 500
+        old_end = self.sub.valid_until
+        order = SubscriptionOrder.objects.create(
+            institute=self.inst, plan='growth', billing_cycle='annual', amount_inr=9990,
+            provider='razorpay', test_mode=False, status='pending', created_by=self.owner,
+        )
+        self.sub.custom_student_limit = None
+        self.sub.save(update_fields=['custom_student_limit'])
+        activate_paid_subscription_order(order.pk, provider_payment_id='pay_renew_1')
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.plan, 'growth')
+        self.assertEqual(self.sub.valid_until, old_end + timedelta(days=365))
+        self.assertTrue(self.sub.writable)
+        # Now 3rd student succeeds on Growth plan
+        now_ok = self.client.post(add_student_url, _student_payload(3))
+        self.assertEqual(now_ok.status_code, 302)
+
+        # 3. Expiry boundary: expired valid_until enters read-only mode and blocks writes
+        self.sub.valid_until = self.today - timedelta(days=1)
+        self.sub.save(update_fields=['valid_until'])
+        self.sub.refresh_from_db()
+        self.assertFalse(self.sub.writable)
+        expired_post = self.client.post(add_student_url, _student_payload(4))
+        self.assertEqual(expired_post.status_code, 200)
+        self.assertContains(expired_post, 'Your subscription is read-only.')
+        self.assertEqual(Person.objects.filter(institute=self.inst, kind='student', active=True).count(), 3)

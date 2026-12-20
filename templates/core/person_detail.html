@@ -34,7 +34,7 @@
   <div class="fee-totals">
     <div><span>Attendance</span><strong>{% if att_total %}{{ att_percent }}%{% else %}No data{% endif %}</strong></div>
     {% if person.kind == 'student' and 'finance' in permissions %}
-    <div><span>Fee status</span><strong>{% if not has_billing_setup %}No bills{% elif fee_pending > 0 %}₹{{ fee_pending|floatformat:0 }} due{% else %}Paid{% endif %}</strong></div>
+    <div><span>Fee status</span><strong>{{ fee_status_label }}</strong></div>
     {% endif %}
   </div>
 </section>

@@ -1936,8 +1936,11 @@ th:last-child, td:last-child { padding-right: 20px; }
 .compact-record .actions { margin-top: 12px; }
 .compact-record .empty { border: 0; }
 @media (max-width: 900px) {
-  .people-table, .people-desktop-list, .schedule-table { display: none; }
-  .people-compact, .schedule-compact { display: block; }
+  .people-table, .people-desktop-list, .batch-member-list.people-desktop-list, .schedule-table { display: none; }
+  .people-compact, .compact-records.people-compact, .schedule-compact { display: block; }
+}
+@media (min-width: 901px) {
+  .people-compact, .compact-records.people-compact, .schedule-compact { display: none; }
 }
 
 @media (max-width: 1024px) {
