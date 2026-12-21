@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, BatchFeeInstallment, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
 from .spreadsheet import read_spreadsheet_rows
-from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready, get_active_connection, is_connection_ready
+from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, verify_connection_attempt_status, cancel_connection_attempt, gateway_ready, get_active_connection, is_connection_ready
 
 def add_months(first, count):
     month = first.year * 12 + first.month - 1 + count
@@ -941,7 +941,7 @@ def collect_split_payment(tenant, user, invoice_id, cash_amount, online_amount, 
         attempt = create_online_attempt(tenant, user, invoice_id, online_amount, 'office')
     return payment, attempt
 
-def create_online_attempt(tenant, user, invoice_id, amount, source, *, return_url='', callback_url=''):
+def create_online_attempt(tenant, user, invoice_id, amount, source, *, return_url='', callback_url='', payu_url=''):
     from django.conf import settings
     if source not in ('office', 'public'): raise ValidationError('Invalid payment source.')
     with transaction.atomic():
@@ -957,7 +957,7 @@ def create_online_attempt(tenant, user, invoice_id, amount, source, *, return_ur
             raise ValidationError('This centre has not enabled an active online payment gateway for this environment.')
         attempt = OnlinePaymentAttempt.objects.create(institute=tenant, connection=connection, invoice=invoice, amount=amount, source=source, created_by=user)
     try:
-        link_id, url = create_payment_link(connection, attempt) if connection.provider == 'razorpay' else create_checkout(connection, attempt, return_url=return_url, callback_url=callback_url)
+        link_id, url = create_payment_link(connection, attempt, callback_url=return_url) if connection.provider == 'razorpay' else create_checkout(connection, attempt, return_url=return_url, callback_url=callback_url, payu_url=payu_url)
     except ValidationError:
         # The provider may have created the link before our network failed. Keep the invoice reserved.
         OnlinePaymentAttempt.objects.filter(pk=attempt.pk, status='creating').update(status='reconcile')
@@ -1019,7 +1019,13 @@ def mark_webhook_attempt_closed(connection, attempt, *, status_value='failed', e
     return False
 
 def settle_online_attempt(connection, attempt, event_id):
-    provider_payment_id = fetch_paid_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
+    if connection.provider == 'razorpay':
+        provider_payment_id = fetch_paid_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
+    else:
+        st = verify_connection_attempt_status(connection, attempt)
+        if st['outcome'] != 'paid':
+            raise ValidationError('The provider has not confirmed this exact payment.')
+        provider_payment_id = st['payment_id'] or attempt.provider_link_id or attempt.token.hex
     with transaction.atomic():
         Institute.objects.select_for_update().get(pk=attempt.institute_id)
         attempt = OnlinePaymentAttempt.objects.select_for_update().select_related('invoice').get(pk=attempt.pk, connection=connection)
@@ -1045,7 +1051,12 @@ def settle_online_attempt(connection, attempt, event_id):
 
 def close_inactive_online_attempt(connection, attempt):
     if not attempt.provider_link_id: return False
-    if not fetch_closed_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex): return False
+    if connection.provider == 'razorpay':
+        is_closed = fetch_closed_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
+    else:
+        st = verify_connection_attempt_status(connection, attempt)
+        is_closed = st['outcome'] == 'closed'
+    if not is_closed: return False
     with transaction.atomic():
         Institute.objects.select_for_update().get(pk=attempt.institute_id)
         attempt = OnlinePaymentAttempt.objects.select_for_update().get(pk=attempt.pk, connection=connection)
@@ -1073,8 +1084,9 @@ def cancel_online_attempt(tenant, user, token):
                 return payment
         except ValidationError:
             pass
-        if not cancel_payment_link(connection, link_id, amount, ref):
-            raise ValidationError('The provider link could not be cancelled. Check Razorpay before unlocking this invoice.')
+        cancelled_ok = cancel_payment_link(connection, link_id, amount, ref) if connection.provider == 'razorpay' else cancel_connection_attempt(connection, attempt)
+        if not cancelled_ok:
+            raise ValidationError(f'The provider link could not be cancelled. Check {connection.get_provider_display()} before unlocking this invoice.')
     with transaction.atomic():
         lock_writable(tenant)
         attempt = OnlinePaymentAttempt.objects.select_for_update().get(token=token, institute=tenant)

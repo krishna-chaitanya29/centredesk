@@ -21,7 +21,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .models import AuditEvent, Institute, PlatformGatewayConfig, Subscription, SubscriptionOrder
-from .online_gateway import decrypt_config, decrypt_secret, encrypt_config, encrypt_secret
+from .online_gateway import decrypt_config, decrypt_secret, encrypt_config, encrypt_secret, verify_payu_response_hash, verify_payu_transaction
 
 PLATFORM_PROVIDER_SPECS = {
     'razorpay': {
@@ -71,13 +71,13 @@ PLATFORM_PROVIDER_SPECS = {
     },
     'payu': {
         'label': 'PayU',
-        'adapter_status': 'config_only',
-        'status_label': 'Config saved · sandbox verification needed',
-        'summary': 'Encrypted credential storage and SHA-512 hash verification helper for PayU.',
-        'what_it_is': 'Stores encrypted PayU Merchant credentials for platform billing (currently config-only; keep Razorpay, Cashfree, or PhonePe active for live automated checkout).',
+        'adapter_status': 'ready',
+        'status_label': 'Hosted Checkout + Verify API ready',
+        'summary': 'PayU Hosted Checkout with SHA-512 hash verification and Verify API.',
+        'what_it_is': 'Collects CentreDesk SaaS subscription payments via PayU Hosted Checkout (UPI, cards, netbanking) with SHA-512 callback and status verification.',
         'where_to_get': 'PayU Dashboard → Profile / Integration Details → Key & Salt.',
         'url_label': 'Platform PayU Webhook / Callback URL',
-        'webhook_event': 'Platform callback endpoint allocated for PayU webhook/notification setup.',
+        'webhook_event': 'Paste this URL in PayU Dashboard → Settings → Webhooks. CentreDesk also verifies SHA-512 hash automatically on checkout return.',
         'fields': [
             {'name': 'merchant_key', 'label': 'Merchant Key', 'required': True, 'secret': False, 'placeholder': 'PayU Merchant Key', 'help': '6–12 character PayU Merchant Key from Integration Details.'},
             {'name': 'merchant_salt', 'label': 'Merchant Salt', 'required': True, 'secret': True, 'placeholder': 'PayU Merchant Salt', 'help': 'PayU Merchant Salt used for SHA-512 transaction hash verification.'},
@@ -227,12 +227,10 @@ def _http_json(url, *, method='POST', headers=None, payload=None):
     return result
 
 
-def create_platform_checkout_link(config, order, return_url='', callback_url=''):
+def create_platform_checkout_link(config, order, return_url='', callback_url='', payu_url=''):
     """Create a hosted online payment link for a SubscriptionOrder using CentreDesk's platform gateway."""
     if not config or not config.enabled:
         raise ValidationError('Online subscription gateway is not enabled by the platform admin.')
-    if config.provider == 'payu':
-        raise ValidationError('PayU adapter requires merchant sandbox verification before live checkout.')
 
     amount_inr = int(order.amount_inr)
     paise = amount_inr * 100
@@ -343,6 +341,14 @@ def create_platform_checkout_link(config, order, return_url='', callback_url='')
         if not res.get('success') or not url.startswith('https://'):
             raise ValidationError('PhonePe did not return a valid payment URL.')
         return order.token.hex, url
+
+    if config.provider == 'payu':
+        key = cfg.get('merchant_key', '') or config.key_id
+        salt = cfg.get('merchant_salt', '') or (decrypt_secret(config.encrypted_key_secret) if config.encrypted_key_secret else '')
+        if not key or not salt:
+            raise ValidationError('PayU Merchant Key and Salt must be configured first.')
+        checkout_target = payu_url or return_url or ('https://test.payu.in/_payment' if config.test_mode else 'https://secure.payu.in/_payment')
+        return order.token.hex, checkout_target
 
     raise ValidationError('Unsupported platform payment provider.')
 
@@ -483,27 +489,136 @@ def verify_platform_razorpay_callback(config, institute, params, *, actor=None):
     )
 
 
-def sync_platform_razorpay_order(config, order, *, actor=None):
-    """Fetch live payment link status from Razorpay API and activate SubscriptionOrder if paid."""
-    if not config or not config.enabled or config.provider != 'razorpay' or not order.provider_order_id:
-        raise ValidationError('Cannot verify Razorpay link status for this order.')
-    secret = decrypt_secret(config.encrypted_key_secret)
-    auth = base64.b64encode(f'{config.key_id}:{secret}'.encode()).decode()
-    res = _http_json(
-        f'{RAZORPAY_LINKS_URL}/{order.provider_order_id}',
-        method='GET',
-        headers={'Authorization': f'Basic {auth}', 'Content-Type': 'application/json'},
-    )
-    if res.get('status') != 'paid':
+def verify_platform_payu_callback(config, institute, params, *, actor=None):
+    """Verify PayU POST return callback SHA-512 signature and activate SubscriptionOrder if paid."""
+    if not config or not config.enabled or config.provider != 'payu':
+        raise ValidationError('Platform PayU gateway is not active.')
+    cfg = decrypt_config(config)
+    key = cfg.get('merchant_key', '') or config.key_id
+    salt = cfg.get('merchant_salt', '') or (decrypt_secret(config.encrypted_key_secret) if config.encrypted_key_secret else '')
+    if not key or not salt:
+        raise ValidationError('Platform PayU credentials are incomplete.')
+    if not verify_payu_response_hash(key, salt, params):
+        raise ValidationError('Invalid PayU return signature.')
+    txnid = (params.get('txnid') or '').strip()
+    status_str = (params.get('status') or '').strip().lower()
+    mihpayid = (params.get('mihpayid') or txnid).strip()
+    amt_raw = (params.get('amount') or '').strip()
+    order = SubscriptionOrder.objects.filter(institute=institute, provider='payu', provider_order_id=txnid).first()
+    if not order and txnid:
+        try:
+            import uuid as _uuid
+            order = SubscriptionOrder.objects.filter(institute=institute, token=_uuid.UUID(txnid)).first()
+        except ValueError:
+            order = None
+    if not order:
+        raise ValidationError('Matching PayU subscription order was not found.')
+    if status_str != 'success':
+        if order.status == 'pending' and status_str in ('failure', 'failed', 'cancelled'):
+            order.status = 'failed'
+            order.save(update_fields=['status'])
         return order, False
-    payments = res.get('payments') or []
-    payment_id = str((payments[0] or {}).get('payment_id') or order.provider_order_id)[:120] if payments else order.provider_order_id
-    paid_paise = res.get('amount_paid')
-    paid_inr = Decimal(str(paid_paise)) / Decimal('100') if paid_paise is not None else None
+    paid_inr = Decimal(amt_raw) if amt_raw else None
     return activate_paid_subscription_order(
         order.pk,
-        provider_payment_id=payment_id,
-        event_id=f'sync:{payment_id}'[:120],
+        provider_payment_id=mihpayid[:120],
+        event_id=f'payu-cb:{mihpayid}'[:120],
         paid_amount_inr=paid_inr,
         actor=actor,
     )
+
+
+def sync_platform_order(config, order, *, actor=None):
+    """Fetch live payment status from Razorpay, Cashfree, PhonePe, or PayU and activate SubscriptionOrder if paid."""
+    if not config or not config.enabled or config.provider != order.provider or not order.provider_order_id:
+        raise ValidationError('Cannot verify gateway status for this subscription order.')
+    if config.provider == 'razorpay':
+        secret = decrypt_secret(config.encrypted_key_secret)
+        auth = base64.b64encode(f'{config.key_id}:{secret}'.encode()).decode()
+        res = _http_json(
+            f'{RAZORPAY_LINKS_URL}/{order.provider_order_id}',
+            method='GET',
+            headers={'Authorization': f'Basic {auth}', 'Content-Type': 'application/json'},
+        )
+        if res.get('status') != 'paid':
+            return order, False
+        payments = res.get('payments') or []
+        payment_id = str((payments[0] or {}).get('payment_id') or order.provider_order_id)[:120] if payments else order.provider_order_id
+        paid_paise = res.get('amount_paid')
+        paid_inr = Decimal(str(paid_paise)) / Decimal('100') if paid_paise is not None else None
+        return activate_paid_subscription_order(
+            order.pk,
+            provider_payment_id=payment_id,
+            event_id=f'sync:{payment_id}'[:120],
+            paid_amount_inr=paid_inr,
+            actor=actor,
+        )
+    cfg = decrypt_config(config)
+    if config.provider == 'cashfree':
+        link_id = order.token.hex
+        base_url = f"https://sandbox.cashfree.com/pg/links/{link_id}" if config.test_mode else f"https://api.cashfree.com/pg/links/{link_id}"
+        res = _http_json(
+            base_url,
+            method='GET',
+            headers={
+                'x-client-id': cfg.get('app_id', ''),
+                'x-client-secret': cfg.get('secret_key', ''),
+                'x-api-version': '2023-08-01',
+                'Content-Type': 'application/json',
+            },
+        )
+        status_val = str(res.get('link_status') or '').upper()
+        if status_val != 'PAID':
+            return order, False
+        amt_paid = res.get('link_amount_paid') or res.get('link_amount')
+        paid_inr = Decimal(str(amt_paid)) if amt_paid is not None else None
+        pay_id = str(res.get('cf_link_id') or link_id)[:120]
+        return activate_paid_subscription_order(
+            order.pk,
+            provider_payment_id=pay_id,
+            event_id=f'cf-sync:{pay_id}'[:120],
+            paid_amount_inr=paid_inr,
+            actor=actor,
+        )
+    if config.provider == 'phonepe':
+        mid = cfg.get('merchant_id', '')
+        salt_key = cfg.get('salt_key', '')
+        salt_index = str(cfg.get('salt_index', '1'))
+        tx_id = order.provider_order_id or order.token.hex
+        path = f'/pg/v1/status/{mid}/{tx_id}'
+        base_url = ('https://api-preprod.phonepe.com/apis/pg-sandbox' if config.test_mode else 'https://api.phonepe.com/apis/hermes') + path
+        x_verify = hashlib.sha256(f'{path}{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
+        res = _http_json(base_url, method='GET', headers={'Content-Type': 'application/json', 'X-VERIFY': x_verify, 'X-MERCHANT-ID': mid})
+        data = res.get('data') or {}
+        state = str(data.get('state') or '').upper()
+        code = str(res.get('code') or '').upper()
+        if code != 'PAYMENT_SUCCESS' and not (res.get('success') and state == 'COMPLETED'):
+            return order, False
+        paise = data.get('amount')
+        paid_inr = Decimal(paise) / Decimal('100') if paise is not None else None
+        pay_id = str(data.get('transactionId') or tx_id)[:120]
+        return activate_paid_subscription_order(
+            order.pk,
+            provider_payment_id=pay_id,
+            event_id=f'pp-sync:{pay_id}'[:120],
+            paid_amount_inr=paid_inr,
+            actor=actor,
+        )
+    if config.provider == 'payu':
+        key = cfg.get('merchant_key', '') or config.key_id
+        salt = cfg.get('merchant_salt', '') or (decrypt_secret(config.encrypted_key_secret) if config.encrypted_key_secret else '')
+        st = verify_payu_transaction(key=key, salt=salt, test_mode=config.test_mode, txnid=order.provider_order_id or order.token.hex, expected_amount=order.amount_inr)
+        if st['outcome'] != 'paid':
+            return order, False
+        return activate_paid_subscription_order(
+            order.pk,
+            provider_payment_id=st['payment_id'],
+            event_id=f"payu-sync:{st['payment_id']}"[:120],
+            paid_amount_inr=st['amount_inr'],
+            actor=actor,
+        )
+    raise ValidationError('Unsupported gateway provider for status verification.')
+
+
+def sync_platform_razorpay_order(config, order, *, actor=None):
+    return sync_platform_order(config, order, actor=actor)

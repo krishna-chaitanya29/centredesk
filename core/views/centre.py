@@ -33,7 +33,7 @@ from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view, PERMISSIONS, ASSIGNABLE_PERMISSIONS, ASSIGNABLE_KEYS
 from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
-from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
+from ..online_gateway import PROVIDER_SPECS, build_payu_form_payload, build_upi_uri, connection_usable_in_runtime, decrypt_config, decrypt_secret, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
 from ..storage import read_person_photo
@@ -41,7 +41,7 @@ from ..storage import read_person_photo
 
 from .common import *
 
-__all__ = ['_export_table_response', 'academic_years', 'audit_log', 'centre_home', 'centre_root', 'dashboard', 'institute_settings', 'reports_view', 'reset_team_password', 'revoke_member', 'subscription', 'subscription_upi_qr', 'team', 'update_member']
+__all__ = ['_export_table_response', 'academic_years', 'audit_log', 'centre_home', 'centre_root', 'dashboard', 'institute_settings', 'reports_view', 'reset_team_password', 'revoke_member', 'subscription', 'subscription_payu_redirect', 'subscription_payu_return', 'subscription_upi_qr', 'team', 'update_member']
 
 @tenant_view()
 def centre_root(request):
@@ -755,7 +755,7 @@ def subscription(request):
         get_platform_payment_setups,
         create_platform_checkout_link,
         verify_platform_razorpay_callback,
-        sync_platform_razorpay_order,
+        sync_platform_order,
     )
     sub = request.tenant.subscription
     setups = get_platform_payment_setups()
@@ -782,17 +782,33 @@ def subscription(request):
             messages.error(request, '; '.join(error.messages))
         return redirect('subscription', slug=request.tenant.slug)
 
+    if request.method == 'GET' and request.GET.get('verify_order') and request.GET.get('verify_order', '').isdigit() and active_gateway:
+        order = SubscriptionOrder.objects.filter(pk=int(request.GET['verify_order']), institute=request.tenant).first()
+        if order:
+            try:
+                synced, changed = sync_platform_order(active_gateway, order, actor=request.user)
+                if changed:
+                    sub.refresh_from_db()
+                    messages.success(request, f'{synced.number} verified with {active_gateway.get_provider_display()}! Activated through {sub.valid_until:%d %b %Y}.')
+                elif synced.status == 'paid':
+                    messages.success(request, f'{synced.number} is already paid and active.')
+                else:
+                    messages.info(request, f'{synced.number} is still awaiting payment on {active_gateway.get_provider_display()}.')
+            except ValidationError as error:
+                messages.error(request, '; '.join(error.messages))
+        return redirect('subscription', slug=request.tenant.slug)
+
     if request.method == 'POST' and post_action == 'verify_online_order':
         order = get_object_or_404(SubscriptionOrder, pk=request.POST.get('order_id'), institute=request.tenant)
         try:
-            synced, changed = sync_platform_razorpay_order(active_gateway, order, actor=request.user)
+            synced, changed = sync_platform_order(active_gateway, order, actor=request.user)
             if changed:
                 sub.refresh_from_db()
-                messages.success(request, f'{synced.number} verified with Razorpay! Activated through {sub.valid_until:%d %b %Y}.')
+                messages.success(request, f'{synced.number} verified with {active_gateway.get_provider_display()}! Activated through {sub.valid_until:%d %b %Y}.')
             elif synced.status == 'paid':
                 messages.success(request, f'{synced.number} is already paid and active.')
             else:
-                messages.info(request, f'{synced.number} is still awaiting payment on Razorpay.')
+                messages.info(request, f'{synced.number} is still awaiting payment on {active_gateway.get_provider_display()}.')
         except ValidationError as error:
             messages.error(request, '; '.join(error.messages))
         return redirect('subscription', slug=request.tenant.slug)
@@ -817,9 +833,14 @@ def subscription(request):
             created_by=request.user,
         )
         try:
-            return_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': request.tenant.slug}))
+            base_sub_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': request.tenant.slug}))
+            return_url = base_sub_url if active_gateway.provider == 'razorpay' else f'{base_sub_url}?verify_order={order.pk}'
             callback_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': active_gateway.provider, 'token': active_gateway.webhook_token}))
-            link_id, payment_url = create_platform_checkout_link(active_gateway, order, return_url=return_url, callback_url=callback_url)
+            if active_gateway.provider == 'payu':
+                payu_url = request.build_absolute_uri(reverse('subscription_payu_redirect', kwargs={'slug': request.tenant.slug, 'token': order.token}))
+                link_id, payment_url = create_platform_checkout_link(active_gateway, order, return_url=return_url, callback_url=callback_url, payu_url=payu_url)
+            else:
+                link_id, payment_url = create_platform_checkout_link(active_gateway, order, return_url=return_url, callback_url=callback_url)
             order.provider_order_id = link_id
             order.payment_url = payment_url
             order.save(update_fields=['provider_order_id', 'payment_url'])
@@ -931,6 +952,60 @@ def subscription(request):
         'support_email': site.contact_email or 'kc.koti85131@gmail.com',
         'support_phone': site.contact_phone or '+91 8309291184',
     })
+
+
+@tenant_view('subscription')
+def subscription_payu_redirect(request, token):
+    from ..platform_billing import get_active_platform_gateway
+    order = get_object_or_404(SubscriptionOrder, token=token, institute=request.tenant)
+    cfg_obj = get_active_platform_gateway()
+    if not cfg_obj or cfg_obj.provider != 'payu':
+        messages.error(request, 'PayU is not currently active for subscription checkout.')
+        return redirect('subscription', slug=request.tenant.slug)
+    cfg = decrypt_config(cfg_obj)
+    key = cfg.get('merchant_key', '') or cfg_obj.key_id
+    salt = cfg.get('merchant_salt', '') or (decrypt_secret(cfg_obj.encrypted_key_secret) if cfg_obj.encrypted_key_secret else '')
+    return_url = request.build_absolute_uri(reverse('subscription_payu_return', kwargs={'slug': request.tenant.slug, 'token': order.token}))
+    action_url, fields = build_payu_form_payload(
+        key=key,
+        salt=salt,
+        test_mode=cfg_obj.test_mode,
+        txnid=order.provider_order_id or order.token.hex,
+        amount_inr=order.amount_inr,
+        productinfo=f'CentreDesk {order.get_plan_display()} ({order.get_billing_cycle_display()})',
+        firstname=request.tenant.admin_name or request.user.username,
+        email=request.user.email or f'{request.tenant.slug}@centredesk.app',
+        phone=request.tenant.contact_phone or '9999999999',
+        surl=return_url,
+        furl=return_url,
+    )
+    return render(request, 'core/payu_redirect.html', {
+        'title': 'Opening PayU Checkout',
+        'action_url': action_url,
+        'fields': fields,
+        'amount': order.amount_inr,
+        'cancel_url': reverse('subscription', kwargs={'slug': request.tenant.slug}),
+    })
+
+
+@csrf_exempt
+def subscription_payu_return(request, slug, token):
+    from ..platform_billing import get_active_platform_gateway, verify_platform_payu_callback
+    institute = get_object_or_404(Institute, slug=slug)
+    order = get_object_or_404(SubscriptionOrder, token=token, institute=institute)
+    params = request.POST if request.method == 'POST' else request.GET
+    cfg_obj = get_active_platform_gateway()
+    try:
+        synced, changed = verify_platform_payu_callback(cfg_obj, institute, params)
+        if changed:
+            messages.success(request, f'Payment verified via PayU! {synced.get_plan_display()} subscription is now active.')
+        elif synced and synced.status == 'paid':
+            messages.success(request, f'{synced.number} is already verified and active.')
+        else:
+            messages.warning(request, 'PayU reported this payment as incomplete or cancelled.')
+    except ValidationError as error:
+        messages.error(request, '; '.join(error.messages))
+    return redirect('subscription', slug=institute.slug)
 
 
 @tenant_view('subscription')

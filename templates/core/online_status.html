@@ -30,7 +30,7 @@
     {% if not public %}
       <img class="online-qr" src="{% url 'office_online_qr' tenant.slug attempt.token %}" alt="QR code for the online checkout link">
     {% endif %}
-    <p><a class="button" href="{{ attempt.checkout_url }}" target="_blank" rel="noopener noreferrer">{% if attempt.connection.test_mode %}Open {{ attempt.connection.get_provider_display }} test checkout{% else %}Pay securely via {{ attempt.connection.get_provider_display }} →{% endif %}</a></p>
+    <p><a class="button" href="{{ attempt.checkout_url }}">{% if attempt.connection.test_mode %}Open {{ attempt.connection.get_provider_display }} test checkout{% else %}Pay securely via {{ attempt.connection.get_provider_display }} →{% endif %}</a></p>
     <div class="actions" style="justify-content:center">
       {% if public %}
         <form method="post" action="{% url 'verify_public_online' institute.slug attempt.invoice.student.pk attempt.token %}">
@@ -47,15 +47,15 @@
         </form>
       {% endif %}
     </div>
-    <p class="muted spaced">This asks Razorpay to verify the exact amount and captured payment. If checkout is still processing, wait and check again.</p>
+    <p class="muted spaced">This asks {{ attempt.connection.get_provider_display }} to verify the exact amount and captured payment. If checkout is still processing, wait and check again.</p>
   {% elif attempt.status == 'paid' %}
     <div class="notice success">{% if attempt.connection.test_mode %}Provider-confirmed test payment recorded.{% else %}Online payment confirmed and recorded.{% endif %} Receipt {{ attempt.payment.number }} is available in the fee account.</div>
   {% elif attempt.status == 'reconcile' or attempt.status == 'creating' %}
     <div class="notice warning">
       {% if attempt.provider_link_id %}
-        The provider reports an uncertain or mismatched state for this payment. Confirm with Razorpay before unlocking or recording another payment.
+        The provider reports an uncertain or mismatched state for this payment. Confirm with {{ attempt.connection.get_provider_display }} before unlocking or recording another payment.
       {% else %}
-        No Razorpay payment link ID was recorded (the provider request failed or timed out). Cancel this attempt to unlock the invoice.
+        No {{ attempt.connection.get_provider_display }} payment link ID was recorded (the provider request failed or timed out). Cancel this attempt to unlock the invoice.
       {% endif %}
     </div>
     {% if not public %}
@@ -63,7 +63,7 @@
       {% if attempt.provider_link_id %}
         <form method="post" action="{% url 'verify_office_online' tenant.slug attempt.token %}">{% csrf_token %}<button class="button secondary">Check provider status</button></form>
       {% endif %}
-      <form method="post" action="{% url 'cancel_office_online' tenant.slug attempt.token %}" data-confirm="Confirm this attempt is not paid on Razorpay and unlock the invoice?">{% csrf_token %}<button class="button secondary">Cancel &amp; unlock invoice</button></form>
+      <form method="post" action="{% url 'cancel_office_online' tenant.slug attempt.token %}" data-confirm="Confirm this attempt is not paid on {{ attempt.connection.get_provider_display }} and unlock the invoice?">{% csrf_token %}<button class="button secondary">Cancel &amp; unlock invoice</button></form>
     </div>
     {% endif %}
   {% else %}

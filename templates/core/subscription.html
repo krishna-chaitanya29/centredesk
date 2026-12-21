@@ -51,7 +51,7 @@
   {% elif pending_order.payment_url %}
     <div class="actions" style="margin-top:10px;flex-wrap:wrap;gap:8px;">
       <a class="button" href="{{ pending_order.payment_url }}">Pay ₹{{ pending_order.amount_inr }} now →</a>
-      {% if pending_order.provider == 'razorpay' and active_gateway %}
+      {% if pending_order.provider_order_id and active_gateway and pending_order.provider == active_gateway.provider %}
       <form method="post" action="{% url 'subscription' tenant.slug %}">
         {% csrf_token %}
         <input type="hidden" name="action" value="verify_online_order">
@@ -221,7 +221,7 @@
         <strong>Pay via external payment link</strong>
         {% if custom_link_setup.instructions %}<p class="muted" style="margin:4px 0 8px;">{{ custom_link_setup.instructions }}</p>{% endif %}
         <div class="actions" style="margin-bottom:10px;flex-wrap:wrap;">
-          <a class="button secondary sm" href="{{ custom_link_setup.payment_url }}" target="_blank" rel="noopener">Open payment page (<span class="sync-amount-text">₹{{ default_amount }}</span>) ↗</a>
+          <a class="button secondary sm" href="{{ custom_link_setup.payment_url }}">Open payment page (<span class="sync-amount-text">₹{{ default_amount }}</span>) →</a>
         </div>
         <form method="post" action="{% url 'subscription' tenant.slug %}" class="actions" style="flex-wrap:wrap;gap:8px;align-items:flex-end;">
           {% csrf_token %}

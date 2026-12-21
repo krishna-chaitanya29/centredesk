@@ -485,6 +485,7 @@ class PaymentGatewayConnection(TenantModel):
         ('razorpay', 'Razorpay'),
         ('cashfree', 'Cashfree'),
         ('phonepe', 'PhonePe PG'),
+        ('payu', 'PayU'),
         ('upi_direct', 'Direct UPI ID / QR (0% fee)'),
         ('custom_link', 'Custom Payment Link'),
     ]

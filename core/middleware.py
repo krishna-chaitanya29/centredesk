@@ -22,7 +22,7 @@ class SecurityHeadersMiddleware:
                 "object-src 'none'; "
                 "frame-ancestors 'none'; "
                 "base-uri 'self'; "
-                "form-action 'self'"
+                "form-action 'self' https:"
             )
 
         if 'Permissions-Policy' not in response:

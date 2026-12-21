@@ -1,4 +1,4 @@
-"""Pluggable payment gateway adapters (Razorpay, Cashfree, PhonePe PG, Direct UPI QR, Custom Link)."""
+"""Pluggable payment gateway adapters (Razorpay, Cashfree, PhonePe PG, PayU, Direct UPI QR, Custom Link)."""
 import base64
 import hashlib
 import hmac
@@ -7,7 +7,7 @@ import os
 import re
 from datetime import timedelta
 from decimal import Decimal
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from cryptography.fernet import Fernet, InvalidToken
@@ -63,6 +63,21 @@ PROVIDER_SPECS = {
             {'name': 'merchant_id', 'label': 'Merchant ID', 'required': True, 'secret': False, 'placeholder': 'PGTESTPAYUAT or live MID', 'help': 'PhonePe Merchant ID (MID) for UAT or Production.'},
             {'name': 'salt_key', 'label': 'Salt Key', 'required': True, 'secret': True, 'placeholder': 'PhonePe salt key', 'help': 'Salt Key used to compute SHA-256 X-VERIFY signatures.'},
             {'name': 'salt_index', 'label': 'Salt Index', 'required': True, 'secret': False, 'placeholder': '1', 'help': 'Key index number displayed beside your Salt Key in PhonePe (usually 1).'},
+        ],
+    },
+    'payu': {
+        'label': 'PayU',
+        'kind': 'api',
+        'summary': 'PayU Hosted Checkout with SHA-512 hash & Verify API.',
+        'what_it_is': 'Redirects parents/students to PayU Hosted Checkout (UPI, cards, netbanking) and validates payment completion via SHA-512 signatures and PayU Verify API.',
+        'where_to_get': 'PayU Dashboard → Profile / Integration Details → Key & Salt.',
+        'url_label': 'Centre PayU Webhook / Callback URL',
+        'webhook_event': 'Paste this URL in PayU Dashboard → Settings → Webhooks (Success / Failed payment events). CentreDesk also verifies SHA-512 hash on checkout return.',
+        'supports_webhook': True,
+        'supports_test_mode': True,
+        'fields': [
+            {'name': 'merchant_key', 'label': 'Merchant Key', 'required': True, 'secret': False, 'placeholder': 'PayU Merchant Key', 'help': 'PayU Merchant Key from Integration Details.'},
+            {'name': 'merchant_salt', 'label': 'Merchant Salt', 'required': True, 'secret': True, 'placeholder': 'PayU Merchant Salt', 'help': 'PayU Merchant Salt used for SHA-512 request and response verification.'},
         ],
     },
     'upi_direct': {
@@ -219,15 +234,19 @@ def _request(connection, method, suffix='', payload=None):
     if not isinstance(result, dict): raise ValidationError('The payment provider returned an invalid response.')
     return result
 
-def create_payment_link(connection, attempt):
+def create_payment_link(connection, attempt, *, callback_url=''):
     if not gateway_ready(connection): raise ValidationError('An active Razorpay connection is required.')
     paise = int(attempt.amount * 100)
-    result = _request(connection, 'POST', payload={
+    payload = {
         'amount': paise, 'currency': 'INR', 'accept_partial': False,
         'reference_id': attempt.token.hex, 'description': f'{attempt.invoice.number} · {attempt.invoice.student.code}',
         'expire_by': int((timezone.now() + timedelta(minutes=30)).timestamp()),
         'notify': {'sms': False, 'email': False},
-    })
+    }
+    if callback_url and callback_url.startswith('https://'):
+        payload['callback_url'] = callback_url
+        payload['callback_method'] = 'get'
+    result = _request(connection, 'POST', payload=payload)
     url, link_id = result.get('short_url', ''), result.get('id', '')
     parsed = urlparse(url)
     if (not isinstance(link_id, str) or not re.fullmatch(r'plink_[A-Za-z0-9]+', link_id) or parsed.scheme != 'https' or parsed.hostname not in ('rzp.io', 'razorpay.com', 'pages.razorpay.com') or result.get('amount') != paise or result.get('currency') != 'INR' or result.get('reference_id') != attempt.token.hex):
@@ -398,13 +417,133 @@ def normalize_gateway_webhook_event(provider, connection_or_cfg, raw_body, heade
             }
         return {'outcome': 'ignored', 'reference_id': tx_id, 'provider_link_id': tx_id, 'payment_id': '', 'amount_inr': None, 'event_id': None}
 
+    if provider == 'payu':
+        cfg = decrypt_config(connection_or_cfg)
+        key = cfg.get('merchant_key', '') or getattr(connection_or_cfg, 'key_id', '')
+        salt = cfg.get('merchant_salt', '')
+        if not salt and getattr(connection_or_cfg, 'encrypted_key_secret', ''):
+            salt = decrypt_secret(connection_or_cfg.encrypted_key_secret)
+        if not key or not salt:
+            raise ValidationError('PayU credentials are not configured.')
+        try:
+            body_text = raw_body.decode('utf-8')
+            if body_text.lstrip().startswith('{'):
+                payload = json.loads(body_text)
+            else:
+                from urllib.parse import parse_qs
+                parsed_qs = parse_qs(body_text, keep_blank_values=True)
+                payload = {k: v[0] if v else '' for k, v in parsed_qs.items()}
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ValidationError('Invalid PayU webhook payload.') from error
+        if not verify_payu_response_hash(key, salt, payload):
+            raise ValidationError('Invalid PayU response signature.')
+        status_str = str(payload.get('status') or '').strip().lower()
+        txnid = str(payload.get('txnid') or '').strip()
+        mihpayid = str(payload.get('mihpayid') or txnid).strip()
+        amt_raw = str(payload.get('amount') or '').strip()
+        if status_str == 'success':
+            return {
+                'outcome': 'paid',
+                'reference_id': txnid,
+                'provider_link_id': txnid,
+                'payment_id': mihpayid,
+                'amount_inr': Decimal(amt_raw) if amt_raw else None,
+                'event_id': f'payu:{mihpayid}' if mihpayid else None,
+            }
+        if status_str in ('failure', 'failed', 'cancelled', 'usercancelled'):
+            return {
+                'outcome': 'failed',
+                'reference_id': txnid,
+                'provider_link_id': txnid,
+                'payment_id': '',
+                'amount_inr': None,
+                'event_id': None,
+            }
+        return {'outcome': 'ignored', 'reference_id': txnid, 'provider_link_id': txnid, 'payment_id': '', 'amount_inr': None, 'event_id': None}
+
     raise ValidationError('Unsupported payment gateway provider.')
 
 
-def create_checkout(connection, attempt, *, return_url='', callback_url=''):
-    """Unified checkout link creator across API providers (Razorpay, Cashfree, PhonePe)."""
+def compute_payu_request_hash(key, salt, *, txnid, amount_str, productinfo, firstname, email, udf1='', udf2='', udf3='', udf4='', udf5=''):
+    seq = f'{key}|{txnid}|{amount_str}|{productinfo}|{firstname}|{email}|{udf1}|{udf2}|{udf3}|{udf4}|{udf5}||||||{salt}'
+    return hashlib.sha512(seq.encode('utf-8')).hexdigest().lower()
+
+
+def verify_payu_response_hash(key, salt, params):
+    status = str(params.get('status') or '').strip()
+    txnid = str(params.get('txnid') or '').strip()
+    amount = str(params.get('amount') or '').strip()
+    productinfo = str(params.get('productinfo') or '').strip()
+    firstname = str(params.get('firstname') or '').strip()
+    email = str(params.get('email') or '').strip()
+    udf1 = str(params.get('udf1') or '')
+    udf2 = str(params.get('udf2') or '')
+    udf3 = str(params.get('udf3') or '')
+    udf4 = str(params.get('udf4') or '')
+    udf5 = str(params.get('udf5') or '')
+    recv_hash = str(params.get('hash') or '').strip().lower()
+    if not (status and txnid and recv_hash):
+        return False
+    base_seq = f'{salt}|{status}||||||{udf5}|{udf4}|{udf3}|{udf2}|{udf1}|{email}|{firstname}|{productinfo}|{amount}|{txnid}|{key}'
+    additional = str(params.get('additionalCharges') or '').strip()
+    seq = f'{additional}|{base_seq}' if additional else base_seq
+    expected = hashlib.sha512(seq.encode('utf-8')).hexdigest().lower()
+    return hmac.compare_digest(expected, recv_hash)
+
+
+def build_payu_form_payload(*, key, salt, test_mode, txnid, amount_inr, productinfo, firstname, email, phone, surl, furl):
+    action_url = 'https://test.payu.in/_payment' if test_mode else 'https://secure.payu.in/_payment'
+    amt_str = f'{Decimal(amount_inr):.2f}'
+    clean_prod = re.sub(r'[|\r\n]+', ' ', str(productinfo or 'CentreDesk Payment')).strip()[:100] or 'CentreDesk Payment'
+    clean_first = re.sub(r'[|\r\n]+', ' ', str(firstname or 'Customer')).strip()[:60] or 'Customer'
+    clean_email = (email or 'billing@centredesk.local').strip()[:80]
+    clean_phone = re.sub(r'\D', '', phone or '')[-10:] or '9999999999'
+    req_hash = compute_payu_request_hash(
+        key, salt,
+        txnid=txnid, amount_str=amt_str,
+        productinfo=clean_prod, firstname=clean_first, email=clean_email,
+    )
+    fields = {
+        'key': key,
+        'txnid': txnid,
+        'amount': amt_str,
+        'productinfo': clean_prod,
+        'firstname': clean_first,
+        'email': clean_email,
+        'phone': clean_phone,
+        'surl': surl,
+        'furl': furl,
+        'hash': req_hash,
+    }
+    return action_url, fields
+
+
+def verify_payu_transaction(*, key, salt, test_mode, txnid, expected_amount):
+    url = 'https://test.payu.in/merchant/postservice.php?form=2' if test_mode else 'https://info.payu.in/merchant/postservice.php?form=2'
+    req_hash = hashlib.sha512(f'{key}|verify_payment|{txnid}|{salt}'.encode('utf-8')).hexdigest().lower()
+    body = urlencode({'key': key, 'command': 'verify_payment', 'var1': txnid, 'hash': req_hash}).encode('utf-8')
+    req = Request(url, data=body, method='POST', headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    try:
+        with urlopen(req, timeout=12) as resp:
+            data = json.load(resp)
+    except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+        raise ValidationError('PayU did not complete the verification request.') from exc
+    details = (data.get('transaction_details') or {}).get(txnid) or {}
+    status_str = str(details.get('status') or '').strip().lower()
+    amt_raw = details.get('amt') or details.get('transaction_amount')
+    if status_str == 'success':
+        if amt_raw is not None and Decimal(str(amt_raw)) != Decimal(str(expected_amount)):
+            raise ValidationError('PayU paid amount does not match this payment request.')
+        return {'outcome': 'paid', 'payment_id': str(details.get('mihpayid') or txnid)[:120], 'amount_inr': Decimal(str(amt_raw)) if amt_raw is not None else Decimal(str(expected_amount))}
+    if status_str in ('failure', 'failed', 'cancelled', 'usercancelled'):
+        return {'outcome': 'closed', 'payment_id': '', 'amount_inr': None}
+    return {'outcome': 'pending', 'payment_id': '', 'amount_inr': None}
+
+
+def create_checkout(connection, attempt, *, return_url='', callback_url='', payu_url=''):
+    """Unified checkout link creator across API providers (Razorpay, Cashfree, PhonePe, PayU)."""
     if connection.provider == 'razorpay':
-        return create_payment_link(connection, attempt)
+        return create_payment_link(connection, attempt, callback_url=return_url)
     cfg = decrypt_config(connection)
     if connection.provider == 'cashfree':
         base_url = 'https://sandbox.cashfree.com/pg/links' if connection.test_mode else 'https://api.cashfree.com/pg/links'
@@ -475,4 +614,117 @@ def create_checkout(connection, attempt, *, return_url='', callback_url=''):
         if not url.startswith('https://'):
             raise ValidationError('PhonePe PG returned an invalid redirect URL.')
         return attempt.token.hex, url
+    if connection.provider == 'payu':
+        if not cfg.get('merchant_key') or not cfg.get('merchant_salt'):
+            raise ValidationError('PayU Merchant Key and Salt are required.')
+        checkout_target = payu_url or return_url or ('https://test.payu.in/_payment' if connection.test_mode else 'https://secure.payu.in/_payment')
+        return attempt.token.hex, checkout_target
     raise ValidationError('Selected payment provider does not support hosted API checkout links.')
+
+
+def verify_connection_attempt_status(connection, attempt):
+    """Query live status for an OnlinePaymentAttempt across Cashfree, PhonePe, and PayU."""
+    if connection.provider == 'razorpay':
+        try:
+            pay_id = fetch_paid_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
+            return {'outcome': 'paid', 'payment_id': pay_id, 'amount_inr': attempt.amount}
+        except ValidationError:
+            if fetch_closed_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex):
+                return {'outcome': 'closed', 'payment_id': '', 'amount_inr': None}
+            return {'outcome': 'pending', 'payment_id': '', 'amount_inr': None}
+    cfg = decrypt_config(connection)
+    if connection.provider == 'cashfree':
+        link_id = attempt.provider_link_id or attempt.token.hex
+        base_url = f"https://sandbox.cashfree.com/pg/links/{link_id}" if connection.test_mode else f"https://api.cashfree.com/pg/links/{link_id}"
+        req = Request(
+            base_url,
+            method='GET',
+            headers={
+                'x-client-id': cfg.get('app_id', ''),
+                'x-client-secret': cfg.get('secret_key', ''),
+                'x-api-version': '2023-08-01',
+                'Content-Type': 'application/json',
+            },
+        )
+        try:
+            with urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+        except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+            raise ValidationError('Cashfree did not complete the status check.') from exc
+        status_val = str(data.get('link_status') or '').upper()
+        if status_val == 'PAID':
+            amt_paid = Decimal(str(data.get('link_amount_paid') or data.get('link_amount') or '0'))
+            if amt_paid != attempt.amount:
+                raise ValidationError('Cashfree paid amount does not match this payment request.')
+            return {'outcome': 'paid', 'payment_id': str(data.get('cf_link_id') or link_id)[:120], 'amount_inr': amt_paid}
+        if status_val in ('EXPIRED', 'CANCELLED', 'TERMINATED'):
+            return {'outcome': 'closed', 'payment_id': '', 'amount_inr': None}
+        return {'outcome': 'pending', 'payment_id': '', 'amount_inr': None}
+    if connection.provider == 'phonepe':
+        mid = cfg.get('merchant_id', '')
+        salt_key = cfg.get('salt_key', '')
+        salt_index = str(cfg.get('salt_index', '1'))
+        tx_id = attempt.provider_link_id or attempt.token.hex
+        path = f'/pg/v1/status/{mid}/{tx_id}'
+        base_url = ('https://api-preprod.phonepe.com/apis/pg-sandbox' if connection.test_mode else 'https://api.phonepe.com/apis/hermes') + path
+        x_verify = hashlib.sha256(f'{path}{salt_key}'.encode()).hexdigest() + f'###{salt_index}'
+        req = Request(base_url, method='GET', headers={'Content-Type': 'application/json', 'X-VERIFY': x_verify, 'X-MERCHANT-ID': mid})
+        try:
+            with urlopen(req, timeout=10) as resp:
+                res = json.load(resp)
+        except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+            raise ValidationError('PhonePe PG did not complete the status check.') from exc
+        data = res.get('data') or {}
+        state = str(data.get('state') or '').upper()
+        code = str(res.get('code') or '').upper()
+        if code == 'PAYMENT_SUCCESS' or (res.get('success') and state == 'COMPLETED'):
+            paise = data.get('amount')
+            amt_inr = Decimal(paise) / Decimal('100') if paise is not None else attempt.amount
+            if amt_inr != attempt.amount:
+                raise ValidationError('PhonePe paid amount does not match this payment request.')
+            return {'outcome': 'paid', 'payment_id': str(data.get('transactionId') or tx_id)[:120], 'amount_inr': amt_inr}
+        if code in ('PAYMENT_ERROR', 'PAYMENT_DECLINED', 'PAYMENT_CANCELLED', 'TIMED_OUT') or state in ('FAILED', 'CANCELLED', 'DECLINED'):
+            return {'outcome': 'closed', 'payment_id': '', 'amount_inr': None}
+        return {'outcome': 'pending', 'payment_id': '', 'amount_inr': None}
+    if connection.provider == 'payu':
+        tx_id = attempt.provider_link_id or attempt.token.hex
+        return verify_payu_transaction(
+            key=cfg.get('merchant_key', ''),
+            salt=cfg.get('merchant_salt', ''),
+            test_mode=connection.test_mode,
+            txnid=tx_id,
+            expected_amount=attempt.amount,
+        )
+    raise ValidationError('Unsupported gateway provider for status verification.')
+
+
+def cancel_connection_attempt(connection, attempt):
+    """Cancel or verify non-paid cancellation for Cashfree, PhonePe, and PayU attempts."""
+    if connection.provider == 'razorpay':
+        return cancel_payment_link(connection, attempt.provider_link_id, attempt.amount, attempt.token.hex)
+    cfg = decrypt_config(connection)
+    if connection.provider == 'cashfree':
+        link_id = attempt.provider_link_id or attempt.token.hex
+        base_url = f"https://sandbox.cashfree.com/pg/links/{link_id}/cancel" if connection.test_mode else f"https://api.cashfree.com/pg/links/{link_id}/cancel"
+        req = Request(
+            base_url,
+            data=b'{}',
+            method='POST',
+            headers={
+                'x-client-id': cfg.get('app_id', ''),
+                'x-client-secret': cfg.get('secret_key', ''),
+                'x-api-version': '2023-08-01',
+                'Content-Type': 'application/json',
+            },
+        )
+        try:
+            with urlopen(req, timeout=10) as resp:
+                data = json.load(resp)
+            return str(data.get('link_status') or '').upper() in ('CANCELLED', 'EXPIRED', 'TERMINATED')
+        except (HTTPError, URLError, TimeoutError, ValueError):
+            st = verify_connection_attempt_status(connection, attempt)
+            return st['outcome'] == 'closed'
+    if connection.provider in ('phonepe', 'payu'):
+        st = verify_connection_attempt_status(connection, attempt)
+        return st['outcome'] != 'paid'
+    return False

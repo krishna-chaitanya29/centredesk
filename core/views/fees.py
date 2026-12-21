@@ -33,7 +33,7 @@ from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
 from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, sync_batch_fee_to_enrolled_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
-from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
+from ..online_gateway import PROVIDER_SPECS, build_payu_form_payload, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_payu_response_hash, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
 from ..storage import read_person_photo
@@ -41,7 +41,7 @@ from ..storage import read_person_photo
 
 from .common import *
 
-__all__ = ['_fees_impl', '_student_fees_impl', 'batch_fees', 'cancel_office_online', 'confirm_payment_view', 'export_ledger', 'fees', 'fees_approvals', 'fees_batches', 'fees_collect', 'fees_controls', 'fees_due', 'fees_ledger', 'finance_student_photo', 'gateway_settings', 'invoice', 'office_online_qr', 'office_online_status', 'office_upi_qr', 'payment_qr', 'payment_share', 'receipt', 'refund_payment_view', 'reject_payment_view', 'sandbox_payment', 'start_office_online', 'student_fee_plan', 'student_fees', 'toggle_admin_confirmation', 'verify_office_online']
+__all__ = ['_fees_impl', '_student_fees_impl', 'batch_fees', 'cancel_office_online', 'confirm_payment_view', 'export_ledger', 'fees', 'fees_approvals', 'fees_batches', 'fees_collect', 'fees_controls', 'fees_due', 'fees_ledger', 'finance_student_photo', 'gateway_settings', 'invoice', 'office_online_qr', 'office_online_status', 'office_payu_redirect', 'office_payu_return', 'office_upi_qr', 'payment_qr', 'payment_share', 'receipt', 'refund_payment_view', 'reject_payment_view', 'sandbox_payment', 'start_office_online', 'student_fee_plan', 'student_fees', 'toggle_admin_confirmation', 'verify_office_online']
 
 @tenant_view('finance')
 def fees(request):
@@ -806,8 +806,12 @@ def start_office_online(request, pk):
                     if conn.provider == 'razorpay'
                     else reverse('gateway_webhook', kwargs={'provider': conn.provider, 'slug': request.tenant.slug, 'token': conn.webhook_token})
                 )
-            return_url = request.build_absolute_uri(reverse('invoice', kwargs={'slug': request.tenant.slug, 'pk': invoice.pk}))
+            base_inv_url = request.build_absolute_uri(reverse('invoice', kwargs={'slug': request.tenant.slug, 'pk': invoice.pk}))
+            return_url = f'{base_inv_url}?verify_online=1'
             attempt = create_online_attempt(request.tenant, request.user, invoice.pk, form.cleaned_data['amount'], 'office', return_url=return_url, callback_url=callback_url)
+            if attempt.connection.provider == 'payu':
+                attempt.checkout_url = request.build_absolute_uri(reverse('office_payu_redirect', kwargs={'slug': request.tenant.slug, 'token': attempt.token}))
+                attempt.save(update_fields=['checkout_url'])
             return redirect('office_online_status', slug=request.tenant.slug, token=attempt.token)
         except ValidationError as error: messages.error(request, '; '.join(error.messages))
     else: messages.error(request, 'Enter an online amount from ₹1 up to the outstanding balance.')
@@ -841,7 +845,7 @@ def office_online_qr(request, token):
 def verify_office_online(request, token):
     attempt = get_object_or_404(OnlinePaymentAttempt, token=token, institute=request.tenant, status__in=['pending', 'paid', 'reconcile'])
     if not attempt.provider_link_id:
-        messages.warning(request, 'No Razorpay payment link was recorded for this attempt. Cancel it to unlock the invoice.')
+        messages.warning(request, f'No {attempt.connection.get_provider_display()} payment link was recorded for this attempt. Cancel it to unlock the invoice.')
         return redirect('office_online_status', slug=request.tenant.slug, token=token)
     try:
         payment = settle_online_attempt(attempt.connection, attempt, f'manual:{attempt.token.hex}')
@@ -869,6 +873,58 @@ def cancel_office_online(request, token):
     except ValidationError as error:
         messages.warning(request, '; '.join(error.messages))
         return redirect('office_online_status', slug=request.tenant.slug, token=token)
+
+
+@tenant_view('finance')
+def office_payu_redirect(request, token):
+    attempt = get_object_or_404(OnlinePaymentAttempt.objects.select_related('connection', 'invoice__student'), token=token, institute=request.tenant)
+    if attempt.connection.provider != 'payu':
+        return redirect('office_online_status', slug=request.tenant.slug, token=attempt.token)
+    cfg = decrypt_config(attempt.connection)
+    return_url = request.build_absolute_uri(reverse('office_payu_return', kwargs={'slug': request.tenant.slug, 'token': attempt.token}))
+    action_url, fields = build_payu_form_payload(
+        key=cfg.get('merchant_key', ''),
+        salt=cfg.get('merchant_salt', ''),
+        test_mode=attempt.connection.test_mode,
+        txnid=attempt.provider_link_id or attempt.token.hex,
+        amount_inr=attempt.amount,
+        productinfo=f'{attempt.invoice.number} {attempt.invoice.student.code}',
+        firstname=attempt.invoice.student.name,
+        email=attempt.invoice.student.email or f'{request.tenant.slug}@centredesk.app',
+        phone=attempt.invoice.student.phone or '9999999999',
+        surl=return_url,
+        furl=return_url,
+    )
+    return render(request, 'core/payu_redirect.html', {
+        'title': 'Opening PayU Checkout',
+        'action_url': action_url,
+        'fields': fields,
+        'amount': attempt.amount,
+        'cancel_url': reverse('office_online_status', kwargs={'slug': request.tenant.slug, 'token': attempt.token}),
+    })
+
+
+@csrf_exempt
+def office_payu_return(request, slug, token):
+    institute = get_object_or_404(Institute, slug=slug)
+    attempt = get_object_or_404(OnlinePaymentAttempt.objects.select_related('connection', 'invoice'), token=token, institute=institute)
+    params = request.POST if request.method == 'POST' else request.GET
+    cfg = decrypt_config(attempt.connection)
+    if verify_payu_response_hash(cfg.get('merchant_key', ''), cfg.get('merchant_salt', ''), params):
+        status_str = (params.get('status') or '').strip().lower()
+        if status_str == 'success':
+            try:
+                payment = settle_online_attempt(attempt.connection, attempt, f"payu-ret:{params.get('mihpayid') or attempt.token.hex}"[:120])
+                if payment:
+                    messages.success(request, 'Online payment confirmed via PayU.')
+            except ValidationError as err:
+                messages.warning(request, '; '.join(err.messages))
+        else:
+            close_inactive_online_attempt(attempt.connection, attempt)
+            messages.warning(request, 'PayU payment was not completed.')
+    else:
+        messages.error(request, 'Invalid PayU return signature.')
+    return redirect('office_online_status', slug=institute.slug, token=attempt.token)
 
 
 @tenant_view('finance')
@@ -901,6 +957,16 @@ def payment_qr(request):
 @tenant_view('finance')
 def invoice(request, pk):
     obj = get_object_or_404(Invoice.objects.select_related('student', 'waived_by').prefetch_related('payments__recorded_by', 'payments__confirmed_by'), pk=pk, institute=request.tenant)
+    if request.method == 'GET' and (request.GET.get('verify_online') or request.GET.get('razorpay_payment_id')):
+        ret_attempt = OnlinePaymentAttempt.objects.filter(institute=request.tenant, invoice=obj, status='pending').select_related('connection').first()
+        if ret_attempt and ret_attempt.provider_link_id:
+            try:
+                pay = settle_online_attempt(ret_attempt.connection, ret_attempt, f'ret:{ret_attempt.token.hex}')
+                if pay:
+                    messages.success(request, f'Online payment confirmed via {ret_attempt.connection.get_provider_display()}.')
+                    return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
+            except ValidationError:
+                pass
     is_owner = request.membership.role == 'owner'
     require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
     if request.method == 'POST' and request.POST.get('action') == 'waive_invoice':

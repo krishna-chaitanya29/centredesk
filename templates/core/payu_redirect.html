@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Redirecting to PayU Checkout</h1>
+    <p class="muted">Connecting securely to PayU for ₹{{ amount|floatformat:2 }}. Do not close this screen.</p>
+  </div>
+  <a class="button secondary" href="{{ cancel_url }}">Cancel</a>
+</div>
+<section class="panel" style="max-width:520px;margin:24px auto;text-align:center;">
+  <p><strong>Amount: ₹{{ amount|floatformat:2 }}</strong></p>
+  <form id="payu-auto-form" method="post" action="{{ action_url }}" class="stack-form">
+    {% for k, v in fields.items %}
+    <input type="hidden" name="{{ k }}" value="{{ v }}">
+    {% endfor %}
+    <button class="button full" type="submit">Proceed to PayU Checkout →</button>
+  </form>
+</section>
+<script>
+(function () {
+  var f = document.getElementById('payu-auto-form');
+  if (f) { setTimeout(function () { f.submit(); }, 150); }
+})();
+</script>
+{% endblock %}

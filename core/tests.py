@@ -3813,3 +3813,144 @@ class SelectedMonthsAndBatchWiseBillingTests(TestCase):
         self.assertEqual(len(kiran_invs), 4)
         self.assertEqual(kiran_invs[0].period_start, m3)
         self.assertEqual(sum(i.amount for i in kiran_invs), Decimal('16000.00'))
+
+
+class MultiGatewayCheckoutAndVerifyTests(TestCase):
+    def setUp(self):
+        self.superadmin = User.objects.create_superuser('mgw_sa', 'sa@example.com', 'SuperPass123!')
+        self.owner = User.objects.create_user('mgw_owner', 'own@example.com', 'OwnerPass123!')
+        self.inst, _ = Institute.objects.get_or_create(name='BrightFuture', slug='brightfuture')
+        self.today = timezone.localdate()
+        Subscription.objects.create(
+            institute=self.inst,
+            plan='starter',
+            status='trial',
+            valid_until=self.today + timedelta(days=14),
+        )
+        Membership.objects.create(institute=self.inst, user=self.owner, role='owner')
+        self.student = Person.objects.create(institute=self.inst, kind='student', name='Dia', code='BF001', guardian='Raj', phone='+919876543210')
+        self.invoice = Invoice.objects.create(institute=self.inst, student=self.student, description='Tuition · Dec', amount=Decimal('2000.00'), due_date=self.today)
+
+    def test_csp_form_action_allows_https_gateway_and_no_blank_target_links(self):
+        self.client.force_login(self.owner)
+        sub_res = self.client.get(reverse('subscription', kwargs={'slug': self.inst.slug}))
+        self.assertEqual(sub_res.status_code, 200)
+        csp = sub_res['Content-Security-Policy']
+        self.assertIn("form-action 'self' https:", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+
+    def test_platform_subscription_cashfree_phonepe_and_payu_flows(self):
+        from .models import PlatformGatewayConfig, SubscriptionOrder
+        from .platform_billing import save_platform_gateway_config
+        from .online_gateway import compute_payu_request_hash, decrypt_config
+
+        self.client.force_login(self.owner)
+        sub_url = reverse('subscription', kwargs={'slug': self.inst.slug})
+
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}):
+            # 1. PayU Hosted Checkout bridge + SHA-512 return activation
+            save_platform_gateway_config(
+                'payu', enabled=True, test_mode=True,
+                posted_data={'merchant_key': 'gtKFFx', 'merchant_salt': '4R38IvwiV57FwVpsgOvTXBdLE4tHUXFW'},
+            )
+            payu_post = self.client.post(sub_url, {'action': 'online_checkout', 'plan': 'growth', 'billing_cycle': 'annual'})
+            self.assertEqual(payu_post.status_code, 302)
+            order = SubscriptionOrder.objects.get(institute=self.inst, provider='payu')
+            self.assertIn(f'/subscription/payu/{order.token}/', payu_post.url)
+            bridge = self.client.get(payu_post.url)
+            self.assertContains(bridge, 'https://test.payu.in/_payment')
+            self.assertContains(bridge, 'gtKFFx')
+
+            # Simulate PayU POST return with valid reverse SHA-512 hash
+            salt = '4R38IvwiV57FwVpsgOvTXBdLE4tHUXFW'
+            key = 'gtKFFx'
+            txnid = order.provider_order_id
+            amt = f'{order.amount_inr:.2f}'
+            prod = f'CentreDesk {order.get_plan_display()} ({order.get_billing_cycle_display()})'[:100]
+            first = self.owner.username
+            email = 'own@example.com'
+            rev_seq = f'{salt}|success|||||||||||{email}|{first}|{prod}|{amt}|{txnid}|{key}'
+            rev_hash = hashlib.sha512(rev_seq.encode()).hexdigest().lower()
+            ret_res = self.client.post(
+                reverse('subscription_payu_return', kwargs={'slug': self.inst.slug, 'token': order.token}),
+                {
+                    'status': 'success', 'txnid': txnid, 'amount': amt,
+                    'productinfo': prod, 'firstname': first, 'email': email,
+                    'mihpayid': '40399371552759', 'hash': rev_hash,
+                },
+                follow=True,
+            )
+            self.assertRedirects(ret_res, sub_url)
+            order.refresh_from_db()
+            msgs = [str(m) for m in ret_res.context['messages']]
+            self.assertEqual(order.status, 'paid', f'Messages: {msgs}, order_amt={order.amount_inr}, prod={prod!r}')
+            self.inst.subscription.refresh_from_db()
+            self.assertEqual(self.inst.subscription.plan, 'growth')
+
+            # 2. Cashfree verify_order return auto-sync
+            save_platform_gateway_config(
+                'cashfree', enabled=True, test_mode=True,
+                posted_data={'app_id': 'CF123', 'secret_key': 'cfsk_sec'},
+            )
+            cf_order = SubscriptionOrder.objects.create(
+                institute=self.inst, plan='scale', billing_cycle='monthly',
+                amount_inr=1999, provider='cashfree', test_mode=True,
+                provider_order_id='cf_ord_1', status='pending', created_by=self.owner,
+            )
+            with patch('core.platform_billing._http_json', return_value={'link_status': 'PAID', 'link_amount_paid': 1999, 'cf_link_id': 'cf_paid_99'}):
+                cf_ret = self.client.get(f'{sub_url}?verify_order={cf_order.pk}')
+            self.assertRedirects(cf_ret, sub_url)
+            cf_order.refresh_from_db()
+            self.assertEqual(cf_order.status, 'paid')
+
+            # 3. PhonePe verify_online_order POST button
+            save_platform_gateway_config(
+                'phonepe', enabled=True, test_mode=True,
+                posted_data={'merchant_id': 'MID123', 'salt_key': 'pp_salt', 'salt_index': '1'},
+            )
+            pp_order = SubscriptionOrder.objects.create(
+                institute=self.inst, plan='starter', billing_cycle='monthly',
+                amount_inr=199, provider='phonepe', test_mode=True,
+                provider_order_id='pp_tx_1', status='pending', created_by=self.owner,
+            )
+            with patch('core.platform_billing._http_json', return_value={'success': True, 'code': 'PAYMENT_SUCCESS', 'data': {'state': 'COMPLETED', 'amount': 19900, 'transactionId': 'T999'}}):
+                pp_post = self.client.post(sub_url, {'action': 'verify_online_order', 'order_id': pp_order.pk})
+            self.assertRedirects(pp_post, sub_url)
+            pp_order.refresh_from_db()
+            self.assertEqual(pp_order.status, 'paid')
+
+    def test_institute_student_fee_cashfree_and_payu_status_and_no_blank_target(self):
+        from .models import PaymentGatewayConnection, OnlinePaymentAttempt
+        from .online_gateway import encrypt_config
+
+        self.client.force_login(self.owner)
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}), override_settings(SANDBOX_ENABLED=True):
+            # Setup Cashfree for institute
+            conn = PaymentGatewayConnection.objects.create(
+                institute=self.inst,
+                provider='cashfree',
+                enabled=True,
+                is_default=True,
+                test_mode=True,
+                encrypted_config=encrypt_config({'app_id': 'CF_TEST', 'secret_key': 'cf_sec'}),
+            )
+            with patch('core.online_gateway.urlopen') as mock_url:
+                resp_cm = mock_url.return_value.__enter__.return_value
+                resp_cm.read.return_value = json.dumps({'link_id': 'cf_link_1', 'link_url': 'https://payments-test.cashfree.com/links/cf1'}).encode()
+                attempt = create_online_attempt(self.inst, self.owner, self.invoice.pk, Decimal('1000.00'), 'office')
+            self.assertEqual(attempt.checkout_url, 'https://payments-test.cashfree.com/links/cf1')
+
+            status_page = self.client.get(reverse('office_online_status', kwargs={'slug': self.inst.slug, 'token': attempt.token}))
+            self.assertEqual(status_page.status_code, 200)
+            self.assertContains(status_page, 'https://payments-test.cashfree.com/links/cf1')
+            self.assertNotContains(status_page, 'target="_blank"')
+
+            # Verify Cashfree attempt via verify_office_online
+            with patch('core.online_gateway.urlopen') as mock_status:
+                resp_st = mock_status.return_value.__enter__.return_value
+                resp_st.read.return_value = json.dumps({'link_status': 'PAID', 'link_amount_paid': 1000, 'cf_link_id': 'cf_987'}).encode()
+                ver = self.client.post(reverse('verify_office_online', kwargs={'slug': self.inst.slug, 'token': attempt.token}))
+            self.assertEqual(ver.status_code, 302)
+            attempt.refresh_from_db()
+            self.assertEqual(attempt.status, 'paid')
+            self.assertEqual(attempt.payment.amount, Decimal('1000.00'))

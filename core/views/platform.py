@@ -452,11 +452,16 @@ def platform_institute_detail(request, pk):
                 status='pending',
                 created_by=request.user,
             )
-            if api_gw and api_gw.provider != 'payu':
+            if api_gw:
                 try:
-                    return_url = request.build_absolute_uri(reverse('subscription', kwargs={'slug': inst.slug}))
+                    base_ret = request.build_absolute_uri(reverse('subscription', kwargs={'slug': inst.slug}))
+                    return_url = base_ret if api_gw.provider == 'razorpay' else f'{base_ret}?verify_order={order.pk}'
                     callback_url = request.build_absolute_uri(reverse('platform_webhook', kwargs={'provider': api_gw.provider, 'token': api_gw.webhook_token}))
-                    link_id, payment_url = create_platform_checkout_link(api_gw, order, return_url=return_url, callback_url=callback_url)
+                    if api_gw.provider == 'payu':
+                        payu_url = request.build_absolute_uri(reverse('subscription_payu_redirect', kwargs={'slug': inst.slug, 'token': order.token}))
+                        link_id, payment_url = create_platform_checkout_link(api_gw, order, return_url=return_url, callback_url=callback_url, payu_url=payu_url)
+                    else:
+                        link_id, payment_url = create_platform_checkout_link(api_gw, order, return_url=return_url, callback_url=callback_url)
                     order.provider_order_id = link_id
                     order.payment_url = payment_url
                     order.save(update_fields=['provider_order_id', 'payment_url'])
