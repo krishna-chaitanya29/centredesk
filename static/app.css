@@ -6903,4 +6903,122 @@ body.cd-menu-open {
   }
 }
 
+/* Selected-Months / Custom Installments Builder */
+.installment-builder {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+}
+.installment-builder-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.installment-builder-head strong {
+  display: block;
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+.installment-split-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.installment-split-bar .field {
+  flex: 1 1 180px;
+  margin: 0;
+}
+.installment-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.installment-chip {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.installment-chip.active {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #ffffff;
+}
+.installment-custom-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.installment-custom-add input[type="month"] {
+  max-width: 190px;
+  min-height: 38px;
+}
+.installment-rows {
+  display: grid;
+  gap: 8px;
+}
+.installment-row {
+  display: grid;
+  grid-template-columns: 112px minmax(110px, 1fr) 92px auto;
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.installment-month-pill {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--ink);
+  align-self: center;
+}
+.installment-amt-wrap,
+.installment-due-wrap {
+  display: grid;
+  gap: 3px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.installment-amt-wrap input,
+.installment-due-wrap input {
+  min-height: 38px;
+}
+.installment-remove-btn {
+  min-height: 38px !important;
+  min-width: 38px;
+  padding: 0 10px !important;
+}
+@media (max-width: 560px) {
+  .installment-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .installment-month-pill {
+    grid-column: 1;
+  }
+  .installment-remove-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .installment-amt-wrap {
+    grid-column: 1;
+  }
+  .installment-due-wrap {
+    grid-column: 2;
+  }
+}
+
 

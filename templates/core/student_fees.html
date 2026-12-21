@@ -99,6 +99,7 @@
         <strong><a href="{% url 'invoice' tenant.slug item.pk %}">{{ item.description }}</a></strong>
         <div class="fee-chip-row">
           <span class="fee-chip tone-muted">{{ item.number }}</span>
+          {% if item.batch %}<span class="fee-chip tone-batch">{{ item.batch.name }}</span>{% endif %}
           {% if item.period_start %}<span class="fee-chip tone-period">{{ item.period_start|date:'d M Y' }}–{{ item.period_end|date:'d M Y' }}</span>{% else %}<span class="fee-chip tone-muted">Extra charge</span>{% endif %}
           <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">Due {{ item.due_date|date:'d M Y' }}</span>
         </div>
@@ -153,8 +154,12 @@
 <section class="panel spaced fee-control-bar">
   <div>
     <strong>Billing terms &amp; Fee plan:</strong>
-    {% if schedule %}
-      <span class="fee-chip success">₹{{ schedule.amount|floatformat:2 }} / {{ schedule.get_interval_months_display }} · Due day {{ schedule.due_day }}</span>
+    {% if schedules %}
+      <div class="fee-chip-row" style="margin-top:6px;">
+        {% for sched in schedules %}
+        <a class="fee-chip {% if sched.active %}success{% else %}neutral{% endif %}" href="{% url 'student_fee_plan' tenant.slug student.pk %}?schedule={{ sched.pk }}">{% if sched.batch %}{{ sched.batch.name }} · {% endif %}₹{{ sched.amount|floatformat:2 }} / {{ sched.cycle_summary }} · Due day {{ sched.due_day }}</a>
+        {% endfor %}
+      </div>
     {% else %}
       <span class="fee-chip warning">Not configured yet</span>
     {% endif %}
@@ -164,6 +169,6 @@
       <span class="fee-chip neutral">Joining concession eligible</span>
     {% endif %}
   </div>
-  <a class="button secondary" href="{% url 'student_fee_plan' tenant.slug student.pk %}">{% if schedule %}Edit fee plan →{% else %}Set up fee plan →{% endif %}</a>
+  <a class="button secondary" href="{% url 'student_fee_plan' tenant.slug student.pk %}{% if schedule %}?schedule={{ schedule.pk }}{% endif %}">{% if schedule %}Edit fee plan →{% else %}Set up fee plan →{% endif %}</a>
 </section>
 {% endblock %}

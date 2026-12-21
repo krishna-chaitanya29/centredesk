@@ -1,14 +1,18 @@
+import json
 import re
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import RegexValidator
 from django.db.models import Q
 from django.utils import timezone
 from io import BytesIO
 from PIL import Image, ImageOps, UnidentifiedImageError
-from .models import Person, Batch, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
+from .models import Person, Batch, BatchFeeInstallment, Enrollment, ClassSession, Invoice, Payment, Membership, Subscription, WhatsAppConnection, AttendanceDisplayPreference, BillingSchedule, BillingWaiver, OfficialSiteConfig, PlatformAlert, Institute, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
+from .services import parse_month_str
 
 PHONE_REGEX = r'^\+?[0-9][0-9 ()-]{7,23}$'
 PHONE_ERROR = 'Enter a valid phone number.'
@@ -95,9 +99,9 @@ class PersonForm(TenantForm):
     remove_photo = forms.BooleanField(required=False, label='Remove existing photo')
     loaded_updated_at = forms.CharField(required=False, widget=forms.HiddenInput())
     admission_fee_cycle = forms.ChoiceField(
-        choices=[('', 'Inherit from batch / set later'), ('1', 'Monthly fee plan'), ('3', 'Term / Quarterly fee plan'), ('0', 'Reference only (no auto-bills)')],
+        choices=[('', 'Inherit from batch / set later'), ('1', 'Monthly fee plan'), ('3', 'Term / Quarterly fee plan'), ('selected_months', 'Selected months (from chosen batch)'), ('0', 'Reference only (no auto-bills)')],
         required=False, label='Fee billing cycle',
-        help_text='Automatically sets up the student fee plan and first due bill on save.',
+        help_text='Automatically sets up the student fee plan (including batch selected-month installments) on save.',
     )
     fee_start_month = forms.CharField(
         required=False, label='First fee month',
@@ -290,6 +294,13 @@ class TeacherForm(TenantForm):
         return data
 
 class BatchForm(TenantForm):
+    installments_json = forms.CharField(required=False, widget=forms.HiddenInput())
+    apply_to_enrolled = forms.BooleanField(
+        required=False,
+        initial=False,
+        label='Apply this batch fee plan & generate invoices for all enrolled students now',
+        help_text='Check to update existing enrolled students to this batch’s current fee schedule immediately.',
+    )
     students = forms.ModelMultipleChoiceField(queryset=Person.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Enrolled students')
     class Meta:
         model = Batch
@@ -308,7 +319,7 @@ class BatchForm(TenantForm):
             'due_day': forms.NumberInput(attrs={'min': 1, 'max': 28}),
         }
         help_texts = {
-            'default_fee': 'Applied to newly enrolled students without a conflicting schedule.',
+            'default_fee': 'Applied to newly enrolled students. For Selected months, auto-filled from your selected months total.',
             'due_day': 'Day of each billing month/term when fees are due (1–28).',
             'active': 'Uncheck to mark as Discontinued while keeping student fee & roster history.',
         }
@@ -329,6 +340,20 @@ class BatchForm(TenantForm):
             self.fields['additional_teachers'].queryset = Person.objects.filter(institute=self.instance.institute, kind='teacher').filter(Q(active=True) | Q(pk__in=self.instance.additional_teachers.values_list('pk', flat=True)))
             self.fields['staff_members'].queryset = Person.objects.filter(institute=self.instance.institute, kind='staff').filter(Q(active=True) | Q(pk__in=self.instance.staff_members.values_list('pk', flat=True)))
             self.fields['students'].queryset = Person.objects.filter(institute=self.instance.institute, kind='student').filter(Q(active=True) | Q(pk__in=self.instance.enrollments.values_list('student_id', flat=True)))
+            if not self.is_bound:
+                inst_rows = [
+                    {
+                        'month': inst.billing_month.strftime('%Y-%m'),
+                        'amount': f'{inst.amount:.2f}',
+                        'due_day': inst.due_day if inst.due_day else '',
+                        'label': inst.label,
+                    }
+                    for inst in self.instance.fee_installments.order_by('billing_month', 'pk')
+                ]
+                self.fields['installments_json'].initial = json.dumps(inst_rows)
+        elif not self.is_bound:
+            self.fields['installments_json'].initial = '[]'
+            self.fields['apply_to_enrolled'].initial = True
         assigned = {}
         for batch in Batch.objects.filter(institute=self.instance.institute).select_related('teacher').prefetch_related('additional_teachers'):
             if batch.teacher_id:
@@ -339,7 +364,7 @@ class BatchForm(TenantForm):
             return f'{person.name} — {", ".join(names)}' if names else f'{person.name} — no batch yet'
         self.fields['teacher'].label_from_instance = teacher_label
         self.fields['additional_teachers'].label_from_instance = teacher_label
-        self.order_fields(['name', 'course', 'fee_cycle', 'default_fee', 'due_day', 'teacher', 'additional_teachers', 'staff_members', 'students', 'active'])
+        self.order_fields(['name', 'course', 'fee_cycle', 'default_fee', 'due_day', 'installments_json', 'apply_to_enrolled', 'teacher', 'additional_teachers', 'staff_members', 'students', 'active'])
     def clean_fee_cycle(self):
         return self.cleaned_data.get('fee_cycle') or 'none'
     def clean_due_day(self):
@@ -351,7 +376,62 @@ class BatchForm(TenantForm):
         return val
     def clean(self):
         data = super().clean()
-        if data.get('fee_cycle') and data['fee_cycle'] != 'none' and not data.get('default_fee'):
+        cycle = data.get('fee_cycle') or 'none'
+        data['parsed_installments'] = []
+        if cycle == 'selected_months':
+            raw_json = (data.get('installments_json') or '').strip()
+            try:
+                items = json.loads(raw_json) if raw_json else []
+            except (TypeError, ValueError):
+                items = []
+            if not isinstance(items, list) or not items:
+                self.add_error(None, 'Select at least one collection month and enter its fee amount for Selected months.')
+            else:
+                parsed = []
+                seen = set()
+                total = Decimal('0')
+                for idx, entry in enumerate(items, start=1):
+                    if not isinstance(entry, dict):
+                        continue
+                    try:
+                        m_date = parse_month_str(str(entry.get('month', '')))
+                    except DjangoValidationError as exc:
+                        self.add_error(None, '; '.join(exc.messages))
+                        break
+                    if m_date in seen:
+                        self.add_error(None, f'Duplicate month {m_date:%b %Y} in selected months.')
+                        break
+                    seen.add(m_date)
+                    try:
+                        amt = Decimal(str(entry.get('amount', '0'))).quantize(Decimal('0.01'))
+                        if amt <= 0:
+                            raise InvalidOperation
+                    except (InvalidOperation, ValueError):
+                        self.add_error(None, f'Enter a valid positive amount for {m_date:%b %Y}.')
+                        break
+                    raw_dd = str(entry.get('due_day') or '').strip()
+                    dd = None
+                    if raw_dd:
+                        try:
+                            dd = int(raw_dd)
+                            if dd < 1 or dd > 28:
+                                raise ValueError
+                        except ValueError:
+                            self.add_error(None, f'Due day for {m_date:%b %Y} must be between 1 and 28.')
+                            break
+                    parsed.append({
+                        'billing_month': m_date,
+                        'amount': amt,
+                        'due_day': dd,
+                        'label': str(entry.get('label') or '').strip()[:80],
+                    })
+                    total += amt
+                else:
+                    parsed.sort(key=lambda r: r['billing_month'])
+                    data['parsed_installments'] = parsed
+                    if total > 0:
+                        data['default_fee'] = total.quantize(Decimal('0.01'))
+        elif cycle != 'none' and not data.get('default_fee'):
             self.add_error('default_fee', 'Enter the fee amount for this billing cycle.')
         if data.get('teacher') and data.get('additional_teachers') and data['teacher'] in data['additional_teachers']:
             self.add_error('additional_teachers', 'The lead teacher is already assigned.')
@@ -413,7 +493,12 @@ class InvoiceForm(TenantForm):
         self.fields['student'].queryset = self.fields['student'].queryset.filter(kind='student', active=True)
 
 class BillingScheduleForm(forms.ModelForm):
-    generate_current_month = forms.BooleanField(required=False, initial=True, label='Generate due invoice for current period right away')
+    schedule_mode = forms.ChoiceField(
+        choices=[('recurring', 'Month-by-month / Quarterly'), ('selected_months', 'Selected months (Custom installments)')],
+        required=False, initial='recurring', label='Billing mode',
+    )
+    selected_months_json = forms.CharField(required=False, widget=forms.HiddenInput())
+    generate_current_month = forms.BooleanField(required=False, initial=True, label='Generate due invoice(s) right away')
     class Meta:
         model = BillingSchedule
         fields = ['amount', 'interval_months', 'starts_on', 'due_day', 'active']
@@ -424,10 +509,96 @@ class BillingScheduleForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['amount'].label = 'Fee for each billing period (INR)'
+        self.fields['amount'].required = False
+        self.fields['interval_months'].required = False
+        self.fields['starts_on'].required = False
         self.fields['starts_on'].label = 'First billing date'
         self.fields['due_day'].required = False
+        if self.instance and self.instance.pk and not self.is_bound:
+            self.fields['schedule_mode'].initial = self.instance.schedule_mode or 'recurring'
+            plan_rows = [
+                {
+                    'month': str(entry.get('month', ''))[:7],
+                    'amount': str(entry.get('amount', '')),
+                    'due_day': entry.get('due_day') or '',
+                    'label': entry.get('label') or '',
+                }
+                for entry in (self.instance.selected_months_plan or [])
+            ]
+            self.fields['selected_months_json'].initial = json.dumps(plan_rows)
+        elif not self.is_bound:
+            self.fields['selected_months_json'].initial = '[]'
+    def clean_schedule_mode(self):
+        return self.cleaned_data.get('schedule_mode') or 'recurring'
     def clean_due_day(self):
         return self.cleaned_data.get('due_day') or (self.instance.due_day if self.instance and self.instance.pk else 1)
+    def clean(self):
+        data = super().clean()
+        mode = data.get('schedule_mode') or 'recurring'
+        data['parsed_selected_months'] = []
+        if mode == 'selected_months':
+            raw_json = (data.get('selected_months_json') or '').strip()
+            try:
+                items = json.loads(raw_json) if raw_json else []
+            except (TypeError, ValueError):
+                items = []
+            if not isinstance(items, list) or not items:
+                self.add_error(None, 'Select at least one month and amount for Selected months.')
+            else:
+                parsed = []
+                seen = set()
+                total = Decimal('0')
+                base_dd = data.get('due_day') or 1
+                for entry in items:
+                    if not isinstance(entry, dict):
+                        continue
+                    try:
+                        m_date = parse_month_str(str(entry.get('month', '')))
+                    except DjangoValidationError as exc:
+                        self.add_error(None, '; '.join(exc.messages))
+                        break
+                    if m_date.isoformat() in seen:
+                        self.add_error(None, f'Duplicate month {m_date:%b %Y}.')
+                        break
+                    seen.add(m_date.isoformat())
+                    try:
+                        amt = Decimal(str(entry.get('amount', '0'))).quantize(Decimal('0.01'))
+                        if amt <= 0:
+                            raise InvalidOperation
+                    except (InvalidOperation, ValueError):
+                        self.add_error(None, f'Enter a valid positive amount for {m_date:%b %Y}.')
+                        break
+                    raw_dd = str(entry.get('due_day') or '').strip()
+                    dd = base_dd
+                    if raw_dd:
+                        try:
+                            dd = int(raw_dd)
+                            if dd < 1 or dd > 28:
+                                raise ValueError
+                        except ValueError:
+                            self.add_error(None, f'Due day for {m_date:%b %Y} must be between 1 and 28.')
+                            break
+                    parsed.append({
+                        'month': m_date.isoformat(),
+                        'amount': f'{amt:.2f}',
+                        'due_day': dd,
+                        'label': str(entry.get('label') or '').strip()[:80],
+                    })
+                    total += amt
+                else:
+                    parsed.sort(key=lambda r: r['month'])
+                    data['parsed_selected_months'] = parsed
+                    data['amount'] = total.quantize(Decimal('0.01'))
+                    data['interval_months'] = 1
+                    data['starts_on'] = parse_month_str(parsed[0]['month'])
+        else:
+            if not data.get('amount'):
+                self.add_error('amount', 'Enter the fee amount.')
+            if not data.get('interval_months'):
+                data['interval_months'] = self.instance.interval_months if (self.instance and self.instance.pk) else 1
+            if not data.get('starts_on'):
+                self.add_error('starts_on', 'Choose a first billing date.')
+        return data
 
 class BillingWaiverForm(forms.ModelForm):
     class Meta:
@@ -610,7 +781,7 @@ class StudentImportForm(forms.Form):
         queryset=Batch.objects.none(),
         required=False,
         label='Assign to batch (optional default)',
-        help_text='Used when a row leaves the batch column blank.',
+        help_text='Used when a row leaves the batch column blank. Students automatically inherit the batch’s Monthly or Selected-Months installment schedule.',
     )
     default_fee_start_month = forms.CharField(
         required=False,

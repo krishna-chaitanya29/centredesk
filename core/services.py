@@ -3,14 +3,15 @@ import csv
 import io
 import re
 import uuid
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from datetime import date, datetime, timedelta
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
-from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
+from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, BatchFeeInstallment, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
 from .spreadsheet import read_spreadsheet_rows
 from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, gateway_ready, get_active_connection, is_connection_ready
 
@@ -30,24 +31,180 @@ def record_prebilling_waiver(tenant, user, schedule_id, starts_on, ends_on, reas
     audit(tenant, user, 'pre-billing fee waiver recorded', waiver)
     return waiver
 
+def parse_month_str(raw):
+    """Parse 'YYYY-MM' or 'YYYY-MM-DD' into the 1st of that month."""
+    text = (raw or '').strip()
+    m = re.fullmatch(r'(\d{4})-(\d{1,2})(?:-\d{1,2})?', text)
+    if not m:
+        raise ValidationError(f'Invalid month "{text}". Use YYYY-MM format.')
+    yr, mo = int(m.group(1)), int(m.group(2))
+    if not (2000 <= yr <= 2100 and 1 <= mo <= 12):
+        raise ValidationError(f'Month "{text}" is out of supported range.')
+    return date(yr, mo, 1)
+
+
+def build_selected_months_plan(installments, *, starts_on=None, target_total=None, due_day_override=None, batch_due_day=1):
+    """Normalize and optionally filter/scale a batch's selected-month installments for a student."""
+    normalized = []
+    for inst in installments:
+        if isinstance(inst, BatchFeeInstallment):
+            m_date = inst.billing_month.replace(day=1)
+            amt = inst.amount
+            d_day = inst.due_day if inst.due_day else batch_due_day
+            lbl = (inst.label or '').strip()
+        else:
+            m_raw = inst.get('billing_month') or inst.get('month') or ''
+            m_date = m_raw.replace(day=1) if isinstance(m_raw, date) else parse_month_str(str(m_raw))
+            amt = Decimal(str(inst['amount']))
+            raw_dd = inst.get('due_day')
+            d_day = int(raw_dd) if raw_dd not in (None, '', 0) else batch_due_day
+            lbl = (inst.get('label') or '').strip()
+        if due_day_override is not None:
+            d_day = int(due_day_override)
+        d_day = min(max(int(d_day or 1), 1), 28)
+        if amt <= 0:
+            continue
+        normalized.append({'month_date': m_date, 'amount': amt, 'due_day': d_day, 'label': lbl})
+    normalized.sort(key=lambda item: item['month_date'])
+    if starts_on is not None:
+        cutoff = starts_on.replace(day=1)
+        normalized = [item for item in normalized if item['month_date'] >= cutoff]
+    if not normalized:
+        return [], Decimal('0'), None
+    orig_total = sum((item['amount'] for item in normalized), Decimal('0'))
+    if target_total is not None:
+        target_dec = Decimal(str(target_total)).quantize(Decimal('0.01'))
+        if target_dec <= 0:
+            raise ValidationError('Total fee must be greater than zero.')
+        if target_dec != orig_total and orig_total > 0:
+            scaled_amounts = []
+            running = Decimal('0')
+            for item in normalized[:-1]:
+                part = (item['amount'] * target_dec / orig_total).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
+                if part <= Decimal('0'):
+                    part = Decimal('0.01')
+                scaled_amounts.append(part)
+                running += part
+            last_part = target_dec - running
+            if last_part <= Decimal('0'):
+                # Fall back to equal integer-like distribution if extreme scaling underflowed
+                count = len(normalized)
+                even = (target_dec / count).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
+                if even <= Decimal('0'):
+                    even = Decimal('0.01')
+                scaled_amounts = [even] * (count - 1)
+                last_part = target_dec - even * (count - 1)
+                if last_part <= Decimal('0'):
+                    raise ValidationError('Discounted total is too small to split across the remaining installments.')
+            scaled_amounts.append(last_part)
+            for item, new_amt in zip(normalized, scaled_amounts):
+                item['amount'] = new_amt
+    plan = [
+        {
+            'month': item['month_date'].isoformat(),
+            'amount': f"{item['amount'].quantize(Decimal('0.01'))}",
+            'due_day': item['due_day'],
+            'label': item['label'],
+        }
+        for item in normalized
+    ]
+    total = sum((Decimal(entry['amount']) for entry in plan), Decimal('0'))
+    return plan, total, normalized[0]['month_date']
+
+
+@transaction.atomic
+def save_batch_installments(batch, rows, tenant, user):
+    """Persist selected-month installment rows on a batch and sync batch.default_fee."""
+    lock_writable(tenant)
+    BatchFeeInstallment.objects.filter(institute=tenant, batch=batch).delete()
+    if batch.fee_cycle != 'selected_months':
+        return Decimal('0')
+    if not rows:
+        raise ValidationError('Choose at least one collection month and fee amount for Selected months.')
+    seen_months = set()
+    total = Decimal('0')
+    for row in rows:
+        m_date = row['billing_month'].replace(day=1)
+        if m_date in seen_months:
+            raise ValidationError(f'Duplicate month {m_date:%b %Y} in selected months.')
+        seen_months.add(m_date)
+        amt = Decimal(str(row['amount'])).quantize(Decimal('0.01'))
+        if amt <= 0:
+            raise ValidationError(f'Amount for {m_date:%b %Y} must be greater than zero.')
+        dd = row.get('due_day')
+        inst = BatchFeeInstallment(
+            institute=tenant,
+            batch=batch,
+            billing_month=m_date,
+            amount=amt,
+            due_day=int(dd) if dd not in (None, '') else None,
+            label=(row.get('label') or '').strip()[:80],
+        )
+        inst.full_clean()
+        inst.save()
+        total += amt
+    batch.default_fee = total.quantize(Decimal('0.01'))
+    batch.save(update_fields=['default_fee'])
+    audit(tenant, user, 'batch selected months saved', batch)
+    return total
+
+
 @transaction.atomic
 def generate_due_invoices(tenant, user, schedule_id, *, through=None):
     lock_writable(tenant)
-    schedule = BillingSchedule.objects.select_for_update().select_related('student').get(pk=schedule_id, institute=tenant)
+    schedule = BillingSchedule.objects.select_for_update().select_related('student', 'batch').get(pk=schedule_id, institute=tenant)
     if not schedule.active or not schedule.student.active: raise ValidationError('Activate the student and billing schedule first.')
     through = through or timezone.localdate()
-    if through > timezone.localdate(): raise ValidationError('Future billing periods cannot be generated yet.')
-    student_batch_ids = list(Enrollment.objects.filter(institute=tenant, student=schedule.student, batch__active=True).values_list('batch_id', flat=True))
-    attributed_batch_id = student_batch_ids[0] if len(student_batch_ids) == 1 else None
+    if schedule.schedule_mode != 'selected_months' and through > timezone.localdate():
+        raise ValidationError('Future billing periods cannot be generated yet.')
+    if schedule.batch_id:
+        attributed_batch_id = schedule.batch_id
+    else:
+        student_batch_ids = list(Enrollment.objects.filter(institute=tenant, student=schedule.student, batch__active=True).values_list('batch_id', flat=True))
+        attributed_batch_id = student_batch_ids[0] if len(student_batch_ids) == 1 else None
+    batch_prefix = f'{schedule.batch.name} · ' if schedule.batch else ''
     count = 0
+    if schedule.schedule_mode == 'selected_months':
+        plan = sorted(schedule.selected_months_plan or [], key=lambda x: x.get('month', ''))
+        total_inst = len(plan)
+        for idx, entry in enumerate(plan, start=1):
+            period = date.fromisoformat(entry['month']).replace(day=1)
+            next_period = add_months(period, 1)
+            d_day = min(max(int(entry.get('due_day') or schedule.due_day or 1), 1), 28)
+            inv_amt = Decimal(str(entry['amount'])).quantize(Decimal('0.01'))
+            if not Invoice.objects.filter(institute=tenant, billing_schedule=schedule, period_start=period).exists():
+                custom_lbl = (entry.get('label') or '').strip()
+                desc = (
+                    f'{batch_prefix}{custom_lbl} ({period:%b %Y})'
+                    if custom_lbl
+                    else f'{batch_prefix}Installment {idx}/{total_inst} · {period:%b %Y}'
+                )
+                obj = Invoice(
+                    institute=tenant,
+                    student=schedule.student,
+                    batch_id=attributed_batch_id,
+                    billing_schedule=schedule,
+                    period_start=period,
+                    period_end=next_period - timedelta(days=1),
+                    description=desc[:180],
+                    amount=inv_amt,
+                    due_date=period + timedelta(days=d_day - 1),
+                )
+                obj.full_clean()
+                obj.save()
+                audit(tenant, user, 'fee period invoiced', obj)
+                count += 1
+        return count
     period = schedule.starts_on
     for _ in range(120):
         if period > through: return count
         next_period = add_months(period, schedule.interval_months)
         if not Invoice.objects.filter(institute=tenant, billing_schedule=schedule, period_start=period).exists():
+            period_label = f'{period:%b %Y}' if schedule.interval_months == 1 else f'{period:%b %Y}–{next_period - timedelta(days=1):%b %Y}'
+            desc = f'{schedule.batch.name} · {period_label}' if schedule.batch else f'Tuition · {period_label}'
             obj = Invoice(institute=tenant, student=schedule.student, batch_id=attributed_batch_id, billing_schedule=schedule,
                           period_start=period, period_end=next_period - timedelta(days=1),
-                          description=f'Tuition · {period:%b %Y}' if schedule.interval_months == 1 else f'Tuition · {period:%b %Y}–{next_period - timedelta(days=1):%b %Y}',
+                          description=desc[:180],
                           amount=schedule.amount, due_date=period + timedelta(days=schedule.due_day - 1))
             obj.full_clean()
             obj.save()
@@ -175,73 +332,179 @@ def sync_person_batches(person, batches, tenant, user):
         for batch in Batch.objects.filter(institute=tenant, pk__in=current - selected): batch.staff_members.remove(person)
 
 @transaction.atomic
-def setup_admission_billing(tenant, user, student, amount, interval_months, start_mode='this_month', *, starts_on=None, due_day=None):
+def setup_admission_billing(tenant, user, student, amount, interval_months, start_mode='this_month', *, starts_on=None, due_day=None, batch=None, selected_months_plan=None, generate_now=True):
     """Create or update an active BillingSchedule at student admission and generate due bill if starting now."""
     lock_writable(tenant)
-    if not amount or amount <= 0 or interval_months not in (1, 2, 3):
+    is_selected = bool(selected_months_plan)
+    if not is_selected and (not amount or amount <= 0 or interval_months not in (1, 2, 3)):
         return None
-    batches = list(Batch.objects.filter(institute=tenant, enrollments__student=student).order_by('pk'))
+    batches = [batch] if batch else list(Batch.objects.filter(institute=tenant, enrollments__student=student).order_by('pk'))
     if due_day is not None:
         resolved_due_day = min(max(int(due_day), 1), 28)
     else:
         resolved_due_day = min(max(int(batches[0].due_day if batches else 1), 1), 28)
     anchor = student.joined_on or timezone.localdate()
-    if starts_on is not None:
-        resolved_starts_on = starts_on.replace(day=1)
+    if is_selected:
+        plan_total = sum((Decimal(str(item['amount'])) for item in selected_months_plan), Decimal('0'))
+        resolved_starts_on = min(date.fromisoformat(item['month']).replace(day=1) for item in selected_months_plan)
+        schedule_mode = 'selected_months'
+        resolved_amount = plan_total
+        resolved_interval = 1
     else:
-        resolved_starts_on = add_months(anchor.replace(day=1), 1) if start_mode == 'next_month' else anchor.replace(day=1)
-    sched, created = BillingSchedule.objects.get_or_create(
-        institute=tenant,
-        student=student,
-        defaults={'amount': amount, 'interval_months': interval_months, 'starts_on': resolved_starts_on, 'due_day': resolved_due_day, 'active': True},
-    )
-    if not created:
-        sched.amount = amount
-        sched.interval_months = interval_months
+        if starts_on is not None:
+            resolved_starts_on = starts_on.replace(day=1)
+        else:
+            resolved_starts_on = add_months(anchor.replace(day=1), 1) if start_mode == 'next_month' else anchor.replace(day=1)
+        schedule_mode = 'recurring'
+        resolved_amount = amount
+        resolved_interval = interval_months
+    if batch is not None:
+        sched = BillingSchedule.objects.filter(institute=tenant, student=student, batch=batch).first()
+    else:
+        sched = BillingSchedule.objects.filter(institute=tenant, student=student, batch__isnull=True).first()
+    if sched is None:
+        sched = BillingSchedule(
+            institute=tenant,
+            student=student,
+            batch=batch,
+            schedule_mode=schedule_mode,
+            selected_months_plan=selected_months_plan or [],
+            amount=resolved_amount,
+            interval_months=resolved_interval,
+            starts_on=resolved_starts_on,
+            due_day=resolved_due_day,
+            active=True,
+        )
+        sched.full_clean()
+        sched.save()
+        audit(tenant, user, 'fee plan created at admission', sched)
+    else:
+        sched.schedule_mode = schedule_mode
+        sched.selected_months_plan = selected_months_plan or []
+        sched.amount = resolved_amount
+        sched.interval_months = resolved_interval
         sched.starts_on = resolved_starts_on
         sched.due_day = resolved_due_day
         sched.active = True
         sched.full_clean()
         sched.save()
-    else:
-        sched.full_clean()
-        audit(tenant, user, 'fee plan created at admission', sched)
-    if resolved_starts_on <= timezone.localdate() and (starts_on is not None or start_mode != 'next_month'):
-        generate_due_invoices(tenant, user, sched.pk)
+    if generate_now:
+        if schedule_mode == 'selected_months' or (resolved_starts_on <= timezone.localdate() and (starts_on is not None or start_mode != 'next_month')):
+            generate_due_invoices(tenant, user, sched.pk)
     return sched
 
 
-def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False):
-    interval = batch.fee_interval_months
-    if not interval or not batch.default_fee:
+def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False, target_total=None, starts_on=None, due_day=None, generate_now=False):
+    if batch.fee_cycle == 'none':
         return None
-    existing = BillingSchedule.objects.filter(institute=tenant, student=student).first()
+    existing_batch = BillingSchedule.objects.filter(institute=tenant, student=student, batch=batch).first()
+    legacy_general = BillingSchedule.objects.filter(institute=tenant, student=student, batch__isnull=True).first()
+    existing = existing_batch or (legacy_general if force or not BillingSchedule.objects.filter(institute=tenant, student=student).exists() else legacy_general)
     if existing and not force:
         return existing
     today = timezone.localdate()
-    batch_due_day = min(max(int(batch.due_day or 1), 1), 28)
-    if existing:
-        existing.amount = batch.default_fee
-        existing.interval_months = interval
-        existing.due_day = batch_due_day
-        existing.active = True
-        existing.full_clean()
-        existing.save()
-        audit(tenant, user, f'billing schedule updated to batch {batch.fee_cycle}', existing)
-        return existing
+    batch_due_day = min(max(int(due_day if due_day is not None else (batch.due_day or 1)), 1), 28)
+
+    if batch.fee_cycle == 'selected_months':
+        insts = list(batch.fee_installments.order_by('billing_month', 'pk'))
+        if not insts:
+            return None
+        anchor = (starts_on or student.joined_on or today).replace(day=1)
+        plan, total_amt, earliest = build_selected_months_plan(
+            insts,
+            starts_on=anchor,
+            target_total=target_total,
+            due_day_override=due_day,
+            batch_due_day=batch.due_day or 1,
+        )
+        if not plan:
+            return None
+        target_sched = existing_batch or (legacy_general if force else None)
+        if target_sched:
+            target_sched.batch = batch
+            target_sched.schedule_mode = 'selected_months'
+            target_sched.selected_months_plan = plan
+            target_sched.amount = total_amt
+            target_sched.interval_months = 1
+            target_sched.starts_on = earliest
+            target_sched.due_day = batch_due_day
+            target_sched.active = True
+            target_sched.full_clean()
+            target_sched.save()
+            audit(tenant, user, f'billing schedule updated to batch {batch.fee_cycle}', target_sched)
+            sched = target_sched
+        else:
+            sched = BillingSchedule(
+                institute=tenant,
+                student=student,
+                batch=batch,
+                schedule_mode='selected_months',
+                selected_months_plan=plan,
+                amount=total_amt,
+                interval_months=1,
+                starts_on=earliest,
+                due_day=batch_due_day,
+                active=True,
+            )
+            sched.full_clean()
+            sched.save()
+            audit(tenant, user, f'billing schedule created from batch {batch.fee_cycle}', sched)
+        generate_due_invoices(tenant, user, sched.pk)
+        return sched
+
+    interval = batch.fee_interval_months
+    eff_amount = Decimal(str(target_total)) if (target_total and Decimal(str(target_total)) > 0) else batch.default_fee
+    if not interval or not eff_amount:
+        return None
+    anchor_month = (starts_on or today).replace(day=1)
+    target_sched = existing_batch or (legacy_general if force else None)
+    if target_sched:
+        target_sched.batch = batch
+        target_sched.schedule_mode = 'recurring'
+        target_sched.selected_months_plan = []
+        target_sched.amount = eff_amount
+        target_sched.interval_months = interval
+        target_sched.due_day = batch_due_day
+        target_sched.active = True
+        target_sched.full_clean()
+        target_sched.save()
+        audit(tenant, user, f'billing schedule updated to batch {batch.fee_cycle}', target_sched)
+        if generate_now and target_sched.starts_on <= today:
+            generate_due_invoices(tenant, user, target_sched.pk)
+        return target_sched
     sched = BillingSchedule(
         institute=tenant,
         student=student,
-        amount=batch.default_fee,
+        batch=batch,
+        schedule_mode='recurring',
+        selected_months_plan=[],
+        amount=eff_amount,
         interval_months=interval,
-        starts_on=today.replace(day=1),
+        starts_on=anchor_month,
         due_day=batch_due_day,
         active=True,
     )
     sched.full_clean()
     sched.save()
     audit(tenant, user, f'billing schedule created from batch {batch.fee_cycle}', sched)
+    if generate_now and sched.starts_on <= today:
+        generate_due_invoices(tenant, user, sched.pk)
     return sched
+
+
+@transaction.atomic
+def sync_batch_fee_to_enrolled_students(batch, tenant, user, *, generate_now=True):
+    """Apply the batch's fee schedule to all active enrolled students without altering other batches."""
+    lock_writable(tenant)
+    if batch.fee_cycle == 'none':
+        return 0
+    enrollments = list(Enrollment.objects.filter(institute=tenant, batch=batch, student__active=True).select_related('student'))
+    updated = 0
+    for enr in enrollments:
+        sched = apply_batch_fee_to_student(batch, enr.student, tenant, user, force=True, generate_now=generate_now)
+        if sched:
+            updated += 1
+    return updated
 
 def sync_batch_students(batch, students, tenant, user):
     selected = {student.pk for student in students}
@@ -1054,13 +1317,21 @@ def import_students_csv(tenant, user, uploaded_file, *, target_batch=None, defau
             elif kind == 'staff':
                 batch_obj.staff_members.add(person)
         if kind == 'student':
-            eff_fee = fee or (batch_obj.default_fee if batch_obj and batch_obj.fee_cycle != 'none' and batch_obj.default_fee else None)
-            eff_cycle = batch_obj.fee_interval_months if batch_obj and batch_obj.fee_interval_months in (1, 2, 3) else 1
-            if eff_fee and eff_fee > 0:
-                setup_admission_billing(
-                    tenant, user, person, eff_fee, eff_cycle,
-                    starts_on=row_start_month, due_day=row_due_day,
+            if batch_obj and batch_obj.fee_cycle == 'selected_months':
+                apply_batch_fee_to_student(
+                    batch_obj, person, tenant, user,
+                    force=True, target_total=fee,
+                    starts_on=row_start_month, due_day=row_due_day, generate_now=True,
                 )
+            else:
+                eff_fee = fee or (batch_obj.default_fee if batch_obj and batch_obj.fee_cycle != 'none' and batch_obj.default_fee else None)
+                eff_cycle = batch_obj.fee_interval_months if batch_obj and batch_obj.fee_interval_months in (1, 2, 3) else 1
+                if eff_fee and eff_fee > 0:
+                    setup_admission_billing(
+                        tenant, user, person, eff_fee, eff_cycle,
+                        starts_on=row_start_month, due_day=row_due_day,
+                        batch=batch_obj if (batch_obj and batch_obj.fee_cycle != 'none') else None,
+                    )
         created += 1
     return created, skipped
 

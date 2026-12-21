@@ -227,6 +227,10 @@ class Person(TenantModel):
         if 'has_photo_flag' in self.__dict__:
             return bool(self.__dict__['has_photo_flag'])
         return bool(self.photo_object_key or self.photo_jpeg)
+    @property
+    def billing_schedule(self):
+        return self.billing_schedules.order_by('-active', 'pk').first()
+
     def __str__(self): return f'{self.name} · {self.code}'
 
 class PersonStatusEvent(TenantModel):
@@ -275,8 +279,9 @@ class AcademicYear(TenantModel):
 class Batch(TenantModel):
     FEE_CYCLES = [
         ('none', 'No default batch fee'),
-        ('monthly', 'Month-wise (Monthly)'),
-        ('term', 'Term-wise (Quarterly / Term)'),
+        ('monthly', 'Month-by-month (Monthly)'),
+        ('selected_months', 'Selected months (Custom installments)'),
+        ('term', 'Every 3 months (Quarterly / Term)'),
     ]
     name = models.CharField(max_length=100)
     slug = models.SlugField(max_length=120, blank=True, default='')
@@ -317,14 +322,50 @@ class Batch(TenantModel):
     def clean(self):
         super().clean()
         if self.teacher_id and self.teacher.kind != 'teacher': raise ValidationError({'teacher': 'Choose teaching staff.'})
-        if self.fee_cycle != 'none' and not self.default_fee:
+        if self.fee_cycle in ('monthly', 'term') and not self.default_fee:
             raise ValidationError({'default_fee': 'Enter the fee amount for this billing cycle.'})
         if self.due_day and self.due_day > 28:
             raise ValidationError({'due_day': 'Choose a due day from 1 to 28.'})
     @property
+    def is_selected_months(self):
+        return self.fee_cycle == 'selected_months'
+    @property
     def fee_interval_months(self):
         return 1 if self.fee_cycle == 'monthly' else (3 if self.fee_cycle == 'term' else None)
+    @property
+    def fee_summary_label(self):
+        if self.fee_cycle == 'none':
+            return 'No default fee'
+        if self.fee_cycle == 'selected_months':
+            insts = list(self.fee_installments.all())
+            cnt = len(insts)
+            total = sum((i.amount for i in insts), Decimal('0')) if insts else (self.default_fee or Decimal('0'))
+            return f'Selected months ({cnt}) · ₹{total:.0f}'
+        amt = f'₹{self.default_fee:.0f}' if self.default_fee else ''
+        return f'{self.get_fee_cycle_display()} · {amt}'.strip(' ·')
     def __str__(self): return self.name
+
+class BatchFeeInstallment(TenantModel):
+    """Target collection month and amount for a selected-months batch fee plan."""
+    batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='fee_installments')
+    billing_month = models.DateField()
+    amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
+    due_day = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    label = models.CharField(max_length=80, blank=True, default='')
+    class Meta:
+        ordering = ['billing_month', 'pk']
+        constraints = [
+            models.UniqueConstraint(fields=['batch', 'billing_month'], name='unique_batch_installment_month'),
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='batch_installment_positive'),
+        ]
+    def clean(self):
+        super().clean()
+        if self.billing_month and self.billing_month.day != 1:
+            raise ValidationError({'billing_month': 'Choose the first day of a month.'})
+        if self.due_day is not None and self.due_day > 28:
+            raise ValidationError({'due_day': 'Choose a due day from 1 to 28.'})
+    def __str__(self):
+        return f'{self.batch.name} · {self.billing_month:%b %Y} · ₹{self.amount}'
 
 class Enrollment(TenantModel):
     batch = models.ForeignKey(Batch, on_delete=models.CASCADE, related_name='enrollments')
@@ -378,17 +419,50 @@ class AttendanceDisplayPreference(TenantModel):
 
 class BillingSchedule(TenantModel):
     INTERVALS = [(1, 'Monthly'), (2, 'Every 2 months'), (3, 'Quarterly')]
-    student = models.OneToOneField(Person, on_delete=models.PROTECT, related_name='billing_schedule')
+    SCHEDULE_MODES = [('recurring', 'Recurring'), ('selected_months', 'Selected months')]
+    student = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='billing_schedules')
+    batch = models.ForeignKey(Batch, on_delete=models.SET_NULL, null=True, blank=True, related_name='billing_schedules')
+    schedule_mode = models.CharField(max_length=20, choices=SCHEDULE_MODES, default='recurring')
+    selected_months_plan = models.JSONField(default=list, blank=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     interval_months = models.PositiveSmallIntegerField(choices=INTERVALS, default=1)
     starts_on = models.DateField()
     due_day = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)])
     active = models.BooleanField(default=True)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['student', 'batch'], condition=models.Q(batch__isnull=False), name='one_schedule_per_student_batch'),
+            models.UniqueConstraint(fields=['student'], condition=models.Q(batch__isnull=True), name='one_general_schedule_per_student'),
+        ]
     def clean(self):
         super().clean()
         if self.student_id and self.student.kind != 'student': raise ValidationError({'student': 'Choose a student.'})
         if self.starts_on and self.starts_on.day != 1: raise ValidationError({'starts_on': 'Choose the first day of a month.'})
         if self.due_day and self.due_day > 28: raise ValidationError({'due_day': 'Choose a day from 1 to 28.'})
+        if self.schedule_mode == 'selected_months':
+            if not isinstance(self.selected_months_plan, list) or not self.selected_months_plan:
+                raise ValidationError({'selected_months_plan': 'Select at least one collection month with an amount.'})
+            seen_months = set()
+            for item in self.selected_months_plan:
+                if not isinstance(item, dict) or not item.get('month'):
+                    raise ValidationError({'selected_months_plan': 'Each selected installment must include a valid month.'})
+                if item['month'] in seen_months:
+                    raise ValidationError({'selected_months_plan': f'Duplicate month {item["month"]} in schedule.'})
+                seen_months.add(item['month'])
+                try:
+                    amt = Decimal(str(item.get('amount', '0')))
+                    if amt <= 0:
+                        raise ValidationError({'selected_months_plan': 'Each selected month fee must be greater than zero.'})
+                except Exception as exc:
+                    if isinstance(exc, ValidationError):
+                        raise
+                    raise ValidationError({'selected_months_plan': 'Enter a valid fee amount for every selected month.'})
+    @property
+    def cycle_summary(self):
+        if self.schedule_mode == 'selected_months':
+            cnt = len(self.selected_months_plan or [])
+            return f'Selected months ({cnt})'
+        return self.get_interval_months_display()
 
 class BillingWaiver(TenantModel):
     """A documented fee-free period before the first scheduled invoice."""

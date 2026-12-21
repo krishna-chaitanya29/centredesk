@@ -3691,3 +3691,125 @@ class RegressionFixesAndSubscriptionBoundaryTests(TestCase):
         ):
             r = self.client.get(reverse(route_name, kwargs={'slug': self.inst.slug}))
             self.assertEqual(r.status_code, 200, f'Expected 200 for {route_name}, got {r.status_code}')
+
+
+class SelectedMonthsAndBatchWiseBillingTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user('sel_owner', 'sel@example.com', 'OwnerPass123!')
+        self.inst, _ = Institute.objects.get_or_create(name='Apex Coaching', slug='apex-coaching')
+        self.today = timezone.localdate()
+        Subscription.objects.create(
+            institute=self.inst,
+            plan='starter',
+            status='active',
+            valid_until=self.today + timedelta(days=90),
+        )
+        Membership.objects.create(institute=self.inst, user=self.owner, role='owner')
+        self.client.force_login(self.owner)
+
+    def test_selected_months_batch_creation_upfront_invoices_multi_batch_and_bulk_import(self):
+        from .models import BatchFeeInstallment
+
+        # Future target months (6 selected months totaling ₹25,000)
+        m1 = add_months(self.today.replace(day=1), 1)
+        m2 = add_months(m1, 1)
+        m3 = add_months(m1, 3)
+        m4 = add_months(m1, 5)
+        m5 = add_months(m1, 7)
+        m6 = add_months(m1, 9)
+        inst_payload = [
+            {'month': m1.strftime('%Y-%m'), 'amount': '5000', 'due_day': '5'},
+            {'month': m2.strftime('%Y-%m'), 'amount': '4000'},
+            {'month': m3.strftime('%Y-%m'), 'amount': '4000'},
+            {'month': m4.strftime('%Y-%m'), 'amount': '4000'},
+            {'month': m5.strftime('%Y-%m'), 'amount': '4000'},
+            {'month': m6.strftime('%Y-%m'), 'amount': '4000'},
+        ]
+        res = self.client.post(reverse('add', kwargs={'slug': self.inst.slug, 'kind': 'batch'}), {
+            'name': 'JEE Intensive',
+            'course': 'Physics & Maths',
+            'fee_cycle': 'selected_months',
+            'due_day': '10',
+            'installments_json': json.dumps(inst_payload),
+            'active': 'on',
+        })
+        self.assertRedirects(res, reverse('batches', kwargs={'slug': self.inst.slug}))
+        jee_batch = Batch.objects.get(institute=self.inst, name='JEE Intensive')
+        self.assertEqual(jee_batch.fee_cycle, 'selected_months')
+        self.assertEqual(jee_batch.default_fee, Decimal('25000.00'))
+        self.assertEqual(BatchFeeInstallment.objects.filter(batch=jee_batch).count(), 6)
+
+        # Also create a 2nd priced Monthly batch to verify multi-batch billing isolation
+        self.client.post(reverse('add', kwargs={'slug': self.inst.slug, 'kind': 'batch'}), {
+            'name': 'Board Maths',
+            'course': 'Class 12 Maths',
+            'fee_cycle': 'monthly',
+            'default_fee': '1500.00',
+            'due_day': '5',
+            'active': 'on',
+        })
+        board_batch = Batch.objects.get(institute=self.inst, name='Board Maths')
+
+        # 1. Admit student into BOTH batches via Add Person
+        add_st = self.client.post(reverse('add', kwargs={'slug': self.inst.slug, 'kind': 'person'}), {
+            'name': 'Aarav Rao',
+            'kind': 'student',
+            'code_prefix': 'AP',
+            'guardian': 'Suresh Rao',
+            'batches': [str(jee_batch.pk), str(board_batch.pk)],
+            'admission_fee_cycle': '',
+            'fee_start_month': self.today.strftime('%Y-%m'),
+            'joined_on': self.today.isoformat(),
+            'active': 'on',
+        })
+        self.assertEqual(add_st.status_code, 302)
+        aarav = Person.objects.get(institute=self.inst, name='Aarav Rao')
+        self.assertEqual(BillingSchedule.objects.filter(institute=self.inst, student=aarav).count(), 2)
+        jee_invs = list(Invoice.objects.filter(institute=self.inst, student=aarav, batch=jee_batch).order_by('period_start'))
+        board_invs = list(Invoice.objects.filter(institute=self.inst, student=aarav, batch=board_batch))
+        self.assertEqual(len(jee_invs), 6)
+        self.assertEqual(sum(i.amount for i in jee_invs), Decimal('25000.00'))
+        self.assertEqual(jee_invs[0].due_date.day, 5)
+        self.assertEqual(jee_invs[1].due_date.day, 10)
+        self.assertEqual(len(board_invs), 1)
+        self.assertEqual(board_invs[0].amount, Decimal('1500.00'))
+
+        # Verify batch-wise fee breakdown keeps JEE (₹25,000) separate from Board (₹1,500)
+        bf_jee = self.client.get(reverse('batch_fees', kwargs={'slug': self.inst.slug, 'pk': jee_batch.pk}))
+        self.assertEqual(bf_jee.status_code, 200)
+        self.assertContains(bf_jee, 'Selected months (6)')
+        self.assertEqual(bf_jee.context['batch_billed'], Decimal('25000.00'))
+        bf_board = self.client.get(reverse('batch_fees', kwargs={'slug': self.inst.slug, 'pk': board_batch.pk}))
+        self.assertEqual(bf_board.context['batch_billed'], Decimal('1500.00'))
+
+        # 2. Bulk CSV import into JEE Intensive:
+        #    - Row 1 leaves standard_fee blank -> inherits full ₹25,000 (6 months)
+        #    - Row 2 enters discounted ₹20,000 -> proportionally scaled across all 6 months
+        #    - Row 3 starts mid-term from m3 -> gets only remaining 4 months (m3..m6)
+        csv_body = (
+            'role,roll_number,name,phone,guardian,standard_fee,batch,fee_start_month,fee_due_day\n'
+            f'student,S-901,Meera Nair,+919800112233,Kiran Nair,,JEE Intensive,,\n'
+            f'student,S-902,Rohan Das,+919800112234,Anil Das,20000,JEE Intensive,,\n'
+            f'student,S-903,Kiran Bedi,+919800112235,Raj Bedi,,JEE Intensive,{m3.strftime("%Y-%m")},\n'
+        ).encode('utf-8')
+        imp_res = self.client.post(reverse('student_import', kwargs={'slug': self.inst.slug}), {
+            'csv_file': SimpleUploadedFile('jee.csv', csv_body, content_type='text/csv'),
+        })
+        self.assertEqual(imp_res.status_code, 302)
+        meera = Person.objects.get(institute=self.inst, code='S-901')
+        rohan = Person.objects.get(institute=self.inst, code='S-902')
+        kiran = Person.objects.get(institute=self.inst, code='S-903')
+
+        meera_invs = list(Invoice.objects.filter(institute=self.inst, student=meera, batch=jee_batch))
+        self.assertEqual(len(meera_invs), 6)
+        self.assertEqual(sum(i.amount for i in meera_invs), Decimal('25000.00'))
+
+        rohan_invs = list(Invoice.objects.filter(institute=self.inst, student=rohan, batch=jee_batch).order_by('period_start'))
+        self.assertEqual(len(rohan_invs), 6)
+        self.assertEqual(sum(i.amount for i in rohan_invs), Decimal('20000.00'))
+        self.assertEqual(rohan_invs[0].amount, Decimal('4000.00'))  # 5000 * 0.8
+
+        kiran_invs = list(Invoice.objects.filter(institute=self.inst, student=kiran, batch=jee_batch).order_by('period_start'))
+        self.assertEqual(len(kiran_invs), 4)
+        self.assertEqual(kiran_invs[0].period_start, m3)
+        self.assertEqual(sum(i.amount for i in kiran_invs), Decimal('16000.00'))

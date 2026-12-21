@@ -5,7 +5,7 @@
     <div class="fee-chip-row" style="margin-top:8px;">
       <span class="fee-chip {% if batch.active %}success{% else %}danger{% endif %}">{% if batch.active %}Active{% else %}Discontinued{% endif %}</span>
       {% if batch.course %}<span class="fee-chip info">{{ batch.course }}</span>{% endif %}
-      {% if batch.fee_cycle != 'none' and batch.default_fee %}<span class="fee-chip success">{{ batch.get_fee_cycle_display }} · ₹{{ batch.default_fee|floatformat:0 }}</span>{% endif %}
+      {% if batch.fee_cycle != 'none' %}<span class="fee-chip success">{{ batch.fee_summary_label }}</span>{% endif %}
       <span class="fee-chip neutral">{{ student_count }} student{{ student_count|pluralize }}</span>
       <span class="fee-chip neutral">{{ teacher_count }} teacher{{ teacher_count|pluralize }}{% if staff_count %} · {{ staff_count }} staff{% endif %}</span>
       {% if batch.created_at %}<span class="fee-chip neutral">Started {{ batch.created_at|date:'d M Y' }}</span>{% endif %}
@@ -36,11 +36,34 @@
 </div>
 {% endif %}
 
+{% if batch_installments %}
+<section class="panel spaced" aria-label="Selected collection months">
+  <div class="panel-heading">
+    <div>
+      <h2>Selected collection months ({{ batch_installments|length }})</h2>
+      <p class="muted">Students added via admission or bulk Excel/CSV import into this batch automatically receive invoices for these months.</p>
+    </div>
+    {% if 'records' in permissions %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="sync_batch_fees">
+      <button type="submit" class="button secondary sm">Apply to all enrolled &amp; generate invoices</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="fee-chip-row">
+    {% for inst in batch_installments %}
+    <span class="fee-chip info">{{ inst.billing_month|date:'M Y' }} · <strong>₹{{ inst.amount|floatformat:0 }}</strong>{% if inst.due_day %} (due {{ inst.due_day }}){% endif %}</span>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 {% if fee_conflicts and 'records' in permissions %}
 <section class="panel spaced notice warning" aria-label="Fee schedule conflicts">
   <div>
     <h2>Fee schedule conflict detected ({{ fee_conflicts|length }})</h2>
-    <p>This batch uses <strong>{{ batch.get_fee_cycle_display }} (₹{{ batch.default_fee|floatformat:0 }})</strong>, which differs from the following student(s)’ current schedule:</p>
+    <p>This batch uses <strong>{{ batch.fee_summary_label }}</strong>, which differs from the following student(s)’ current schedule:</p>
     <div class="spaced">
       {% for c in fee_conflicts %}
       <div class="compact-row">

@@ -49,6 +49,10 @@
       <span class="fee-chip info">fee_due_day (1–28)</span>
     </div>
     <p class="muted">Include your own <code>roll_number</code> for students and teachers (for example <code>S-201</code>, <code>T-201</code>), or leave it blank to auto-generate sequential codes. Any <code>batch</code> name that doesn’t exist yet is created automatically during import.</p>
+    <div class="notice info spaced">
+      <strong>Batch monthly &amp; selected-month fees:</strong>
+      <p class="muted" style="margin:6px 0 0;">Set up your batch fee schedule first (either <strong>Month-by-month</strong> or <strong>Selected months</strong>), then pick the batch on the left or write its name in the <code>batch</code> column. Leave <code>standard_fee</code> blank to apply the exact batch installments automatically—or type a discounted total (for example <code>20000</code> on a ₹25,000 batch) to scale that student’s installments proportionally.</p>
+    </div>
   </aside>
 </div>
 {% endblock %}

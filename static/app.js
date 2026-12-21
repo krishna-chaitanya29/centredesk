@@ -1285,9 +1285,17 @@ if (analyticsDataEl) {
     const first = picked[0];
     hintEl.hidden = false;
     hintEl.textContent = `Batch default (${first.name}): ₹${first.fee} · ${first.cycle_label} · Due day ${first.due_day}`;
-    if (feeInput && (!feeInput.value || feeInput.dataset.autofilled === '1')) {
-      feeInput.value = first.fee;
-      feeInput.dataset.autofilled = '1';
+    if (feeInput) {
+      if (first.cycle_val === 'selected_months') {
+        if (feeInput.dataset.autofilled === '1') {
+          feeInput.value = '';
+          delete feeInput.dataset.autofilled;
+        }
+        feeInput.placeholder = `Batch plan ₹${first.fee} (leave blank, or enter discounted total)`;
+      } else if (!feeInput.value || feeInput.dataset.autofilled === '1') {
+        feeInput.value = first.fee;
+        feeInput.dataset.autofilled = '1';
+      }
     }
     if (dueDayInput && (!dueDayInput.value || dueDayInput.dataset.autofilled === '1')) {
       dueDayInput.value = String(first.due_day);
@@ -1627,5 +1635,243 @@ if ('serviceWorker' in navigator) {
       const desk = document.querySelector(`.bulk-staff-check[value="${mcb.dataset.syncTarget}"]`);
       if (desk) desk.checked = mcb.checked;
     });
+  });
+})();
+
+// Selected-months & custom-installments interactive builder (Batch & Student Fee Plan)
+(() => {
+  const builders = [...document.querySelectorAll('[data-installment-builder]')];
+  if (!builders.length) return;
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmtMonth = (ym) => {
+    const parts = (ym || '').split('-');
+    if (parts.length < 2) return ym;
+    const yr = parseInt(parts[0], 10);
+    const mo = parseInt(parts[1], 10);
+    return `${MONTHS[(mo - 1 + 12) % 12]} ${yr}`;
+  };
+  const upcomingMonths = (count) => {
+    const now = new Date();
+    let yr = now.getFullYear();
+    let mo = now.getMonth() + 1;
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      out.push(`${yr}-${String(mo).padStart(2, '0')}`);
+      mo += 1;
+      if (mo > 12) { mo = 1; yr += 1; }
+    }
+    return out;
+  };
+  const fieldWrap = (el) => el ? el.closest('.field, .checkbox-field') : null;
+
+  builders.forEach(root => {
+    const modeSelect = document.getElementById(root.dataset.modeSelect);
+    const jsonInput = document.getElementById(root.dataset.jsonInput);
+    const dueInput = document.getElementById(root.dataset.defaultDue);
+    const totalInput = document.getElementById(root.dataset.totalInput);
+    const modeTarget = root.dataset.modeValue || 'selected_months';
+    if (!modeSelect || !jsonInput) return;
+
+    // Place builder right after the billing fields for clean reading flow
+    const anchorWrap = fieldWrap(dueInput) || fieldWrap(modeSelect);
+    if (anchorWrap && anchorWrap.parentNode) {
+      anchorWrap.insertAdjacentElement('afterend', root);
+    }
+
+    const targetEl = root.querySelector('[data-ib-target]');
+    const splitBtn = root.querySelector('[data-ib-split]');
+    const preset6Btn = root.querySelector('[data-ib-preset6]');
+    const clearBtn = root.querySelector('[data-ib-clear]');
+    const chipsEl = root.querySelector('[data-ib-chips]');
+    const rowsEl = root.querySelector('[data-ib-rows]');
+    const emptyEl = root.querySelector('[data-ib-empty]');
+    const summaryEl = root.querySelector('[data-ib-summary]');
+    const pickerEl = root.querySelector('[data-ib-month-picker]');
+    const addMonthBtn = root.querySelector('[data-ib-add-month]');
+
+    let items = [];
+    try {
+      const parsed = JSON.parse(jsonInput.value || '[]');
+      if (Array.isArray(parsed)) {
+        items = parsed.map(x => ({
+          month: String(x.month || '').slice(0, 7),
+          amount: x.amount !== undefined && x.amount !== null ? String(x.amount) : '',
+          due_day: x.due_day !== undefined && x.due_day !== null ? String(x.due_day) : '',
+          label: String(x.label || ''),
+        })).filter(x => /^\d{4}-\d{2}$/.test(x.month));
+      }
+    } catch { items = []; }
+
+    const applySplit = () => {
+      if (!items.length) return;
+      const totalVal = parseFloat(targetEl?.value || '');
+      if (!totalVal || totalVal <= 0) return;
+      const count = items.length;
+      const base = Math.floor((totalVal * 100) / count);
+      const rem = Math.round(totalVal * 100) - base * count;
+      items.forEach((it, idx) => {
+        const cents = base + (idx === count - 1 ? rem : 0);
+        it.amount = (cents / 100).toFixed(2).replace(/\.00$/, '');
+      });
+    };
+
+    const syncOutputs = () => {
+      items.sort((a, b) => a.month.localeCompare(b.month));
+      jsonInput.value = JSON.stringify(items);
+      const sum = items.reduce((acc, it) => acc + (parseFloat(it.amount) > 0 ? parseFloat(it.amount) : 0), 0);
+      if (summaryEl) {
+        const formatted = sum.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        summaryEl.textContent = `${items.length} month${items.length === 1 ? '' : 's'} · ₹${formatted}`;
+      }
+      if (modeSelect.value === modeTarget && totalInput && sum > 0) {
+        totalInput.value = sum.toFixed(2);
+      }
+      if (emptyEl) emptyEl.hidden = items.length > 0;
+    };
+
+    const renderChips = () => {
+      if (!chipsEl) return;
+      const selectedMap = new Map(items.map(it => [it.month, it]));
+      const baseMonths = upcomingMonths(12);
+      items.forEach(it => { if (!baseMonths.includes(it.month)) baseMonths.push(it.month); });
+      baseMonths.sort();
+      chipsEl.innerHTML = '';
+      baseMonths.forEach(ym => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `installment-chip${selectedMap.has(ym) ? ' active' : ''}`;
+        btn.textContent = fmtMonth(ym);
+        btn.setAttribute('aria-pressed', String(selectedMap.has(ym)));
+        btn.addEventListener('click', () => {
+          const existingIdx = items.findIndex(x => x.month === ym);
+          if (existingIdx >= 0) {
+            items.splice(existingIdx, 1);
+          } else {
+            const firstAmt = items.find(x => parseFloat(x.amount) > 0)?.amount || '';
+            items.push({ month: ym, amount: firstAmt, due_day: '', label: '' });
+          }
+          render();
+        });
+        chipsEl.appendChild(btn);
+      });
+    };
+
+    const renderRows = () => {
+      if (!rowsEl) return;
+      rowsEl.innerHTML = '';
+      const defDue = dueInput?.value || '1';
+      items.forEach((it, idx) => {
+        const row = document.createElement('div');
+        row.className = 'installment-row';
+        row.innerHTML = `
+          <span class="installment-month-pill">${fmtMonth(it.month)}</span>
+          <label class="installment-amt-wrap">
+            <span>Amount (₹)</span>
+            <input type="number" step="0.01" min="1" required value="${it.amount}" placeholder="Amount ₹">
+          </label>
+          <label class="installment-due-wrap">
+            <span>Due day</span>
+            <input type="number" min="1" max="28" value="${it.due_day}" placeholder="${defDue}">
+          </label>
+          <button type="button" class="button secondary sm installment-remove-btn" aria-label="Remove ${fmtMonth(it.month)}">×</button>
+        `;
+        const [amtInp, ddInp] = row.querySelectorAll('input');
+        amtInp.addEventListener('input', () => {
+          items[idx].amount = amtInp.value;
+          syncOutputs();
+        });
+        ddInp.addEventListener('input', () => {
+          items[idx].due_day = ddInp.value;
+          syncOutputs();
+        });
+        row.querySelector('.installment-remove-btn').addEventListener('click', () => {
+          items.splice(idx, 1);
+          render();
+        });
+        rowsEl.appendChild(row);
+      });
+    };
+
+    const render = () => {
+      syncOutputs();
+      renderChips();
+      renderRows();
+    };
+
+    const syncVisibility = () => {
+      const mode = modeSelect.value || 'none';
+      const isSelected = mode === modeTarget;
+      const isNone = mode === 'none';
+      root.hidden = !isSelected;
+
+      // Batch form vs Student fee plan form controls
+      const totalWrap = fieldWrap(totalInput);
+      const dueWrap = fieldWrap(dueInput);
+      const intervalWrap = fieldWrap(document.getElementById('id_interval_months'));
+      const startsWrap = fieldWrap(document.getElementById('id_starts_on'));
+      const applyWrap = fieldWrap(document.getElementById('id_apply_to_enrolled'));
+
+      if (totalWrap) totalWrap.hidden = isSelected || isNone;
+      if (dueWrap) dueWrap.hidden = isNone;
+      if (intervalWrap) intervalWrap.hidden = isSelected;
+      if (startsWrap) startsWrap.hidden = isSelected;
+      if (applyWrap) applyWrap.hidden = isNone;
+
+      if (isSelected) {
+        if (!targetEl.value && totalInput && parseFloat(totalInput.value) > 0) {
+          targetEl.value = totalInput.value;
+        }
+        render();
+      }
+    };
+
+    if (splitBtn) {
+      splitBtn.addEventListener('click', () => {
+        if (!items.length) {
+          upcomingMonths(6).forEach(ym => items.push({ month: ym, amount: '', due_day: '', label: '' }));
+        }
+        applySplit();
+        render();
+      });
+    }
+    if (preset6Btn) {
+      preset6Btn.addEventListener('click', () => {
+        const next6 = upcomingMonths(6);
+        next6.forEach(ym => {
+          if (!items.some(x => x.month === ym)) {
+            items.push({ month: ym, amount: '', due_day: '', label: '' });
+          }
+        });
+        if (targetEl && parseFloat(targetEl.value) > 0) applySplit();
+        render();
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        items = [];
+        render();
+      });
+    }
+    if (addMonthBtn && pickerEl) {
+      addMonthBtn.addEventListener('click', () => {
+        const ym = (pickerEl.value || '').trim().slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(ym)) return;
+        if (!items.some(x => x.month === ym)) {
+          const firstAmt = items.find(x => parseFloat(x.amount) > 0)?.amount || '';
+          items.push({ month: ym, amount: firstAmt, due_day: '', label: '' });
+        }
+        pickerEl.value = '';
+        render();
+      });
+    }
+    if (dueInput) dueInput.addEventListener('input', renderRows);
+    const parentForm = root.closest('form');
+    if (parentForm) {
+      parentForm.addEventListener('submit', () => {
+        if (modeSelect.value === modeTarget) syncOutputs();
+      });
+    }
+    modeSelect.addEventListener('change', syncVisibility);
+    syncVisibility();
   });
 })();

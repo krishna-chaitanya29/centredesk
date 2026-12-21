@@ -15,6 +15,33 @@
     {% if person_code %}<div class="notice">Centre code: <strong>{{ person_code }}</strong>. The code stays with this person.</div>{% endif %}
     {% if batch_fee_meta %}{{ batch_fee_meta|json_script:"batch-fee-meta" }}<div id="batch-fee-live-hint" class="notice info" hidden></div>{% endif %}
     {% include 'core/form_fields.html' %}
+    {% if kind == 'batch' %}
+    <div id="batch-installment-builder" class="installment-builder" data-installment-builder data-mode-select="id_fee_cycle" data-mode-value="selected_months" data-json-input="id_installments_json" data-default-due="id_due_day" data-total-input="id_default_fee" hidden>
+      <div class="installment-builder-head">
+        <div>
+          <strong>Selected months &amp; installment amounts</strong>
+          <small class="muted">Pick the exact months when this batch collects fees and set the amount for each month.</small>
+        </div>
+        <span class="fee-chip info" data-ib-summary>0 months · ₹0</span>
+      </div>
+      <div class="installment-split-bar">
+        <div class="field">
+          <label for="batch-ib-target">Target total batch fee (₹, optional)</label>
+          <input id="batch-ib-target" type="number" min="1" step="0.01" placeholder="e.g. 25000" data-ib-target>
+        </div>
+        <button type="button" class="button secondary sm" data-ib-split>Split evenly</button>
+        <button type="button" class="button secondary sm" data-ib-preset6>Next 6 months</button>
+        <button type="button" class="button secondary sm" data-ib-clear>Clear</button>
+      </div>
+      <div class="installment-chips" data-ib-chips aria-label="Quick month selector"></div>
+      <div class="installment-custom-add">
+        <input type="month" data-ib-month-picker aria-label="Pick another month">
+        <button type="button" class="button secondary sm" data-ib-add-month>+ Add month</button>
+      </div>
+      <div class="installment-rows" data-ib-rows></div>
+      <p class="muted installment-empty-hint" data-ib-empty>Tap any month chip above (or pick a month) to add installments.</p>
+    </div>
+    {% endif %}
     {% if multipart %}
     <div id="photo-processing-status" class="photo-status-box" hidden>
       <img id="photo-preview-img" src="" alt="Selected photo preview">

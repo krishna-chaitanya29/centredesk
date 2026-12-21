@@ -10,20 +10,53 @@
 <div class="dashboard-grid">
   <section class="panel billing-terms-panel">
     <div class="panel-heading">
-      <h2>Billing terms</h2>
-      {% if schedule %}<span class="fee-chip success">₹{{ schedule.amount|floatformat:0 }} / {{ schedule.get_interval_months_display }}</span>{% else %}<span class="fee-chip warning">Not configured</span>{% endif %}
+      <h2>Billing terms{% if schedule and schedule.batch %} · {{ schedule.batch.name }}{% endif %}</h2>
+      {% if schedule %}<span class="fee-chip success">₹{{ schedule.amount|floatformat:0 }} / {{ schedule.cycle_summary }}</span>{% else %}<span class="fee-chip warning">Not configured</span>{% endif %}
     </div>
+    {% if schedules|length > 1 %}
+    <div class="fee-chip-row spaced">
+      {% for s in schedules %}
+      <a class="batch-tab {% if schedule and s.pk == schedule.pk %}active{% endif %}" href="?schedule={{ s.pk }}">{% if s.batch %}{{ s.batch.name }}{% else %}General plan{% endif %} · ₹{{ s.amount|floatformat:0 }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
     {% if schedule %}
-      <p><strong>{{ schedule.get_interval_months_display }}</strong> · ₹{{ schedule.amount|floatformat:2 }} per period, starting {{ schedule.starts_on|date:'d M Y' }}. Due on day {{ schedule.due_day }} of each billing period (from batch).</p>
+      <p><strong>{{ schedule.cycle_summary }}</strong> · ₹{{ schedule.amount|floatformat:2 }}, starting {{ schedule.starts_on|date:'d M Y' }}. Due day {{ schedule.due_day }}.</p>
     {% else %}
-      <p class="muted">No repeating fee plan yet. Saving below activates automatic billing.</p>
+      <p class="muted">No repeating fee plan yet. Choose month-by-month, quarterly, or selected months below.</p>
     {% endif %}
     <form method="post" class="stack-form spaced">
       {% csrf_token %}
+      {% if schedule %}<input type="hidden" name="schedule_id" value="{{ schedule.pk }}">{% endif %}
       {% include 'core/form_fields.html' %}
+      <div id="student-installment-builder" class="installment-builder" data-installment-builder data-mode-select="id_schedule_mode" data-mode-value="selected_months" data-json-input="id_selected_months_json" data-default-due="id_due_day" data-total-input="id_amount" hidden>
+        <div class="installment-builder-head">
+          <div>
+            <strong>Selected months &amp; installment amounts</strong>
+            <small class="muted">Choose exact collection months and fee amounts for this student.</small>
+          </div>
+          <span class="fee-chip info" data-ib-summary>0 months · ₹0</span>
+        </div>
+        <div class="installment-split-bar">
+          <div class="field">
+            <label for="student-ib-target">Target total (₹, optional)</label>
+            <input id="student-ib-target" type="number" min="1" step="0.01" placeholder="e.g. 25000" data-ib-target>
+          </div>
+          <button type="button" class="button secondary sm" data-ib-split>Split evenly</button>
+          <button type="button" class="button secondary sm" data-ib-preset6>Next 6 months</button>
+          <button type="button" class="button secondary sm" data-ib-clear>Clear</button>
+        </div>
+        <div class="installment-chips" data-ib-chips aria-label="Quick month selector"></div>
+        <div class="installment-custom-add">
+          <input type="month" data-ib-month-picker aria-label="Pick another month">
+          <button type="button" class="button secondary sm" data-ib-add-month>+ Add month</button>
+        </div>
+        <div class="installment-rows" data-ib-rows></div>
+        <p class="muted installment-empty-hint" data-ib-empty>Tap any month chip above (or pick a month) to add installments.</p>
+      </div>
       <div class="actions">
         <button class="button" name="action" value="save_schedule">Save billing terms</button>
-        {% if schedule %}<button class="button secondary" name="action" value="generate_due">Generate periods through today</button>{% endif %}
+        {% if schedule %}<button class="button secondary" name="action" value="generate_due">Generate due invoices</button>{% endif %}
       </div>
     </form>
   </section>

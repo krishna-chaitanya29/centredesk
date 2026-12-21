@@ -32,7 +32,7 @@ from ..models import Institute, Membership, Subscription, Person, Batch, Enrollm
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
-from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, sync_batch_fee_to_enrolled_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
@@ -129,7 +129,7 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
             return redirect('fees', slug=request.tenant.slug)
         raise Http404
     active_schedule_count = BillingSchedule.objects.filter(institute=request.tenant, active=True, student__active=True).count()
-    all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student', 'waived_by').defer('student__photo_jpeg').prefetch_related('payments'))
+    all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student', 'batch', 'waived_by').defer('student__photo_jpeg').prefetch_related('payments'))
     total_billed = sum((i.amount for i in all_invoices if not i.waived), Decimal('0'))
     total_collected = sum((i.paid for i in all_invoices), Decimal('0'))
     total_pending = sum((i.balance for i in all_invoices), Decimal('0'))
@@ -156,20 +156,28 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
     batches_list = list(
         Batch.objects.filter(institute=request.tenant)
         .select_related('teacher').defer('teacher__photo_jpeg')
-        .prefetch_related(Prefetch('enrollments', queryset=Enrollment.objects.select_related('student').defer('student__photo_jpeg')))
+        .prefetch_related('fee_installments', Prefetch('enrollments', queryset=Enrollment.objects.select_related('student').defer('student__photo_jpeg')))
     )
     batch_student_ids = {}
     student_batch_names = {}
     for batch in batches_list:
         s_ids = [e.student_id for e in batch.enrollments.all()]
+        s_set = set(s_ids)
         for sid in s_ids:
             student_batch_names.setdefault(sid, []).append(batch.name)
-        batch_student_ids[str(batch.pk)] = set(s_ids)
-        billed = sum((student_totals.get(sid, {}).get('billed', Decimal('0')) for sid in s_ids), Decimal('0'))
-        collected = sum((student_totals.get(sid, {}).get('paid', Decimal('0')) for sid in s_ids), Decimal('0'))
-        pending = sum((student_totals.get(sid, {}).get('pending', Decimal('0')) for sid in s_ids), Decimal('0'))
-        pending_students = sum(1 for sid in s_ids if student_totals.get(sid, {}).get('pending', Decimal('0')) > 0)
-        paid_students = sum(1 for sid in s_ids if student_totals.get(sid, {}).get('billed', Decimal('0')) > 0 and student_totals.get(sid, {}).get('pending', Decimal('0')) == 0)
+        batch_student_ids[str(batch.pk)] = s_set
+        batch_invs = [inv for inv in all_invoices if inv.batch_id == batch.pk or (inv.batch_id is None and inv.student_id in s_set)]
+        billed = sum((inv.amount for inv in batch_invs if not inv.waived), Decimal('0'))
+        collected = sum((inv.paid for inv in batch_invs), Decimal('0'))
+        pending = sum((inv.balance for inv in batch_invs), Decimal('0'))
+        per_st_b = {}
+        for inv in batch_invs:
+            e = per_st_b.setdefault(inv.student_id, {'billed': Decimal('0'), 'pending': Decimal('0')})
+            if not inv.waived:
+                e['billed'] += inv.amount
+            e['pending'] += inv.balance
+        pending_students = sum(1 for sid in s_ids if per_st_b.get(sid, {}).get('pending', Decimal('0')) > 0)
+        paid_students = sum(1 for sid in s_ids if per_st_b.get(sid, {}).get('billed', Decimal('0')) > 0 and per_st_b.get(sid, {}).get('pending', Decimal('0')) == 0)
         pct = round(collected * 100 / billed) if billed > 0 else 0
         batch_overview.append({
             'batch': batch,
@@ -281,7 +289,8 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
             invoices = [i for i in invoices if i.state == state]
         if batch_id in batch_student_ids:
             allowed_students = batch_student_ids[batch_id]
-            invoices = [i for i in invoices if i.student_id in allowed_students]
+            b_pk = int(batch_id)
+            invoices = [i for i in invoices if i.batch_id == b_pk or (i.batch_id is None and i.student_id in allowed_students)]
         else:
             batch_id = ''
         ledger_page = Paginator(invoices, 25).get_page(request.GET.get('page'))
@@ -371,11 +380,33 @@ def fees_controls(request):
 
 @tenant_view('finance')
 def batch_fees(request, pk):
-    batch = get_object_or_404(Batch.objects.select_related('teacher'), pk=pk, institute=request.tenant)
+    batch = get_object_or_404(Batch.objects.select_related('teacher').prefetch_related('fee_installments'), pk=pk, institute=request.tenant)
+    if request.method == 'POST' and request.POST.get('action') == 'sync_batch_fees':
+        if batch.fee_cycle == 'none':
+            messages.error(request, 'Configure a monthly or selected-months fee schedule on this batch first.')
+        else:
+            try:
+                updated_cnt = sync_batch_fee_to_enrolled_students(batch, request.tenant, request.user, generate_now=True)
+                messages.success(request, f'Applied batch fee schedule and generated invoices for {updated_cnt} student(s).')
+            except ValidationError as err:
+                messages.error(request, '; '.join(err.messages))
+        return redirect('batch_fees', slug=request.tenant.slug, pk=batch.pk)
     enrollments = list(Enrollment.objects.filter(institute=request.tenant, batch=batch).select_related('student').defer('student__photo_jpeg').order_by('student__name'))
     student_ids = [e.student_id for e in enrollments]
-    schedules = {s.student_id: s for s in BillingSchedule.objects.filter(institute=request.tenant, student_id__in=student_ids)}
-    invoices = list(Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids).select_related('student').defer('student__photo_jpeg').prefetch_related('payments'))
+    schedules = {}
+    if student_ids:
+        for s in (
+            BillingSchedule.objects.filter(institute=request.tenant, student_id__in=student_ids)
+            .filter(Q(batch=batch) | Q(batch__isnull=True))
+            .order_by(Case(When(batch=batch, then=0), default=1), 'pk')
+        ):
+            if s.student_id not in schedules:
+                schedules[s.student_id] = s
+    invoices = list(
+        Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids)
+        .filter(Q(batch=batch) | Q(batch__isnull=True))
+        .select_related('student', 'batch').defer('student__photo_jpeg').prefetch_related('payments')
+    )
     by_student = {}
     for inv in invoices:
         by_student.setdefault(inv.student_id, []).append(inv)
@@ -420,6 +451,7 @@ def batch_fees(request, pk):
     return render(request, 'core/batch_fees.html', {
         'title': f'Fees · {batch.name}',
         'batch': batch,
+        'batch_installments': list(batch.fee_installments.all()),
         'student_rows': student_rows,
         'invoices': invoices,
         'batch_billed': batch_billed,
@@ -495,10 +527,15 @@ def student_fee_plan(request, pk):
 
 def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
     student = get_object_or_404(Person, pk=pk, institute=request.tenant, kind='student')
-    schedule = BillingSchedule.objects.filter(institute=request.tenant, student=student).first()
+    schedules = list(BillingSchedule.objects.filter(institute=request.tenant, student=student).select_related('batch').order_by('-active', 'batch__name', 'pk'))
+    req_sched_id = request.GET.get('schedule') or request.POST.get('schedule_id') or ''
+    if req_sched_id and str(req_sched_id).isdigit():
+        schedule = next((s for s in schedules if s.pk == int(req_sched_id)), schedules[0] if schedules else None)
+    else:
+        schedule = schedules[0] if schedules else None
     action = request.POST.get('action') if request.method == 'POST' else None
     student_batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=student).distinct().order_by('name'))
-    default_due_day = student_batches[0].due_day if student_batches else 1
+    default_due_day = (schedule.batch.due_day if schedule and schedule.batch else (student_batches[0].due_day if student_batches else 1))
     first_month = student.joined_on.replace(day=1)
     if default_due_day < student.joined_on.day:
         first_month = add_months(first_month, 1)
@@ -510,19 +547,28 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
             try:
                 with transaction.atomic():
                     lock_writable(request.tenant)
-                    if schedule:
+                    mode = form.cleaned_data.get('schedule_mode') or 'recurring'
+                    if schedule and mode != 'selected_months':
                         original = BillingSchedule.objects.select_for_update().get(pk=schedule.pk, institute=request.tenant)
-                        if (original.invoices.exists() or waiver) and (form.cleaned_data['starts_on'] != original.starts_on or form.cleaned_data['interval_months'] != original.interval_months):
+                        if (original.invoices.exists() or waiver) and original.schedule_mode != 'selected_months' and (form.cleaned_data['starts_on'] != original.starts_on or form.cleaned_data['interval_months'] != original.interval_months):
                             raise ValidationError('The first billing month and interval are locked after bills or a waiver are recorded. Adjust the fee amount for future periods.')
                     obj = form.save(commit=False)
                     obj.institute, obj.student = request.tenant, student
+                    obj.schedule_mode = mode
+                    if mode == 'selected_months':
+                        obj.selected_months_plan = form.cleaned_data.get('parsed_selected_months', [])
+                        obj.amount = form.cleaned_data['amount']
+                        obj.interval_months = 1
+                        obj.starts_on = form.cleaned_data['starts_on']
+                    else:
+                        obj.selected_months_plan = []
                     if not (request.POST.get('due_day') or '').strip() and not schedule:
                         obj.due_day = default_due_day
                     obj.full_clean()
                     obj.save()
                     audit(request.tenant, request.user, 'billing schedule saved', obj)
                     created_now = 0
-                    if form.cleaned_data.get('generate_current_month') and obj.active:
+                    if (form.cleaned_data.get('generate_current_month') or mode == 'selected_months') and obj.active:
                         created_now = generate_due_invoices(request.tenant, request.user, obj.pk)
                 if created_now:
                     messages.success(request, f'Billing schedule saved and {created_now} due invoice(s) generated.')
@@ -600,7 +646,7 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
                 messages.error(request, msg)
         elif action not in ('save_schedule', 'generate_due', 'record_waiver', 'collect_selected', 'collect_unified', 'waive_invoice'):
             raise Http404
-    invoices = list(Invoice.objects.filter(institute=request.tenant, student=student).prefetch_related('payments'))
+    invoices = list(Invoice.objects.filter(institute=request.tenant, student=student).select_related('batch').prefetch_related('payments'))
     batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=student).distinct().order_by('name'))
     outstanding = sum((item.balance for item in invoices), Decimal('0'))
     collectible_invoices = sorted([item for item in invoices if item.available_balance > 0], key=lambda i: (i.due_date, i.pk))
@@ -609,7 +655,7 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
     require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
     return render(request, template_name, {
         'title': f'Fee plan · {student.name}' if is_plan_page else f'Fees for {student.name}',
-        'student': student, 'schedule': schedule, 'waiver': waiver,
+        'student': student, 'schedule': schedule, 'schedules': schedules, 'waiver': waiver,
         'waiver_form': waiver_form, 'batches': batches, 'form': form, 'invoices': invoices,
         'collectible_invoices': collectible_invoices,
         'offline_methods': [('cash', 'Cash'), ('upi', 'UPI · manually verified'), ('bank', 'Bank transfer'), ('cheque', 'Cheque · cleared')],
