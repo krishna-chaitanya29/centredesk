@@ -84,7 +84,7 @@
           <span class="fee-tile-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
         </div>
         <strong>Pending dues</strong>
-        <small>{% if overdue_count %}{{ overdue_count }} student{{ overdue_count|pluralize }} overdue{% else %}{{ student_due_queue|length }} student{{ student_due_queue|length|pluralize }} due{% endif %}</small>
+        <small>{% if due_now_student_count %}{{ due_now_student_count }} due now (₹{{ payable_now_display }}){% elif upcoming_student_count %}{{ upcoming_student_count }} upcoming (₹{{ upcoming_display }}){% else %}All caught up{% endif %}</small>
       </a>
 
       <a class="fee-manage-card" href="{% url 'fees_batches' tenant.slug %}">

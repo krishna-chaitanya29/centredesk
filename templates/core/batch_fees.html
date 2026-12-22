@@ -31,10 +31,10 @@
 {% endif %}
 
 <section class="stats" aria-label="Batch fee totals">
-  <div class="stat"><span>Total billed</span><strong><em>₹</em>{{ batch_billed|floatformat:0 }}</strong><small>Across enrolled students</small></div>
-  <div class="stat accent"><span>Confirmed collected</span><strong><em>₹</em>{{ batch_collected|floatformat:0 }}</strong><small>{{ collection_pct }}% collection rate</small></div>
+  <div class="stat"><span>Net collectible</span><strong><em>₹</em>{{ batch_net_billed|floatformat:0 }}</strong><small>{% if batch_waived > 0 %}Gross ₹{{ batch_gross_billed|floatformat:0 }} · Waived ₹{{ batch_waived|floatformat:0 }}{% else %}Attributed to {{ batch.name }}{% endif %}</small></div>
+  <div class="stat accent"><span>Confirmed collected</span><strong><em>₹</em>{{ batch_collected|floatformat:0 }}</strong><small>{{ collection_pct }}% of net collectible</small></div>
   <div class="stat"><span>Pending balance</span><strong><em>₹</em>{{ batch_pending|floatformat:0 }}</strong><small>Includes overdue &amp; open bills</small></div>
-  <div class="stat"><span>Students enrolled</span><strong>{{ student_rows|length }}</strong><small>{% if batch.active %}Active batch{% else %}Inactive batch{% endif %}</small></div>
+  <div class="stat"><span>Students enrolled</span><strong>{{ student_rows|length }}</strong><small>{% if batch.active %}Active batch{% else %}Discontinued{% if batch.closed_on %} ({{ batch.closed_on|date:'d M Y' }}){% endif %}{% endif %}</small></div>
 </section>
 
 <section class="panel spaced">
@@ -103,4 +103,30 @@
     {% endfor %}
   </div>
 </section>
+
+{% if general_invoices %}
+<section class="panel spaced">
+  <div class="panel-heading">
+    <h2>General / unassigned student bills ({{ general_invoices|length }})</h2>
+    <span class="muted">Not linked to a specific batch — excluded from batch totals above</span>
+  </div>
+  <div class="due-queue-list">
+    {% for i in general_invoices %}
+    <div class="due-queue-row">
+      <div>
+        <a href="{% url 'invoice' tenant.slug i.pk %}"><strong>{{ i.number }}</strong></a> · {{ i.student.name }} ({{ i.description }})
+        <div class="fee-chip-row">
+          <span class="fee-chip neutral">Due {{ i.due_date|date:'d M Y' }}</span>
+          <span class="fee-chip {% if i.state == 'Overdue' %}danger{% elif i.state == 'Paid' %}success{% else %}warning{% endif %}">{{ i.state }}</span>
+        </div>
+      </div>
+      <div class="actions">
+        <strong>₹{{ i.balance|floatformat:2 }} due</strong>
+        <a class="button secondary sm" href="{% url 'invoice' tenant.slug i.pk %}">View</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
-from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, BatchFeeInstallment, Enrollment, ClassSession, Attendance, Invoice, Payment, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
+from .models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, BatchFeeInstallment, Enrollment, ClassSession, Attendance, Invoice, Payment, PaymentCollection, AuditEvent, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, GatewayWebhookEvent, Enquiry, AcademicYear, SubscriptionOrder
 from .spreadsheet import read_spreadsheet_rows
 from .online_gateway import connection_usable_in_runtime, create_checkout, create_payment_link, fetch_paid_link, fetch_closed_link, cancel_payment_link, verify_connection_attempt_status, cancel_connection_attempt, gateway_ready, get_active_connection, is_connection_ready
 
@@ -149,11 +149,149 @@ def save_batch_installments(batch, rows, tenant, user):
     return total
 
 
+def _selected_month_entry_desc(schedule, entry, idx, total_inst, period):
+    batch_prefix = f'{schedule.batch.name} · ' if schedule.batch else ''
+    custom_lbl = (entry.get('label') or '').strip()
+    desc = (
+        f'{batch_prefix}{custom_lbl} ({period:%b %Y})'
+        if custom_lbl
+        else f'{batch_prefix}Installment {idx}/{total_inst} · {period:%b %Y}'
+    )
+    return desc[:180]
+
+
+def preview_selected_months_reconciliation(tenant, schedule, new_plan):
+    """Compare existing scheduled invoices against an updated selected-months plan."""
+    if not schedule or not schedule.pk:
+        return {
+            'removed_reconcilable': [],
+            'removed_preserved': [],
+            'updated_untouched': [],
+            'updated_preserved': [],
+            'added_months': sorted(new_plan or [], key=lambda x: x.get('month', '')),
+            'has_changes': bool(new_plan),
+        }
+    plan_sorted = sorted(new_plan or [], key=lambda x: x.get('month', ''))
+    total_inst = len(plan_sorted)
+    new_by_period = {}
+    for idx, entry in enumerate(plan_sorted, start=1):
+        period = date.fromisoformat(entry['month']).replace(day=1)
+        new_by_period[period] = (idx, entry)
+
+    existing_invs = list(
+        Invoice.objects.filter(institute=tenant, billing_schedule=schedule)
+        .select_related('batch')
+        .prefetch_related('payments', 'online_attempts')
+        .order_by('period_start', 'pk')
+    )
+    blocking_inv_ids = set(
+        OnlinePaymentAttempt.objects.filter(
+            institute=tenant,
+            invoice_id__in=[i.pk for i in existing_invs],
+            status__in=['creating', 'pending', 'reconcile'],
+        ).values_list('invoice_id', flat=True)
+    )
+    existing_periods = set()
+    removed_reconcilable = []
+    removed_preserved = []
+    updated_untouched = []
+    updated_preserved = []
+
+    for inv in existing_invs:
+        if inv.period_start:
+            existing_periods.add(inv.period_start)
+        untouched = (
+            inv.paid == Decimal('0')
+            and inv.pending_confirmation_amount == Decimal('0')
+            and inv.pk not in blocking_inv_ids
+        )
+        if inv.period_start not in new_by_period:
+            if inv.waived:
+                continue
+            if untouched:
+                removed_reconcilable.append(inv)
+            else:
+                removed_preserved.append(inv)
+        else:
+            idx, entry = new_by_period[inv.period_start]
+            d_day = min(max(int(entry.get('due_day') or schedule.due_day or 1), 1), 28)
+            new_amt = Decimal(str(entry['amount'])).quantize(Decimal('0.01'))
+            new_due = inv.period_start + timedelta(days=d_day - 1)
+            new_desc = _selected_month_entry_desc(schedule, entry, idx, total_inst, inv.period_start)
+            changed = inv.waived or inv.amount != new_amt or inv.due_date != new_due or inv.description != new_desc
+            if changed:
+                if untouched:
+                    updated_untouched.append({
+                        'invoice': inv,
+                        'amount': new_amt,
+                        'due_date': new_due,
+                        'description': new_desc,
+                        'was_waived': inv.waived,
+                    })
+                else:
+                    updated_preserved.append({
+                        'invoice': inv,
+                        'requested_amount': new_amt,
+                        'requested_due_date': new_due,
+                    })
+
+    added_months = [
+        entry for period, (_, entry) in sorted(new_by_period.items())
+        if period not in existing_periods
+    ]
+    return {
+        'removed_reconcilable': removed_reconcilable,
+        'removed_preserved': removed_preserved,
+        'updated_untouched': updated_untouched,
+        'updated_preserved': updated_preserved,
+        'added_months': added_months,
+        'has_changes': bool(removed_reconcilable or updated_untouched or added_months),
+    }
+
+
+@transaction.atomic
+def reconcile_selected_months_schedule(tenant, user, schedule, new_plan, *, reconcile_removed=True):
+    """Apply selected-months plan diffs safely: reconcile untouched future bills, preserve paid history."""
+    lock_writable(tenant)
+    schedule = BillingSchedule.objects.select_for_update().select_related('student', 'batch').get(pk=schedule.pk, institute=tenant)
+    diff = preview_selected_months_reconciliation(tenant, schedule, new_plan)
+    now = timezone.now()
+    actor_name = ((user.get_full_name() or user.username).strip() if user else 'Admin')
+    if reconcile_removed:
+        for inv in diff['removed_reconcilable']:
+            inv.waived = True
+            inv.waived_reason = f'Replaced on fee plan update (by {actor_name})'[:240]
+            inv.waived_by = user
+            inv.waived_at = now
+            inv.save(update_fields=['waived', 'waived_reason', 'waived_by', 'waived_at'])
+            audit(tenant, user, 'fee plan installment reconciled', inv)
+    for upd in diff['updated_untouched']:
+        inv = upd['invoice']
+        inv.amount = upd['amount']
+        inv.due_date = upd['due_date']
+        inv.description = upd['description']
+        update_fields = ['amount', 'due_date', 'description']
+        if upd['was_waived']:
+            inv.waived = False
+            inv.waived_reason = ''
+            inv.waived_by = None
+            inv.waived_at = None
+            update_fields.extend(['waived', 'waived_reason', 'waived_by', 'waived_at'])
+        inv.full_clean()
+        inv.save(update_fields=update_fields)
+        audit(tenant, user, 'fee plan installment updated', inv)
+    return diff
+
+
 @transaction.atomic
 def generate_due_invoices(tenant, user, schedule_id, *, through=None):
     lock_writable(tenant)
     schedule = BillingSchedule.objects.select_for_update().select_related('student', 'batch').get(pk=schedule_id, institute=tenant)
     if not schedule.active or not schedule.student.active: raise ValidationError('Activate the student and billing schedule first.')
+    if schedule.batch_id and not schedule.batch.active and not schedule.ends_on and not schedule.batch.closed_on:
+        raise ValidationError('This batch is discontinued.')
+    end_candidates = [d for d in (schedule.ends_on, schedule.batch.closed_on if schedule.batch_id else None) if d is not None]
+    effective_end = min(end_candidates) if end_candidates else None
     through = through or timezone.localdate()
     if schedule.schedule_mode != 'selected_months' and through > timezone.localdate():
         raise ValidationError('Future billing periods cannot be generated yet.')
@@ -162,23 +300,19 @@ def generate_due_invoices(tenant, user, schedule_id, *, through=None):
     else:
         student_batch_ids = list(Enrollment.objects.filter(institute=tenant, student=schedule.student, batch__active=True).values_list('batch_id', flat=True))
         attributed_batch_id = student_batch_ids[0] if len(student_batch_ids) == 1 else None
-    batch_prefix = f'{schedule.batch.name} · ' if schedule.batch else ''
     count = 0
     if schedule.schedule_mode == 'selected_months':
         plan = sorted(schedule.selected_months_plan or [], key=lambda x: x.get('month', ''))
         total_inst = len(plan)
         for idx, entry in enumerate(plan, start=1):
             period = date.fromisoformat(entry['month']).replace(day=1)
+            if effective_end is not None and period > effective_end:
+                continue
             next_period = add_months(period, 1)
             d_day = min(max(int(entry.get('due_day') or schedule.due_day or 1), 1), 28)
             inv_amt = Decimal(str(entry['amount'])).quantize(Decimal('0.01'))
             if not Invoice.objects.filter(institute=tenant, billing_schedule=schedule, period_start=period).exists():
-                custom_lbl = (entry.get('label') or '').strip()
-                desc = (
-                    f'{batch_prefix}{custom_lbl} ({period:%b %Y})'
-                    if custom_lbl
-                    else f'{batch_prefix}Installment {idx}/{total_inst} · {period:%b %Y}'
-                )
+                desc = _selected_month_entry_desc(schedule, entry, idx, total_inst, period)
                 obj = Invoice(
                     institute=tenant,
                     student=schedule.student,
@@ -186,7 +320,7 @@ def generate_due_invoices(tenant, user, schedule_id, *, through=None):
                     billing_schedule=schedule,
                     period_start=period,
                     period_end=next_period - timedelta(days=1),
-                    description=desc[:180],
+                    description=desc,
                     amount=inv_amt,
                     due_date=period + timedelta(days=d_day - 1),
                 )
@@ -198,6 +332,7 @@ def generate_due_invoices(tenant, user, schedule_id, *, through=None):
     period = schedule.starts_on
     for _ in range(120):
         if period > through: return count
+        if effective_end is not None and period > effective_end: return count
         next_period = add_months(period, schedule.interval_months)
         if not Invoice.objects.filter(institute=tenant, billing_schedule=schedule, period_start=period).exists():
             period_label = f'{period:%b %Y}' if schedule.interval_months == 1 else f'{period:%b %Y}–{next_period - timedelta(days=1):%b %Y}'
@@ -211,7 +346,7 @@ def generate_due_invoices(tenant, user, schedule_id, *, through=None):
             audit(tenant, user, 'fee period invoiced', obj)
             count += 1
         period = next_period
-    if period > through: return count
+    if period > through or (effective_end is not None and period > effective_end): return count
     raise ValidationError('Schedule is more than 120 periods behind. Move its start date forward with the centre.')
 
 @transaction.atomic
@@ -223,6 +358,7 @@ def generate_all_due_invoices(tenant, user, *, through=None):
         raise ValidationError('Future billing periods cannot be generated yet.')
     schedule_ids = list(
         BillingSchedule.objects.filter(institute=tenant, active=True, student__active=True)
+        .exclude(batch__active=False)
         .values_list('pk', flat=True)
     )
     total = 0
@@ -264,6 +400,10 @@ def save_record(obj, tenant, user, *, code_prefix=None):
             raise ValidationError('Remove future sessions before changing the batch teacher.')
         if not obj.active and old.sessions.filter(ends_at__gt=timezone.now()).exists():
             raise ValidationError('Remove future sessions before marking this batch inactive.')
+        if old.active and not obj.active:
+            obj.closed_on = obj.closed_on or timezone.localdate()
+        elif not old.active and obj.active:
+            obj.closed_on = None
     if isinstance(obj, Person) and not is_new:
         old = Person.objects.get(pk=obj.pk, institute=tenant)
         if old.kind != obj.kind and (obj.enrollments.exists() or obj.teaching_batches.exists() or obj.additional_teaching_batches.exists() or obj.staff_batches.exists() or obj.invoices.exists() or BillingSchedule.objects.filter(student=obj).exists() or Attendance.objects.filter(person=obj).exists()):
@@ -282,6 +422,8 @@ def save_record(obj, tenant, user, *, code_prefix=None):
         validate_session_conflicts(obj, tenant)
         obj.room = obj.room.strip()
     obj.save()
+    if isinstance(obj, Batch) and not is_new and old.active and not obj.active:
+        _close_batch_billing(tenant, user, obj, obj.closed_on or timezone.localdate(), reason='Batch discontinued')
     if isinstance(obj, Person):
         from .storage import apply_pending_person_photo
         apply_pending_person_photo(obj)
@@ -428,9 +570,11 @@ def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False, tar
             target_sched.interval_months = 1
             target_sched.starts_on = earliest
             target_sched.due_day = batch_due_day
+            target_sched.ends_on = None
             target_sched.active = True
             target_sched.full_clean()
             target_sched.save()
+            reconcile_selected_months_schedule(tenant, user, target_sched, plan, reconcile_removed=True)
             audit(tenant, user, f'billing schedule updated to batch {batch.fee_cycle}', target_sched)
             sched = target_sched
         else:
@@ -465,6 +609,7 @@ def apply_batch_fee_to_student(batch, student, tenant, user, *, force=False, tar
         target_sched.amount = eff_amount
         target_sched.interval_months = interval
         target_sched.due_day = batch_due_day
+        target_sched.ends_on = None
         target_sched.active = True
         target_sched.full_clean()
         target_sched.save()
@@ -691,11 +836,53 @@ def get_batch_delete_impact(tenant, batch):
     }
 
 
+def _close_schedule_billing(tenant, user, schedule, effective_date, *, reason='Billing closed'):
+    """Stop future charges on a billing schedule from effective_date while preserving valid dues."""
+    schedule.ends_on = min(schedule.ends_on, effective_date) if schedule.ends_on else effective_date
+    if effective_date <= timezone.localdate() or not (schedule.batch_id and schedule.batch.active):
+        schedule.active = False
+    else:
+        schedule.active = False
+    schedule.save(update_fields=['ends_on', 'active'])
+    audit(tenant, user, reason.lower()[:80], schedule)
+    future_invs = list(
+        Invoice.objects.filter(
+            institute=tenant,
+            billing_schedule=schedule,
+            waived=False,
+            period_start__gt=effective_date,
+        ).prefetch_related('payments')
+    )
+    blocking_ids = set(
+        OnlinePaymentAttempt.objects.filter(
+            institute=tenant,
+            invoice_id__in=[i.pk for i in future_invs],
+            status__in=['creating', 'pending', 'reconcile'],
+        ).values_list('invoice_id', flat=True)
+    )
+    now = timezone.now()
+    actor_name = ((user.get_full_name() or user.username).strip() if user else 'Admin')
+    for inv in future_invs:
+        if inv.paid == Decimal('0') and inv.pending_confirmation_amount == Decimal('0') and inv.pk not in blocking_ids:
+            inv.waived = True
+            inv.waived_reason = f'{reason} ({effective_date:%d %b %Y}) (by {actor_name})'[:240]
+            inv.waived_by = user
+            inv.waived_at = now
+            inv.save(update_fields=['waived', 'waived_reason', 'waived_by', 'waived_at'])
+            audit(tenant, user, 'future installment reconciled', inv)
+
+
+def _close_batch_billing(tenant, user, batch, closed_on, *, reason='Batch discontinued'):
+    for sched in BillingSchedule.objects.select_for_update().filter(institute=tenant, batch=batch, active=True):
+        _close_schedule_billing(tenant, user, sched, closed_on, reason=reason)
+
+
 @transaction.atomic
-def discontinue_batch(tenant, user, batch_id, *, remove_future_sessions=True, unenroll_students=False):
-    """Mark a batch discontinued/closed while preserving historical student data."""
+def discontinue_batch(tenant, user, batch_id, *, remove_future_sessions=True, unenroll_students=False, closed_on=None, stop_future_billing=True):
+    """Mark a batch discontinued/closed with an effective end date while preserving valid dues."""
     lock_writable(tenant)
     batch = Batch.objects.select_for_update().get(pk=batch_id, institute=tenant)
+    effective_close = closed_on or timezone.localdate()
     future_sessions = ClassSession.objects.filter(institute=tenant, batch=batch, ends_at__gt=timezone.now())
     if future_sessions.exists():
         if remove_future_sessions:
@@ -707,7 +894,10 @@ def discontinue_batch(tenant, user, batch_id, *, remove_future_sessions=True, un
             audit(tenant, user, 'unenrolled', enr)
             enr.delete()
     batch.active = False
-    batch.save(update_fields=['active'])
+    batch.closed_on = effective_close
+    batch.save(update_fields=['active', 'closed_on'])
+    if stop_future_billing:
+        _close_batch_billing(tenant, user, batch, effective_close, reason='Batch discontinued')
     audit(tenant, user, f'discontinued {batch.name}', batch)
     return batch
 
@@ -718,9 +908,74 @@ def reactivate_batch(tenant, user, batch_id):
     lock_writable(tenant)
     batch = Batch.objects.select_for_update().get(pk=batch_id, institute=tenant)
     batch.active = True
-    batch.save(update_fields=['active'])
+    batch.closed_on = None
+    batch.save(update_fields=['active', 'closed_on'])
     audit(tenant, user, f'reactivated {batch.name}', batch)
     return batch
+
+
+@transaction.atomic
+def transfer_student_batch(tenant, user, student_id, from_batch_id, to_batch_id, *, effective_date=None, billing_action='switch', custom_amount=None, due_day=None):
+    """Transfer a student between batches with an effective date and clean billing transition."""
+    lock_writable(tenant)
+    student = Person.objects.select_for_update().get(pk=student_id, institute=tenant, kind='student')
+    from_batch = Batch.objects.select_for_update().get(pk=from_batch_id, institute=tenant)
+    to_batch = Batch.objects.select_for_update().get(pk=to_batch_id, institute=tenant, active=True)
+    if from_batch.pk == to_batch.pk:
+        raise ValidationError('Choose a different destination batch.')
+    if not student.active:
+        raise ValidationError('Activate the student before transferring batches.')
+    eff_date = effective_date or timezone.localdate()
+
+    Enrollment.objects.filter(institute=tenant, batch=from_batch, student=student).delete()
+    enr, created = Enrollment.objects.get_or_create(
+        institute=tenant,
+        batch=to_batch,
+        student=student,
+        defaults={'enrolled_on': eff_date},
+    )
+    if not created and enr.enrolled_on != eff_date:
+        enr.enrolled_on = eff_date
+        enr.save(update_fields=['enrolled_on'])
+    audit(tenant, user, f'transferred student to {to_batch.name}', enr)
+
+    old_schedule = BillingSchedule.objects.select_for_update().filter(institute=tenant, student=student, batch=from_batch).first()
+    if not old_schedule:
+        # Check if student has a single legacy general schedule while having no other active batch enrollments
+        other_active = Enrollment.objects.filter(institute=tenant, student=student).exclude(batch_id__in=[from_batch.pk, to_batch.pk]).exists()
+        if not other_active:
+            old_schedule = BillingSchedule.objects.select_for_update().filter(institute=tenant, student=student, batch__isnull=True, active=True).first()
+
+    new_schedule = None
+    if billing_action == 'switch':
+        eff_month = eff_date.replace(day=1)
+        already_billed_eff_month = False
+        if old_schedule:
+            already_billed_eff_month = Invoice.objects.filter(
+                institute=tenant,
+                billing_schedule=old_schedule,
+                period_start=eff_month,
+                waived=False,
+            ).exists()
+            _close_schedule_billing(tenant, user, old_schedule, eff_date, reason=f'Transferred to {to_batch.name}')
+        new_starts_on = add_months(eff_month, 1) if already_billed_eff_month else eff_month
+        if to_batch.fee_cycle != 'none':
+            new_schedule = apply_batch_fee_to_student(
+                to_batch, student, tenant, user,
+                force=True,
+                target_total=custom_amount,
+                starts_on=new_starts_on,
+                due_day=due_day,
+                generate_now=True,
+            )
+    return {
+        'student': student,
+        'from_batch': from_batch,
+        'to_batch': to_batch,
+        'effective_date': eff_date,
+        'old_schedule': old_schedule,
+        'new_schedule': new_schedule,
+    }
 
 
 @transaction.atomic
@@ -746,22 +1001,27 @@ def permanently_delete_batch(tenant, user, batch_id, *, confirm_name='', confirm
     batch.delete()
     return batch_name
 
+def _finalize_payment_reference(user, method, reference):
+    raw_ref = (reference or '').strip()
+    if method != 'cash' and not raw_ref:
+        raise ValidationError('A transaction reference is required.')
+    if user and method in ('cash', 'upi', 'bank', 'cheque'):
+        collector_name = (user.get_full_name() or user.username).strip()
+        if not raw_ref:
+            return f'Collected by {collector_name}'[:120]
+        if collector_name.lower() not in raw_ref.lower():
+            return f'{raw_ref} (by {collector_name})'[:120]
+        return raw_ref[:120]
+    return raw_ref[:120]
+
+
 @transaction.atomic
-def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, require_confirmation=False):
+def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, require_confirmation=False, collection=None):
     lock_writable(tenant)
     invoice = Invoice.objects.select_for_update().get(pk=invoice_id, institute=tenant)
     amount = Decimal(amount)
     if method not in dict(Payment.METHODS): raise ValidationError('Invalid payment method.')
-    raw_ref = (reference or '').strip()
-    if method != 'cash' and not raw_ref: raise ValidationError('A transaction reference is required.')
-    if user and method in ('cash', 'upi', 'bank', 'cheque'):
-        collector_name = (user.get_full_name() or user.username).strip()
-        if not raw_ref:
-            reference = f'Collected by {collector_name}'[:120]
-        elif collector_name.lower() not in raw_ref.lower():
-            reference = f'{raw_ref} (by {collector_name})'[:120]
-        else:
-            reference = raw_ref[:120]
+    reference = _finalize_payment_reference(user, method, reference)
     existing = Payment.objects.filter(idempotency_key=key).first()
     if existing:
         if (existing.institute_id, existing.invoice_id, existing.amount, existing.method, existing.reference) != (tenant.pk, invoice.pk, amount, method, reference):
@@ -774,7 +1034,7 @@ def record_payment(tenant, user, invoice_id, amount, method, reference, key, *, 
     status = 'pending_confirmation' if require_confirmation else 'confirmed'
     confirmed_by = None if require_confirmation else user
     confirmed_at = None if require_confirmation else timezone.now()
-    payment = Payment(institute=tenant, invoice=invoice, amount=amount, method=method, status=status, reference=reference, idempotency_key=key, recorded_by=user, confirmed_by=confirmed_by, confirmed_at=confirmed_at)
+    payment = Payment(institute=tenant, collection=collection, invoice=invoice, amount=amount, method=method, status=status, reference=reference, idempotency_key=key, recorded_by=user, confirmed_by=confirmed_by, confirmed_at=confirmed_at)
     payment.full_clean()
     payment.save()
     audit(tenant, user, 'payment submitted for admin confirmation' if require_confirmation else 'payment recorded', payment)
@@ -813,7 +1073,7 @@ def reject_payment(tenant, admin_user, payment_id):
 
 @transaction.atomic
 def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, reference, key, *, require_confirmation=False):
-    """Collect full available balance across multiple selected invoices for one student."""
+    """Collect full available balance across multiple selected invoices as one idempotent collection."""
     lock_writable(tenant)
     unique_ids = []
     seen = set()
@@ -831,6 +1091,22 @@ def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, ref
         base_key = uuid.UUID(str(key))
     except (ValueError, TypeError):
         raise ValidationError('Invalid payment submission key.')
+    if method not in dict(Payment.METHODS):
+        raise ValidationError('Invalid payment method.')
+    canonical_ref = _finalize_payment_reference(user, method, reference)
+
+    existing_collection = PaymentCollection.objects.select_for_update().filter(idempotency_key=base_key).first()
+    if existing_collection:
+        if (
+            existing_collection.institute_id != tenant.pk
+            or existing_collection.student_id != int(student_id)
+            or existing_collection.method != method
+            or existing_collection.reference != canonical_ref
+            or sorted(existing_collection.requested_invoice_ids or []) != sorted(unique_ids)
+        ):
+            raise ValidationError('Payment submission key already used with different details.')
+        return list(existing_collection.payments.select_related('invoice', 'invoice__student').order_by('pk'))
+
     invoices = list(
         Invoice.objects.select_for_update()
         .filter(institute=tenant, student_id=student_id, pk__in=unique_ids)
@@ -838,16 +1114,33 @@ def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, ref
     )
     if len(invoices) != len(unique_ids):
         raise ValidationError('One or more selected bills could not be found for this student.')
-    payments = []
+    total_selected = Decimal('0')
     for inv in invoices:
         if inv.available_balance <= 0:
             raise ValidationError(f'{inv.number} has no remaining balance to collect.')
+        total_selected += inv.available_balance
+
+    student_obj = Person.objects.get(pk=student_id, institute=tenant, kind='student')
+    collection = PaymentCollection.objects.create(
+        institute=tenant,
+        student=student_obj,
+        idempotency_key=base_key,
+        amount=total_selected,
+        method=method,
+        reference=canonical_ref,
+        require_confirmation=require_confirmation,
+        requested_invoice_ids=sorted(unique_ids),
+        recorded_by=user,
+    )
+    payments = []
+    for inv in invoices:
         item_key = uuid.uuid5(base_key, f'inv:{inv.pk}')
         payments.append(
             record_payment(
                 tenant, user, inv.pk, inv.available_balance,
                 method, reference, item_key,
                 require_confirmation=require_confirmation,
+                collection=collection,
             )
         )
     return payments
@@ -855,10 +1148,10 @@ def collect_selected_invoices(tenant, user, student_id, invoice_ids, method, ref
 
 @transaction.atomic
 def collect_student_payment(tenant, user, student_id, amount, method, reference, key, *, invoice_ids=None, require_confirmation=False):
-    """Collect any positive amount from a student and allocate oldest dues first."""
+    """Collect any positive amount from a student as one idempotent multi-invoice collection."""
     lock_writable(tenant)
     try:
-        remaining = Decimal(str(amount))
+        remaining = Decimal(str(amount)).quantize(Decimal('0.01'))
     except Exception:
         raise ValidationError('Enter a valid collection amount.')
     if remaining <= 0:
@@ -867,14 +1160,38 @@ def collect_student_payment(tenant, user, student_id, amount, method, reference,
         base_key = uuid.UUID(str(key))
     except (ValueError, TypeError):
         raise ValidationError('Invalid payment submission key.')
-    qs = Invoice.objects.select_for_update().filter(institute=tenant, student_id=student_id, waived=False).order_by('due_date', 'pk')
+    if method not in dict(Payment.METHODS):
+        raise ValidationError('Invalid payment method.')
+    canonical_ref = _finalize_payment_reference(user, method, reference)
+
+    valid_ids = []
     if invoice_ids:
-        valid_ids = []
+        seen = set()
         for raw_id in invoice_ids:
             try:
-                valid_ids.append(int(raw_id))
+                pk = int(raw_id)
             except (TypeError, ValueError):
                 raise ValidationError('Choose valid bills to collect.')
+            if pk not in seen:
+                seen.add(pk)
+                valid_ids.append(pk)
+        valid_ids.sort()
+
+    existing_collection = PaymentCollection.objects.select_for_update().filter(idempotency_key=base_key).first()
+    if existing_collection:
+        if (
+            existing_collection.institute_id != tenant.pk
+            or existing_collection.student_id != int(student_id)
+            or existing_collection.amount != remaining
+            or existing_collection.method != method
+            or existing_collection.reference != canonical_ref
+            or (existing_collection.requested_invoice_ids or []) != valid_ids
+        ):
+            raise ValidationError('Payment submission key already used with different details.')
+        return list(existing_collection.payments.select_related('invoice', 'invoice__student').order_by('pk'))
+
+    qs = Invoice.objects.select_for_update().filter(institute=tenant, student_id=student_id, waived=False).order_by('due_date', 'pk')
+    if valid_ids:
         qs = qs.filter(pk__in=valid_ids)
     candidates = [inv for inv in qs if inv.available_balance > 0]
     if not candidates:
@@ -882,6 +1199,19 @@ def collect_student_payment(tenant, user, student_id, amount, method, reference,
     total_available = sum((inv.available_balance for inv in candidates), Decimal('0'))
     if remaining > total_available:
         raise ValidationError(f'Entered ₹{remaining:.2f} exceeds pending balance ₹{total_available:.2f}.')
+
+    student_obj = Person.objects.get(pk=student_id, institute=tenant, kind='student')
+    collection = PaymentCollection.objects.create(
+        institute=tenant,
+        student=student_obj,
+        idempotency_key=base_key,
+        amount=remaining,
+        method=method,
+        reference=canonical_ref,
+        require_confirmation=require_confirmation,
+        requested_invoice_ids=valid_ids,
+        recorded_by=user,
+    )
     payments = []
     for inv in candidates:
         if remaining <= 0:
@@ -895,6 +1225,7 @@ def collect_student_payment(tenant, user, student_id, amount, method, reference,
                 tenant, user, inv.pk, take,
                 method, reference, item_key,
                 require_confirmation=require_confirmation,
+                collection=collection,
             )
         )
         remaining -= take
@@ -928,17 +1259,77 @@ def waive_invoice(tenant, user, invoice_id, reason=''):
     audit(tenant, user, 'invoice waived', invoice)
     return invoice
 
+class SplitPaymentOnlineError(ValidationError):
+    """Raised when the offline portion succeeded but the online checkout step failed."""
+    def __init__(self, message, *, payment=None, attempt=None):
+        super().__init__(message)
+        self.payment = payment
+        self.attempt = attempt
+
+
 def collect_split_payment(tenant, user, invoice_id, cash_amount, online_amount, method, reference, key, *, require_confirmation=False):
+    from django.conf import settings
+
     cash_amount = Decimal(cash_amount or '0')
     online_amount = Decimal(online_amount or '0')
-    if cash_amount <= 0 and online_amount <= 0:
-        raise ValidationError('Enter a cash amount, an online amount, or both.')
-    payment = None
-    if cash_amount > 0:
+    if cash_amount < 0 or online_amount < 0 or (cash_amount <= 0 and online_amount <= 0):
+        raise ValidationError('Enter a positive cash amount, online amount, or both.')
+    if online_amount <= 0:
         payment = record_payment(tenant, user, invoice_id, cash_amount, method, reference, key, require_confirmation=require_confirmation)
-    attempt = None
-    if online_amount > 0:
-        attempt = create_online_attempt(tenant, user, invoice_id, online_amount, 'office')
+        return payment, None
+
+    # Step 1: Validate the entire split upfront inside one transaction before committing anything.
+    with transaction.atomic():
+        lock_writable(tenant)
+        invoice = Invoice.objects.select_for_update().select_related('student').get(pk=invoice_id, institute=tenant)
+        existing = Payment.objects.filter(idempotency_key=key).first() if cash_amount > 0 else None
+        if not existing and (cash_amount + online_amount) > invoice.available_balance:
+            raise ValidationError(
+                f'Combined split (₹{cash_amount + online_amount:.2f}) exceeds available balance ₹{invoice.available_balance:.2f}.'
+            )
+        if OnlinePaymentAttempt.objects.filter(institute=tenant, invoice=invoice, status__in=['creating', 'pending', 'reconcile']).exists():
+            raise ValidationError('An online payment is already pending for this invoice.')
+
+        if not online_amount.is_finite() or online_amount < 1:
+            raise ValidationError('Online split amount must be at least ₹1.')
+        connection = get_active_connection(tenant)
+        if not connection_usable_in_runtime(connection, settings.SANDBOX_ENABLED):
+            raise ValidationError('This centre has not enabled an active online payment gateway for this environment.')
+
+        payment = None
+        if cash_amount > 0:
+            payment = record_payment(tenant, user, invoice_id, cash_amount, method, reference, key, require_confirmation=require_confirmation)
+
+        if payment and online_amount > invoice.available_balance:
+            raise ValidationError(
+                f'Online split (₹{online_amount:.2f}) exceeds remaining available balance ₹{invoice.available_balance:.2f}.'
+            )
+
+        attempt = OnlinePaymentAttempt.objects.create(
+            institute=tenant,
+            connection=connection,
+            invoice=invoice,
+            amount=online_amount,
+            source='office',
+            created_by=user,
+        )
+
+    # Step 2: Create provider checkout outside DB lock; if provider call fails, surface cash saved + online retry explicitly.
+    try:
+        link_id, url = (
+            create_payment_link(connection, attempt, callback_url='')
+            if connection.provider == 'razorpay'
+            else create_checkout(connection, attempt, return_url='', callback_url='', payu_url='')
+        )
+    except ValidationError as exc:
+        OnlinePaymentAttempt.objects.filter(pk=attempt.pk, status='creating').update(status='reconcile')
+        attempt.refresh_from_db()
+        if payment is not None:
+            raise SplitPaymentOnlineError('; '.join(exc.messages), payment=payment, attempt=attempt)
+        raise
+    attempt.provider_link_id, attempt.checkout_url, attempt.status = link_id, url, 'pending'
+    attempt.save(update_fields=['provider_link_id', 'checkout_url', 'status'])
+    audit(tenant, user, 'online payment link created', attempt)
     return payment, attempt
 
 def create_online_attempt(tenant, user, invoice_id, amount, source, *, return_url='', callback_url='', payu_url=''):
@@ -1148,6 +1539,8 @@ def refund_payment(tenant, user, payment_id, reason=''):
 @transaction.atomic
 def generate_weekly_sessions(tenant, user, *, batch, room, weekdays, start_time, end_time, start_date, weeks):
     lock_writable(tenant)
+    if not batch.active:
+        raise ValidationError('Choose an active batch.')
     if not weekdays:
         raise ValidationError('Select at least one weekday.')
     if end_time <= start_time:
@@ -1164,11 +1557,15 @@ def generate_weekly_sessions(tenant, user, *, batch, room, weekdays, start_time,
             continue
         starts_at = timezone.make_aware(datetime.combine(day, start_time), tz)
         ends_at = timezone.make_aware(datetime.combine(day, end_time), tz)
-        if ClassSession.objects.filter(institute=tenant, batch=batch, starts_at=starts_at).exists():
+        if ClassSession.objects.filter(institute=tenant, batch=batch, starts_at=starts_at, ends_at=ends_at).exists():
             skipped += 1
             continue
         session = ClassSession(institute=tenant, batch=batch, starts_at=starts_at, ends_at=ends_at, room=room.strip())
         session.full_clean()
+        try:
+            validate_session_conflicts(session, tenant)
+        except ValidationError as err:
+            raise ValidationError(f'{day:%d %b %Y} ({start_time:%H:%M}–{end_time:%H:%M}): {"; ".join(err.messages)}')
         session.save()
         audit(tenant, user, 'session created', session)
         created += 1

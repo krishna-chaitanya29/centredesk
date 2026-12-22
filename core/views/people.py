@@ -32,10 +32,11 @@ from ..models import Institute, Membership, Subscription, Person, Batch, Enrollm
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
-from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, save_batch_installments, sync_batch_fee_to_enrolled_students, delete_empty_batch, discontinue_person, reactivate_person, get_person_delete_impact, permanently_delete_person, discontinue_batch, reactivate_batch, get_batch_delete_impact, permanently_delete_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, save_batch_installments, sync_batch_fee_to_enrolled_students, transfer_student_batch, delete_empty_batch, discontinue_person, reactivate_person, get_person_delete_impact, permanently_delete_person, discontinue_batch, reactivate_batch, get_batch_delete_impact, permanently_delete_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from ..dues import classify_student_dues, institute_local_date
 from ..storage import read_person_photo
 
 
@@ -494,34 +495,55 @@ def batch_detail(request, batch_slug):
             if not move_ids:
                 messages.error(request, 'Select at least one person to transfer.')
                 return redirect(f"{reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug})}?tab=students")
+            eff_date = timezone.localdate()
+            raw_eff = (request.POST.get('effective_date') or '').strip()
+            if raw_eff:
+                try:
+                    eff_date = date_cls.fromisoformat(raw_eff)
+                except ValueError:
+                    messages.error(request, 'Enter a valid transfer effective date.')
+                    return redirect(f"{reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug})}?tab=students")
+            billing_action = request.POST.get('billing_action') or 'switch'
+            if billing_action not in ('switch', 'manual'):
+                billing_action = 'switch'
             moved = 0
-            with transaction.atomic():
-                lock_writable(request.tenant)
-                for p in Person.objects.filter(institute=request.tenant, pk__in=move_ids):
-                    if p.kind == 'student':
-                        Enrollment.objects.filter(institute=request.tenant, batch=batch, student=p).delete()
-                        enr, created = Enrollment.objects.get_or_create(institute=request.tenant, batch=target_batch, student=p)
-                        if created:
-                            audit(request.tenant, request.user, f'transferred student to {target_batch.name}', enr)
-                        moved += 1
-                    elif p.kind == 'teacher':
-                        if batch.teacher_id == p.pk:
-                            batch.teacher = None
-                            batch.save(update_fields=['teacher'])
-                        batch.additional_teachers.remove(p)
-                        if not target_batch.teacher_id:
-                            target_batch.teacher = p
-                            target_batch.save(update_fields=['teacher'])
+            switched_billing = 0
+            try:
+                with transaction.atomic():
+                    lock_writable(request.tenant)
+                    for p in Person.objects.filter(institute=request.tenant, pk__in=move_ids):
+                        if p.kind == 'student':
+                            tr_res = transfer_student_batch(
+                                request.tenant, request.user, p.pk, batch.pk, target_batch.pk,
+                                effective_date=eff_date, billing_action=billing_action,
+                            )
+                            if tr_res.get('old_schedule') or tr_res.get('new_schedule'):
+                                switched_billing += 1
+                            moved += 1
+                        elif p.kind == 'teacher':
+                            if batch.teacher_id == p.pk:
+                                batch.teacher = None
+                                batch.save(update_fields=['teacher'])
+                            batch.additional_teachers.remove(p)
+                            if not target_batch.teacher_id:
+                                target_batch.teacher = p
+                                target_batch.save(update_fields=['teacher'])
+                            else:
+                                target_batch.additional_teachers.add(p)
+                            audit(request.tenant, request.user, f'transferred teacher to {target_batch.name}', target_batch)
+                            moved += 1
                         else:
-                            target_batch.additional_teachers.add(p)
-                        audit(request.tenant, request.user, f'transferred teacher to {target_batch.name}', target_batch)
-                        moved += 1
-                    else:
-                        batch.staff_members.remove(p)
-                        target_batch.staff_members.add(p)
-                        audit(request.tenant, request.user, f'transferred staff to {target_batch.name}', target_batch)
-                        moved += 1
-            messages.success(request, f'Moved {moved} person(s) to {target_batch.name}.')
+                            batch.staff_members.remove(p)
+                            target_batch.staff_members.add(p)
+                            audit(request.tenant, request.user, f'transferred staff to {target_batch.name}', target_batch)
+                            moved += 1
+            except ValidationError as err:
+                messages.error(request, '; '.join(err.messages))
+                return redirect(f"{reverse('batch_detail', kwargs={'slug': request.tenant.slug, 'batch_slug': batch.slug})}?tab=students")
+            if switched_billing:
+                messages.success(request, f'Moved {moved} person(s) to {target_batch.name} effective {eff_date:%d %b %Y} and updated billing for {switched_billing} student(s) (earlier dues preserved).')
+            else:
+                messages.success(request, f'Moved {moved} person(s) to {target_batch.name} effective {eff_date:%d %b %Y}.')
             return redirect('batch_detail', slug=request.tenant.slug, batch_slug=target_batch.slug)
 
     fee_conflicts = []
@@ -613,30 +635,43 @@ def batch_detail(request, batch_slug):
             )
         fee_page = Paginator(enr_qs, 25).get_page(request.GET.get('page'))
         page_student_ids = [e.student_id for e in fee_page.object_list]
-        fee_accounts = {}
-        today_year = timezone.localdate().year
+        today = institute_local_date(request.tenant)
+        today_year = today.year
+        batch_student_invs = {}
         if page_student_ids:
             for item in Invoice.objects.filter(institute=request.tenant, student_id__in=page_student_ids).filter(Q(batch=batch) | Q(batch__isnull=True)).prefetch_related('payments').order_by('due_date', 'pk'):
-                account = fee_accounts.setdefault(item.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None, 'months': []})
-                account['paid'] += item.paid
-                account['pending'] += item.balance
-                if item.balance == 0:
-                    account['periods_paid'] += 1
-                else:
-                    account['periods_pending'] += 1
-                    for m_tag in _invoice_due_month_tags(item, today_year):
-                        if m_tag not in account['months']:
-                            account['months'].append(m_tag)
-                    if account['next_unpaid_id'] is None:
-                        account['next_unpaid_id'] = item.pk
-                    if item.state == 'Overdue':
-                        account['overdue_count'] += 1
+                batch_student_invs.setdefault(item.student_id, []).append(item)
         fee_rows = []
         for e in fee_page.object_list:
-            acct = fee_accounts.get(e.student_id, {'paid': Decimal('0'), 'pending': Decimal('0'), 'periods_paid': 0, 'periods_pending': 0, 'overdue_count': 0, 'next_unpaid_id': None, 'months': []})
-            acct['paid_display'] = _fmt_inr(acct['paid'])
-            acct['pending_display'] = _fmt_inr(acct['pending'])
-            acct['months_preview'] = acct['months'][:3]
+            invs = batch_student_invs.get(e.student_id, [])
+            dues = classify_student_dues(invs, today=today)
+            months = []
+            for item in dues['unpaid_invoices']:
+                for m_tag in _invoice_due_month_tags(item, today_year):
+                    if m_tag not in months:
+                        months.append(m_tag)
+            acct = {
+                'paid': dues['paid_total'],
+                'pending': dues['total_outstanding'],
+                'overdue_amount': dues['overdue_amount'],
+                'due_today_amount': dues['due_today_amount'],
+                'upcoming_amount': dues['upcoming_amount'],
+                'payable_now_amount': dues['payable_now_amount'],
+                'next_installment_date': dues['next_installment_date'],
+                'next_installment_amount': dues['next_installment_amount'],
+                'periods_paid': sum(1 for item in invs if item.balance == 0),
+                'periods_pending': dues['unpaid_count'],
+                'overdue_count': dues['overdue_count'],
+                'due_today_count': dues['due_today_count'],
+                'upcoming_count': dues['upcoming_count'],
+                'next_unpaid_id': dues['next_collectible_id'],
+                'months': months,
+                'paid_display': _fmt_inr(dues['paid_total']),
+                'pending_display': _fmt_inr(dues['total_outstanding']),
+                'payable_now_display': _fmt_inr(dues['payable_now_amount']),
+                'upcoming_display': _fmt_inr(dues['upcoming_amount']),
+                'months_preview': months[:3],
+            }
             fee_rows.append({'person': e.student, 'account': acct})
 
     return render(request, 'core/batch_detail.html', {
@@ -668,6 +703,14 @@ def batch_lifecycle(request, batch_slug):
     batch = get_object_or_404(Batch, institute=request.tenant, slug=batch_slug)
     action = request.POST.get('action', '')
     if action == 'discontinue':
+        closed_on = None
+        raw_closed = (request.POST.get('closed_on') or '').strip()
+        if raw_closed:
+            try:
+                closed_on = date_cls.fromisoformat(raw_closed)
+            except ValueError:
+                messages.error(request, 'Enter a valid billing end date.')
+                return redirect('batch_detail', slug=request.tenant.slug, batch_slug=batch.slug)
         try:
             discontinue_batch(
                 request.tenant,
@@ -675,8 +718,10 @@ def batch_lifecycle(request, batch_slug):
                 batch.pk,
                 remove_future_sessions=bool(request.POST.get('remove_future_sessions')),
                 unenroll_students=bool(request.POST.get('unenroll_students')),
+                closed_on=closed_on,
+                stop_future_billing=request.POST.get('stop_future_billing', '1') != '0',
             )
-            messages.success(request, f'Batch "{batch.name}" marked as Discontinued.')
+            messages.success(request, f'Batch "{batch.name}" marked as Discontinued and future recurring charges stopped.')
         except ValidationError as err:
             messages.error(request, '; '.join(err.messages))
         return redirect('batch_detail', slug=request.tenant.slug, batch_slug=batch.slug)
@@ -726,7 +771,7 @@ def batch_export(request, batch_slug):
             schedules[s.student_id] = s
     fee_map = {}
     if 'finance' in request.permissions and student_ids:
-        for inv in Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids).filter(Q(batch=batch) | Q(batch__isnull=True)).prefetch_related('payments'):
+        for inv in Invoice.objects.filter(institute=request.tenant, batch=batch, student_id__in=student_ids).prefetch_related('payments'):
             entry = fee_map.setdefault(inv.student_id, {'paid': Decimal('0'), 'pending': Decimal('0')})
             entry['paid'] += inv.paid
             entry['pending'] += inv.balance

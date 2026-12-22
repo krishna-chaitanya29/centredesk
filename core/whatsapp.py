@@ -26,13 +26,31 @@ def click_to_chat(phone, message=''):
     url = f'https://wa.me/{whatsapp_digits(phone)}'
     return f'{url}?text={quote(message, safe="")}' if message else url
 
-def format_personalized_message(template_text, *, person, institute, amount=None, due_date=None, portal_url=''):
+def _fmt_money(val):
+    if val is None:
+        return '0.00'
+    return f'{Decimal(val):.2f}'
+
+
+def _fmt_date(dt, fallback='immediately'):
+    return dt.strftime('%d %b %Y') if dt else fallback
+
+
+def format_personalized_message(template_text, *, person, institute, amount=None, due_date=None, portal_url='', dues=None):
+    dues = dues or {}
     replacements = {
         '{name}': person.name,
         '{code}': person.code,
         '{institute}': institute.name,
-        '{amount}': f'{amount:.2f}' if amount is not None else '0.00',
-        '{due_date}': due_date.strftime('%d %b %Y') if due_date else 'immediately',
+        '{amount}': _fmt_money(amount),
+        '{due_date}': _fmt_date(due_date, 'immediately'),
+        '{payable_now}': _fmt_money(dues.get('payable_now_amount', amount)),
+        '{overdue_amount}': _fmt_money(dues.get('overdue_amount')),
+        '{due_today_amount}': _fmt_money(dues.get('due_today_amount')),
+        '{upcoming_amount}': _fmt_money(dues.get('upcoming_amount')),
+        '{total_outstanding}': _fmt_money(dues.get('total_outstanding', amount)),
+        '{next_installment_amount}': _fmt_money(dues.get('next_installment_amount')),
+        '{next_installment_date}': _fmt_date(dues.get('next_installment_date'), 'no upcoming date'),
         '{portal_url}': portal_url or '',
     }
     text = template_text
@@ -61,6 +79,7 @@ def build_whatsapp_queue(people, *, institute, template_text, fee_map=None, port
         fee_info = (fee_map or {}).get(person.pk, {})
         amount = fee_info.get('amount')
         due_date = fee_info.get('due_date')
+        dues = fee_info.get('dues') or fee_info
         portal_url = f'{portal_base_url.rstrip("/")}/pay/{institute.slug}/student/{person.pk}/' if portal_base_url else ''
         rendered = format_personalized_message(
             template_text,
@@ -69,6 +88,7 @@ def build_whatsapp_queue(people, *, institute, template_text, fee_map=None, port
             amount=amount,
             due_date=due_date,
             portal_url=portal_url,
+            dues=dues,
         )
         queue.append({
             'id': person.pk,

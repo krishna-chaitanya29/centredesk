@@ -21,9 +21,20 @@
     </div>
     {% endif %}
     {% if schedule %}
-      <p><strong>{{ schedule.cycle_summary }}</strong> · ₹{{ schedule.amount|floatformat:2 }}, starting {{ schedule.starts_on|date:'d M Y' }}. Due day {{ schedule.due_day }}.</p>
+      <p><strong>{{ schedule.cycle_summary }}</strong> · ₹{{ schedule.amount|floatformat:2 }}, starting {{ schedule.starts_on|date:'d M Y' }}{% if schedule.ends_on %} · Ends {{ schedule.ends_on|date:'d M Y' }}{% endif %}. Due day {{ schedule.due_day }}.</p>
     {% else %}
       <p class="muted">No repeating fee plan yet. Choose month-by-month, quarterly, or selected months below.</p>
+    {% endif %}
+    {% if plan_preview %}
+    <div class="notice info spaced">
+      <strong>Preview of fee plan changes</strong>
+      <div class="fee-chip-row" style="margin-top:6px;">
+        {% for add in plan_preview.added_months %}<span class="fee-chip success">+ Add {{ add.month|slice:':7' }} (₹{{ add.amount }})</span>{% endfor %}
+        {% for rem in plan_preview.removed_reconcilable %}<span class="fee-chip warning">Reconcile untouched {{ rem.number }} ({{ rem.period_start|date:'M Y' }} · ₹{{ rem.amount|floatformat:0 }})</span>{% endfor %}
+        {% for upd in plan_preview.updated_untouched %}<span class="fee-chip info">Update {{ upd.invoice.number }} ({{ upd.invoice.period_start|date:'M Y' }} → ₹{{ upd.amount|floatformat:0 }})</span>{% endfor %}
+        {% for keep in plan_preview.removed_preserved %}<span class="fee-chip neutral">Preserve paid/active {{ keep.number }} ({{ keep.period_start|date:'M Y' }})</span>{% endfor %}
+      </div>
+    </div>
     {% endif %}
     <form method="post" class="stack-form spaced">
       {% csrf_token %}
@@ -54,7 +65,9 @@
         <div class="installment-rows" data-ib-rows></div>
         <p class="muted installment-empty-hint" data-ib-empty>Tap any month chip above (or pick a month) to add installments.</p>
       </div>
+      <label class="multi-collect-hold"><input type="checkbox" name="reconcile_removed" value="1" checked> Reconcile / cancel untouched removed future bills automatically (preserves paid history)</label>
       <div class="actions">
+        <button class="button secondary" name="action" value="preview_schedule">Preview changes</button>
         <button class="button" name="action" value="save_schedule">Save billing terms</button>
         {% if schedule %}<button class="button secondary" name="action" value="generate_due">Generate due invoices</button>{% endif %}
       </div>

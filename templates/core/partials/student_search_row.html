@@ -9,17 +9,23 @@
         {% for bname in person.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
         {% for pm in person.pending_months %}<span class="fee-chip tone-period">{{ pm }} due</span>{% endfor %}
         <span class="fee-chip tone-paid">Paid ₹{{ person.fee_paid|floatformat:0 }}</span>
-        {% if person.fee_pending > 0 %}<span class="fee-chip tone-warning">Due ₹{{ person.fee_pending|floatformat:0 }}</span>{% endif %}
+        {% if person.fee_overdue > 0 %}<span class="fee-chip danger">Overdue ₹{{ person.fee_overdue|floatformat:0 }}</span>{% endif %}
+        {% if person.fee_due_today > 0 %}<span class="fee-chip warning">Due today ₹{{ person.fee_due_today|floatformat:0 }}</span>{% endif %}
+        {% if person.fee_upcoming > 0 %}<span class="fee-chip info">Upcoming ₹{{ person.fee_upcoming|floatformat:0 }}{% if person.next_installment_date %} · {{ person.next_installment_date|date:'d M' }}{% endif %}</span>{% endif %}
       </span>
     </span>
-    <span class="badge {% if person.fee_status == 'Overdue' or person.fee_status == 'Pending' or person.fee_status == 'Part paid' %}warning{% elif person.fee_status == 'Paid' %}success{% else %}neutral{% endif %}">{% if person.fee_pending > 0 %}₹{{ person.fee_pending|floatformat:0 }} due{% else %}{{ person.fee_status }}{% endif %}</span>
+    <span class="badge {% if person.fee_overdue > 0 %}danger{% elif person.fee_due_today > 0 %}warning{% elif person.fee_upcoming > 0 %}info{% elif person.fee_status == 'Paid' %}success{% else %}neutral{% endif %}">{% if person.fee_payable_now > 0 %}₹{{ person.fee_payable_now|floatformat:0 }} due now{% elif person.fee_upcoming > 0 %}₹{{ person.fee_upcoming|floatformat:0 }} upcoming{% else %}{{ person.fee_status }}{% endif %}</span>
   </a>
   <div class="actions student-result-actions">
-    {% if person.fee_pending > 0 %}
-      <button type="button" class="button" data-student-collect data-student-id="{{ person.pk }}" data-student-name="{{ person.name }}" data-months-summary="Auto-applied oldest dues first" data-balance="{{ person.fee_pending|floatformat:2 }}" data-full-url="{% if person.next_unpaid_id %}{% url 'invoice' tenant.slug person.next_unpaid_id %}{% else %}{% url 'student_fees' tenant.slug person.pk %}{% endif %}">Collect ₹{{ person.fee_pending|floatformat:0 }}</button>
+    {% if person.fee_available > 0 %}
+      <button type="button" class="button" data-student-collect data-student-id="{{ person.pk }}" data-student-name="{{ person.name }}" data-months-summary="{% if person.fee_available_payable_now > 0 %}Payable now ₹{{ person.fee_available_payable_now|floatformat:2 }} · Total collectible ₹{{ person.fee_available|floatformat:2 }}{% else %}Advance for upcoming installment · Total ₹{{ person.fee_available|floatformat:2 }}{% endif %}" data-balance="{{ person.fee_available|floatformat:2 }}" data-payable-now="{{ person.fee_available_payable_now|floatformat:2 }}" data-full-url="{% if person.next_unpaid_id %}{% url 'invoice' tenant.slug person.next_unpaid_id %}{% else %}{% url 'student_fees' tenant.slug person.pk %}{% endif %}">{% if person.fee_available_payable_now > 0 %}Collect ₹{{ person.fee_available_payable_now|floatformat:0 }}{% else %}Collect advance{% endif %}</button>
     {% endif %}
-    {% if show_whatsapp and person.whatsapp_url %}
-      <a class="button wa-btn-green" href="{{ person.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+    {% if show_whatsapp %}
+      {% if person.whatsapp_url %}
+      <a class="button wa-btn-green" href="{{ person.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp due</a>
+      {% elif person.upcoming_whatsapp_url %}
+      <a class="button secondary" href="{{ person.upcoming_whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp upcoming</a>
+      {% endif %}
     {% endif %}
     <a class="button secondary" href="{% url 'student_fees' tenant.slug person.pk %}">Account</a>
   </div>

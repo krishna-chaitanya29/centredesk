@@ -2,7 +2,7 @@
 <div class="page-heading">
   <div>
     <h1>Due &amp; overdue queue ({{ student_due_queue|length }})</h1>
-    <p class="muted">Grouped per student · Overdue first · Partial or full payments auto-apply oldest dues first</p>
+    <p class="muted">Overdue &amp; due today separated from upcoming installments · Partial or advance payments apply oldest bills first</p>
   </div>
   <div class="actions">
     <a class="button secondary" href="{% url 'fees_batches' tenant.slug %}">Batch-wise</a>
@@ -10,7 +10,17 @@
   </div>
 </div>
 
-<section class="panel">
+<section class="panel spaced">
+  <div class="fee-totals fee-totals-breakdown">
+    <div><span>Payable now</span><strong>₹{{ payable_now_display }}</strong><small class="muted">Overdue + due today</small></div>
+    <div><span>Overdue</span><strong>₹{{ overdue_amount_display }}</strong><small class="muted">Past due date</small></div>
+    <div><span>Due today</span><strong>₹{{ due_today_display }}</strong><small class="muted">Due on today’s date</small></div>
+    <div><span>Upcoming</span><strong>₹{{ upcoming_display }}</strong><small class="muted">Future installments</small></div>
+    <div><span>Total outstanding</span><strong>₹{{ total_pending_display }}</strong><small class="muted">All unpaid bills</small></div>
+  </div>
+</section>
+
+<section class="panel spaced">
   {% if student_due_queue %}
   <div class="due-queue-list">
     {% for entry in student_due_queue %}

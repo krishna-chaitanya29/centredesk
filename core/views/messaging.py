@@ -36,6 +36,7 @@ from ..services import add_months, setup_admission_billing, save_record, sync_pe
 from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from ..dues import classify_student_dues, institute_local_date
 from ..storage import read_person_photo
 
 
@@ -58,18 +59,25 @@ def whatsapp_center(request):
     campaign_skipped = []
     official_dispatched = False
     official_summary = None
+    today = institute_local_date(request.tenant)
+    student_invoices = {}
+    for inv in Invoice.objects.filter(institute=request.tenant).select_related('student').prefetch_related('payments'):
+        student_invoices.setdefault(inv.student_id, []).append(inv)
+    dues_by_student = {
+        sid: classify_student_dues(invs, today=today)
+        for sid, invs in student_invoices.items()
+    }
     fee_map = {}
-    for inv in Invoice.objects.filter(institute=request.tenant, waived=False).select_related('student').prefetch_related('payments'):
-        bal = inv.balance
-        if bal <= 0:
+    for sid, dues in dues_by_student.items():
+        if dues['total_outstanding'] <= 0:
             continue
-        entry = fee_map.setdefault(inv.student_id, {'amount': Decimal('0'), 'overdue_amount': Decimal('0'), 'due_date': inv.due_date})
-        entry['amount'] += bal
-        if inv.state == 'Overdue':
-            entry['overdue_amount'] += bal
-        if inv.due_date < entry['due_date']:
-            entry['due_date'] = inv.due_date
-    fee_due_count = len(fee_map)
+        fee_map[sid] = {
+            **dues,
+            'amount': dues['payable_now_amount'],
+            'due_date': dues['earliest_payable_due_date'],
+        }
+    fee_due_count = sum(1 for dues in dues_by_student.values() if dues['payable_now_amount'] > 0)
+    upcoming_due_count = sum(1 for dues in dues_by_student.values() if dues['upcoming_amount'] > 0)
     if request.method == 'POST' and request.POST.get('action') == 'settings':
         if 'messaging_settings' not in request.permissions: raise PermissionDenied
         connection_form = WhatsAppConnectionForm(request.POST, instance=connection)
@@ -133,6 +141,7 @@ def whatsapp_center(request):
             selected_teachers = list(cd['teachers'])
             roles = set(cd['include_roles'] or [])
             target_people = []
+            fee_map_for_queue = fee_map
             if mode == 'all':
                 target_people = list(Person.objects.filter(institute=request.tenant, active=True).order_by('kind', 'name'))
             elif mode == 'custom':
@@ -149,11 +158,31 @@ def whatsapp_center(request):
                         person_ids |= set(Person.objects.filter(institute=request.tenant, active=True).filter(batch_q).values_list('pk', flat=True))
                 target_people = list(Person.objects.filter(institute=request.tenant, active=True, pk__in=person_ids).order_by('kind', 'name'))
             elif mode == 'fee_due':
-                overdue_only = cd.get('fee_scope') == 'overdue_only'
-                due_ids = {
-                    sid for sid, info in fee_map.items()
-                    if (info['overdue_amount'] > 0 if overdue_only else info['amount'] > 0)
-                }
+                fee_scope = cd.get('fee_scope') or 'all_due'
+                scoped_fee_map = {}
+                for sid, dues in dues_by_student.items():
+                    if fee_scope == 'overdue_only':
+                        if dues['overdue_amount'] > 0:
+                            scoped_fee_map[sid] = {
+                                **dues,
+                                'amount': dues['overdue_amount'],
+                                'due_date': dues['earliest_overdue_due_date'],
+                            }
+                    elif fee_scope == 'upcoming_only':
+                        if dues['upcoming_amount'] > 0 and dues['next_installment_amount'] > 0:
+                            scoped_fee_map[sid] = {
+                                **dues,
+                                'amount': dues['next_installment_amount'],
+                                'due_date': dues['next_installment_date'],
+                            }
+                    else:
+                        if dues['payable_now_amount'] > 0:
+                            scoped_fee_map[sid] = {
+                                **dues,
+                                'amount': dues['payable_now_amount'],
+                                'due_date': dues['earliest_payable_due_date'],
+                            }
+                due_ids = set(scoped_fee_map.keys())
                 filter_ids = set()
                 if selected_batches:
                     filter_ids |= set(Enrollment.objects.filter(institute=request.tenant, batch__in=selected_batches).values_list('student_id', flat=True))
@@ -162,12 +191,13 @@ def whatsapp_center(request):
                 if selected_batches or selected_students:
                     due_ids &= filter_ids
                 target_people = list(Person.objects.filter(institute=request.tenant, active=True, kind='student', pk__in=due_ids).order_by('name'))
+                fee_map_for_queue = scoped_fee_map
             portal_base_url = request.build_absolute_uri('/').rstrip('/')
             campaign_queue, campaign_skipped = build_whatsapp_queue(
                 target_people,
                 institute=request.tenant,
                 template_text=cd['message'],
-                fee_map=fee_map,
+                fee_map=fee_map_for_queue,
                 portal_base_url=portal_base_url,
             )
             if not campaign_queue:
@@ -219,6 +249,7 @@ def whatsapp_center(request):
         'official_dispatched': official_dispatched,
         'official_summary': official_summary,
         'fee_due_count': fee_due_count,
+        'upcoming_due_count': upcoming_due_count,
         'eligible_count': eligible_count,
         'can_draft': bool(eligible_count and request.tenant.subscription.writable),
     })

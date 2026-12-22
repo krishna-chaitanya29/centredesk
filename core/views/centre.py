@@ -36,6 +36,7 @@ from ..services import add_months, setup_admission_billing, save_record, sync_pe
 from ..online_gateway import PROVIDER_SPECS, build_payu_form_payload, build_upi_uri, connection_usable_in_runtime, decrypt_config, decrypt_secret, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from ..dues import summarize_invoices
 from ..storage import read_person_photo
 
 
@@ -180,12 +181,12 @@ def dashboard(request):
     staff_count = scoped_people.exclude(kind='student').count()
     new_admissions = scoped_people.filter(kind='student', joined_on__range=(start_date, end_date)).count()
 
-    # Attendance analytics in window & prior period
-    att_qs = Attendance.objects.filter(institute=t, date__range=(start_date, end_date), person__active=True).select_related('person')
-    prev_att_qs = Attendance.objects.filter(institute=t, date__range=(prev_start, prev_end), person__active=True)
+    # Attendance analytics in window & prior period (preserve records of students who later discontinued)
+    att_qs = Attendance.objects.filter(institute=t, date__range=(start_date, end_date)).select_related('person')
+    prev_att_qs = Attendance.objects.filter(institute=t, date__range=(prev_start, prev_end))
     if selected_batch:
-        att_qs = att_qs.filter(Q(batch=selected_batch) | Q(person_id__in=scoped_person_ids))
-        prev_att_qs = prev_att_qs.filter(Q(batch=selected_batch) | Q(person_id__in=scoped_person_ids))
+        att_qs = att_qs.filter(Q(batch=selected_batch) | Q(batch__isnull=True, person_id__in=scoped_person_ids))
+        prev_att_qs = prev_att_qs.filter(Q(batch=selected_batch) | Q(batch__isnull=True, person_id__in=scoped_person_ids))
 
     att_records = list(att_qs)
     marked = len(att_records)
@@ -301,8 +302,9 @@ def dashboard(request):
         online_in_range = sum((p.amount for p in confirmed_pays if p.method in ('upi', 'gateway_test', 'gateway_live')), Decimal('0'))
         other_in_range = sum((p.amount for p in confirmed_pays if p.method in ('bank', 'cheque')), Decimal('0'))
 
-        billed_invs = [i for i in inv_list if not i.waived and start_date <= i.due_date <= end_date]
-        billed_in_range = sum((i.amount for i in billed_invs), Decimal('0'))
+        billed_invs = [i for i in inv_list if start_date <= i.due_date <= end_date]
+        billed_summary = summarize_invoices(billed_invs)
+        billed_in_range = billed_summary['net_collectible']
         collection_rate = min(100, round(collected_in_range * 100 / billed_in_range)) if billed_in_range > 0 else (100 if collected_in_range > 0 else 0)
 
         fee_bucket_map = {k: {'collected': Decimal('0'), 'billed': Decimal('0')} for k, _ in buckets}
@@ -338,24 +340,17 @@ def dashboard(request):
                 inv_by_stu.setdefault(i.student_id, []).append(i)
         for b in target_batches:
             b_students = enr_map.get(b.pk, set())
-            b_att = [a for a in att_records if a.batch_id == b.pk or a.person_id in b_students]
+            b_att = [a for a in att_records if a.batch_id == b.pk or (a.batch_id is None and a.person_id in b_students)]
             b_att_pct = round(sum(1 for a in b_att if a.status in ('present', 'late')) * 100 / len(b_att)) if b_att else None
-            b_billed = Decimal('0')
-            b_coll = Decimal('0')
-            if has_finance and b_students:
-                for sid in b_students:
-                    for i in inv_by_stu.get(sid, []):
-                        if not i.waived:
-                            b_billed += i.amount
-                        b_coll += i.paid
-            b_coll_pct = min(100, round(b_coll * 100 / b_billed)) if b_billed > 0 else None
+            b_invs = [i for i in inv_list if i.batch_id == b.pk] if has_finance else []
+            b_sum = summarize_invoices(b_invs)
             batch_health.append({
                 'batch': b,
                 'students': len(b_students),
                 'att_pct': b_att_pct,
-                'collected_fmt': _fmt_inr(b_coll),
-                'billed_fmt': _fmt_inr(b_billed),
-                'coll_pct': b_coll_pct,
+                'collected_fmt': _fmt_inr(b_sum['collected']),
+                'billed_fmt': _fmt_inr(b_sum['net_collectible']),
+                'coll_pct': b_sum['collection_pct'] if b_invs else None,
             })
 
     # Enquiry funnel in selected period
@@ -1148,21 +1143,23 @@ def reports_view(request):
 
     if selected_batch:
         enrolled_ids = {e.student_id for e in selected_batch.enrollments.all()}
-        invoices_qs = invoices_qs.filter(Q(batch=selected_batch) | Q(batch__isnull=True, student_id__in=enrolled_ids))
-        payments_qs = payments_qs.filter(Q(invoice__batch=selected_batch) | Q(invoice__batch__isnull=True, invoice__student_id__in=enrolled_ids))
+        invoices_qs = invoices_qs.filter(batch=selected_batch)
+        payments_qs = payments_qs.filter(invoice__batch=selected_batch)
         att_qs = att_qs.filter(Q(batch=selected_batch) | Q(batch__isnull=True, person_id__in=enrolled_ids))
 
     invoices = list(invoices_qs)
     payments = list(payments_qs)
     att_records = list(att_qs)
 
-    billed = sum((i.amount for i in invoices if not i.waived), Decimal('0'))
-    waived_total = sum((i.amount for i in invoices if i.waived), Decimal('0'))
+    inv_summary = summarize_invoices(invoices)
+    billed = inv_summary['gross_billed']
+    waived_total = inv_summary['waived_amount']
+    net_billed = inv_summary['net_collectible']
     collected = sum((p.amount for p in payments), Decimal('0'))
     cash_total = sum((p.amount for p in payments if p.method == 'cash'), Decimal('0'))
     online_total = collected - cash_total
-    pending = sum((i.balance for i in invoices), Decimal('0'))
-    collection_pct = min(100, round(collected * 100 / billed)) if billed else 0
+    pending = inv_summary['pending']
+    collection_pct = min(100, round(collected * 100 / net_billed)) if net_billed else (100 if collected > 0 else 0)
 
     att_total = len(att_records)
     att_present = sum(1 for a in att_records if a.status in ('present', 'late'))
@@ -1171,46 +1168,37 @@ def reports_view(request):
     att_pct = round(att_present * 100 / att_total) if att_total else 0
 
     active_batch_ids = {b.pk for b in active_batches}
-    student_active_batches = {}
     enrollment_dates = {}
     for b in active_batches:
         for e in b.enrollments.all():
-            student_active_batches.setdefault(e.student_id, []).append(b.pk)
             enrollment_dates[(b.pk, e.student_id)] = e.enrolled_on
 
     batch_collected_map = {b.pk: Decimal('0') for b in active_batches}
-    batch_billed_map = {b.pk: Decimal('0') for b in active_batches}
-    batch_pending_map = {b.pk: Decimal('0') for b in active_batches}
+    batch_invs_map = {b.pk: [] for b in active_batches}
     unallocated_collected = Decimal('0')
+    unallocated_invs = []
     for p in payments:
         inv_batch_id = p.invoice.batch_id
         if inv_batch_id and inv_batch_id in active_batch_ids:
             batch_collected_map[inv_batch_id] += p.amount
         else:
-            s_batches = student_active_batches.get(p.invoice.student_id, [])
-            if len(s_batches) == 1:
-                batch_collected_map[s_batches[0]] += p.amount
-            else:
-                unallocated_collected += p.amount
+            unallocated_collected += p.amount
 
     for inv in invoices:
         inv_b = inv.batch_id
-        target_b = None
         if inv_b and inv_b in active_batch_ids:
-            target_b = inv_b
+            batch_invs_map[inv_b].append(inv)
         else:
-            s_batches = student_active_batches.get(inv.student_id, [])
-            if len(s_batches) == 1:
-                target_b = s_batches[0]
-        if target_b:
-            if not inv.waived:
-                batch_billed_map[target_b] += inv.amount
-            batch_pending_map[target_b] += inv.balance
+            unallocated_invs.append(inv)
+
+    unallocated_summary = summarize_invoices(unallocated_invs)
+    unallocated_summary['collected_in_period'] = unallocated_collected
 
     batches_summary = []
     for b in active_batches:
         if selected_batch and b.pk != selected_batch.pk:
             continue
+        b_sum = summarize_invoices(batch_invs_map[b.pk])
         s_ids = {e.student_id for e in b.enrollments.all()}
         b_att = [
             a for a in att_records
@@ -1222,9 +1210,11 @@ def reports_view(request):
         batches_summary.append({
             'batch': b,
             'students': len(s_ids),
-            'billed': batch_billed_map[b.pk],
+            'billed': b_sum['gross_billed'],
+            'waived': b_sum['waived_amount'],
+            'net_billed': b_sum['net_collectible'],
             'collected': batch_collected_map[b.pk],
-            'pending': batch_pending_map[b.pk],
+            'pending': b_sum['pending'],
             'attendance_pct': b_pct,
             'marked_count': b_tot,
         })
@@ -1242,8 +1232,9 @@ def reports_view(request):
     # Invoice status breakdown
     status_meta = {
         'Paid': {'tone': 'success', 'count': 0, 'amount': Decimal('0')},
-        'Partial': {'tone': 'info', 'count': 0, 'amount': Decimal('0')},
-        'Due': {'tone': 'warning', 'count': 0, 'amount': Decimal('0')},
+        'Part paid': {'tone': 'info', 'count': 0, 'amount': Decimal('0')},
+        'Open': {'tone': 'warning', 'count': 0, 'amount': Decimal('0')},
+        'Pending confirmation': {'tone': 'warning', 'count': 0, 'amount': Decimal('0')},
         'Overdue': {'tone': 'danger', 'count': 0, 'amount': Decimal('0')},
         'Waived': {'tone': 'neutral', 'count': 0, 'amount': Decimal('0')},
     }
@@ -1251,7 +1242,12 @@ def reports_view(request):
         st = inv.state
         if st in status_meta:
             status_meta[st]['count'] += 1
-            status_meta[st]['amount'] += inv.amount if st in ('Paid', 'Waived') else inv.balance
+            if st == 'Paid':
+                status_meta[st]['amount'] += inv.amount
+            elif st == 'Waived':
+                status_meta[st]['amount'] += max(Decimal('0'), inv.amount - inv.paid)
+            else:
+                status_meta[st]['amount'] += inv.balance
     status_breakdown = [{'label': k, **v} for k, v in status_meta.items() if v['count'] > 0]
 
     export_kind = request.GET.get('export', '').strip().lower()
@@ -1421,6 +1417,7 @@ def reports_view(request):
         'selected_batch': selected_batch,
         'billed': billed,
         'waived_total': waived_total,
+        'net_billed': net_billed,
         'collected': collected,
         'cash_total': cash_total,
         'online_total': online_total,
@@ -1433,6 +1430,7 @@ def reports_view(request):
         'att_pct': att_pct,
         'batches_summary': batches_summary,
         'unallocated_collected': unallocated_collected,
+        'unallocated_summary': unallocated_summary,
         'method_breakdown': method_breakdown,
         'status_breakdown': status_breakdown,
         'export_counts': {

@@ -486,11 +486,14 @@ class SessionForm(TenantForm):
 class InvoiceForm(TenantForm):
     class Meta:
         model = Invoice
-        fields = ['student', 'description', 'amount', 'due_date']
+        fields = ['student', 'batch', 'description', 'amount', 'due_date']
         widgets = {'due_date': forms.DateInput(attrs={'type': 'date'})}
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['student'].queryset = self.fields['student'].queryset.filter(kind='student', active=True)
+        self.fields['batch'].queryset = self.fields['batch'].queryset.filter(active=True).order_by('name')
+        self.fields['batch'].required = False
+        self.fields['batch'].empty_label = 'General / Unassigned'
 
 class BillingScheduleForm(forms.ModelForm):
     schedule_mode = forms.ChoiceField(
@@ -501,9 +504,10 @@ class BillingScheduleForm(forms.ModelForm):
     generate_current_month = forms.BooleanField(required=False, initial=True, label='Generate due invoice(s) right away')
     class Meta:
         model = BillingSchedule
-        fields = ['amount', 'interval_months', 'starts_on', 'due_day', 'active']
+        fields = ['amount', 'interval_months', 'starts_on', 'ends_on', 'due_day', 'active']
         widgets = {
             'starts_on': forms.DateInput(attrs={'type': 'date'}),
+            'ends_on': forms.DateInput(attrs={'type': 'date'}),
             'due_day': forms.HiddenInput(),
         }
     def __init__(self, *args, **kwargs):
@@ -513,6 +517,8 @@ class BillingScheduleForm(forms.ModelForm):
         self.fields['interval_months'].required = False
         self.fields['starts_on'].required = False
         self.fields['starts_on'].label = 'First billing date'
+        self.fields['ends_on'].required = False
+        self.fields['ends_on'].label = 'Billing end date (optional)'
         self.fields['due_day'].required = False
         if self.instance and self.instance.pk and not self.is_bound:
             self.fields['schedule_mode'].initial = self.instance.schedule_mode or 'recurring'
@@ -936,8 +942,9 @@ class WhatsAppCampaignForm(forms.Form):
         ('fee_due', 'Pay fee reminder (pending / overdue fees)'),
     ]
     FEE_SCOPES = [
-        ('all_due', 'All students with pending or overdue fees'),
-        ('overdue_only', 'Overdue fees only'),
+        ('all_due', 'Payable now (overdue + due today)'),
+        ('overdue_only', 'Overdue only (past due date)'),
+        ('upcoming_only', 'Upcoming installments (future due dates)'),
     ]
     ROLE_CHOICES = [('student', 'Students'), ('teacher', 'Teachers'), ('staff', 'Other staff')]
     mode = forms.ChoiceField(choices=MODES, initial='all', label='Campaign type', widget=forms.RadioSelect)
@@ -952,7 +959,7 @@ class WhatsAppCampaignForm(forms.Form):
         max_length=1000,
         widget=forms.Textarea(attrs={'rows': 4}),
         label='Message body',
-        help_text='Personalization variables: {name}, {code}, {institute}, {amount}, {due_date}, {portal_url}.',
+        help_text='Variables: {name}, {code}, {institute}, {amount} (matches selected fee filter), {due_date}, {next_installment_amount}, {next_installment_date}, {portal_url}.',
     )
     def __init__(self, *args, tenant, **kwargs):
         super().__init__(*args, **kwargs)

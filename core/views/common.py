@@ -36,6 +36,7 @@ from ..services import add_months, setup_admission_billing, save_record, sync_pe
 from ..online_gateway import PROVIDER_SPECS, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from ..dues import build_invoice_reminder_text, build_standard_due_reminder_text, build_upcoming_installment_reminder_text, build_wa_link
 from ..storage import read_person_photo
 
 
@@ -189,15 +190,22 @@ def _invoice_due_month_tags(inv, today_year):
     return [_fmt_dt(inv.due_date)]
 
 
-def _fee_reminder_url(request, student, amount, label='pending fees'):
-    if not student.phone or amount <= 0:
+def _fee_reminder_url(request, student, amount=None, label='pending fees', *, dues=None, invoice=None, kind='standard', today=None):
+    if not student.phone:
         return None
-    portal_url = request.build_absolute_uri(reverse('payment_portal', kwargs={'slug': request.tenant.slug}))
-    msg = f'Hello, fee reminder from {request.tenant.name}: ₹{amount:.2f} for {student.name} ({student.code}) — {label}. Pay online: {portal_url}'
-    try:
-        return click_to_chat(student.phone, msg)
-    except ValidationError:
-        return None
+    portal_url = request.build_absolute_uri(reverse('public_fee_profile', kwargs={'slug': request.tenant.slug, 'pk': student.pk}))
+    if invoice is not None:
+        msg = build_invoice_reminder_text(institute=request.tenant, invoice=invoice, portal_url=portal_url, today=today)
+    elif dues is not None:
+        if kind == 'upcoming':
+            msg = build_upcoming_installment_reminder_text(institute=request.tenant, student=student, dues=dues, portal_url=portal_url)
+        else:
+            msg = build_standard_due_reminder_text(institute=request.tenant, student=student, dues=dues, portal_url=portal_url)
+    else:
+        if amount is None or amount <= 0:
+            return None
+        msg = f'Hello, fee reminder from {request.tenant.name}: ₹{amount:.2f} for {student.name} ({student.code}) — {label}. View & pay here: {portal_url}'
+    return build_wa_link(student.phone, msg) or None
 
 
 def _qr_svg_response(uri, *, box_size=6, border=2, filename=None):

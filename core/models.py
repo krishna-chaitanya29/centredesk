@@ -295,6 +295,7 @@ class Batch(TenantModel):
     additional_teachers = models.ManyToManyField(Person, blank=True, related_name='additional_teaching_batches')
     staff_members = models.ManyToManyField(Person, blank=True, related_name='staff_batches')
     active = models.BooleanField(default=True)
+    closed_on = models.DateField(null=True, blank=True)
     class Meta:
         ordering = ['name']
         constraints = [models.UniqueConstraint(fields=['institute', 'slug'], name='unique_batch_slug')]
@@ -399,7 +400,10 @@ class Attendance(TenantModel):
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     updated_at = models.DateTimeField(auto_now=True)
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['person', 'date'], name='one_daily_attendance')]
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'batch', 'date'], condition=models.Q(batch__isnull=False), name='one_batch_daily_attendance'),
+            models.UniqueConstraint(fields=['person', 'date'], condition=models.Q(batch__isnull=True), name='one_centre_daily_attendance'),
+        ]
         ordering = ['-date', 'person__name']
 
 class AttendanceDisplayPreference(TenantModel):
@@ -427,6 +431,7 @@ class BillingSchedule(TenantModel):
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     interval_months = models.PositiveSmallIntegerField(choices=INTERVALS, default=1)
     starts_on = models.DateField()
+    ends_on = models.DateField(null=True, blank=True)
     due_day = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1)])
     active = models.BooleanField(default=True)
     class Meta:
@@ -438,6 +443,7 @@ class BillingSchedule(TenantModel):
         super().clean()
         if self.student_id and self.student.kind != 'student': raise ValidationError({'student': 'Choose a student.'})
         if self.starts_on and self.starts_on.day != 1: raise ValidationError({'starts_on': 'Choose the first day of a month.'})
+        if self.starts_on and self.ends_on and self.ends_on < self.starts_on: raise ValidationError({'ends_on': 'Billing end date cannot be earlier than the first billing date.'})
         if self.due_day and self.due_day > 28: raise ValidationError({'due_day': 'Choose a day from 1 to 28.'})
         if self.schedule_mode == 'selected_months':
             if not isinstance(self.selected_months_plan, list) or not self.selected_months_plan:
@@ -544,9 +550,26 @@ class Invoice(TenantModel):
     @property
     def number(self): return f'INV-{self.pk:05d}'
 
+class PaymentCollection(TenantModel):
+    """Single collection submission linking one or more per-invoice Payment allocations."""
+    student = models.ForeignKey(Person, on_delete=models.PROTECT, related_name='payment_collections')
+    idempotency_key = models.UUIDField(default=uuid.uuid4, unique=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
+    method = models.CharField(max_length=16)
+    reference = models.CharField(max_length=120, blank=True)
+    require_confirmation = models.BooleanField(default=False)
+    requested_invoice_ids = models.JSONField(default=list, blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='collection_positive')]
+
+
 class Payment(TenantModel):
     METHODS = [('cash', 'Cash'), ('bank', 'Bank transfer'), ('upi', 'UPI · manually verified'), ('cheque', 'Cheque · cleared'), ('sandbox', 'Sandbox gateway'), ('gateway_test', 'Test gateway'), ('gateway_live', 'Online gateway')]
     STATUSES = [('confirmed', 'Confirmed'), ('pending_confirmation', 'Pending admin confirmation'), ('rejected', 'Rejected'), ('refunded', 'Refunded')]
+    collection = models.ForeignKey(PaymentCollection, on_delete=models.PROTECT, null=True, blank=True, related_name='payments')
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     method = models.CharField(max_length=16, choices=METHODS)

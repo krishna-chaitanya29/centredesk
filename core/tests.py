@@ -6,7 +6,7 @@ import calendar
 import os
 from unittest.mock import patch
 from io import BytesIO
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -1375,13 +1375,15 @@ class QaAuditRegressionTests(TestCase):
         self.assertNotContains(res, 'Using the URLconf defined in', status_code=404)
 
     def test_waived_invoice_excluded_from_batch_billed_and_copy(self):
-        inv_paid = Invoice.objects.create(institute=self.t, student=self.student, description='Fee 1', amount=Decimal('4500.00'), due_date=timezone.localdate())
+        inv_paid = Invoice.objects.create(institute=self.t, student=self.student, batch=self.batch_a, description='Fee 1', amount=Decimal('4500.00'), due_date=timezone.localdate())
         Payment.objects.create(institute=self.t, invoice=inv_paid, amount=Decimal('4500.00'), method='cash', status='confirmed', recorded_by=self.owner)
-        inv_open = Invoice.objects.create(institute=self.t, student=self.student, description='Fee 2', amount=Decimal('3500.00'), due_date=timezone.localdate())
-        inv_waived = Invoice.objects.create(institute=self.t, student=self.student, description='Fee 3', amount=Decimal('3000.00'), due_date=timezone.localdate(), waived=True)
+        inv_open = Invoice.objects.create(institute=self.t, student=self.student, batch=self.batch_a, description='Fee 2', amount=Decimal('3500.00'), due_date=timezone.localdate())
+        inv_waived = Invoice.objects.create(institute=self.t, student=self.student, batch=self.batch_a, description='Fee 3', amount=Decimal('3000.00'), due_date=timezone.localdate(), waived=True)
         self.client.force_login(self.owner)
         batch_res = self.client.get(reverse('batch_fees', kwargs={'slug': self.t.slug, 'pk': self.batch_a.pk}))
         self.assertEqual(batch_res.context['batch_billed'], Decimal('8000.00'))
+        self.assertEqual(batch_res.context['batch_gross_billed'], Decimal('11000.00'))
+        self.assertEqual(batch_res.context['batch_waived'], Decimal('3000.00'))
         self.assertEqual(batch_res.context['collection_pct'], 56)
         inv_res = self.client.get(reverse('invoice', kwargs={'slug': self.t.slug, 'pk': inv_waived.pk}))
         self.assertContains(inv_res, 'This invoice has been waived.')
@@ -3954,3 +3956,683 @@ class MultiGatewayCheckoutAndVerifyTests(TestCase):
             attempt.refresh_from_db()
             self.assertEqual(attempt.status, 'paid')
             self.assertEqual(attempt.payment.amount, Decimal('1000.00'))
+
+
+class DuesAndWhatsAppClassificationRegressionTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user('dues_owner', 'dues_owner@example.com', 'DuesPass!2026')
+        self.inst = Institute.objects.create(name='Scholar Academy', slug='scholar-academy', person_code_prefix='SA')
+        Subscription.objects.create(institute=self.inst, plan='starter', status='active', valid_until=date(2028, 1, 1))
+        Membership.objects.create(institute=self.inst, user=self.owner, role='owner')
+
+        self.foreign_owner = User.objects.create_user('other_dues_owner', 'other@example.com', 'DuesPass!2026')
+        self.foreign = Institute.objects.create(name='Foreign Academy', slug='foreign-academy', person_code_prefix='FA')
+        Subscription.objects.create(institute=self.foreign, plan='starter', status='active', valid_until=date(2028, 1, 1))
+        Membership.objects.create(institute=self.foreign, user=self.foreign_owner, role='owner')
+
+        self.batch_math = Batch.objects.create(institute=self.inst, name='Maths JEE')
+        self.batch_phys = Batch.objects.create(institute=self.inst, name='Physics JEE')
+
+        self.student = Person.objects.create(
+            institute=self.inst, name='Aarav Verma', code='SA001', kind='student',
+            guardian='Rakesh Verma', phone='+919876543210',
+        )
+        Enrollment.objects.create(institute=self.inst, batch=self.batch_math, student=self.student)
+
+        self.future_student = Person.objects.create(
+            institute=self.inst, name='Diya Nair', code='SA002', kind='student',
+            guardian='Meera Nair', phone='+919876543211',
+        )
+        Enrollment.objects.create(institute=self.inst, batch=self.batch_math, student=self.future_student)
+
+        self.foreign_student = Person.objects.create(
+            institute=self.foreign, name='Foreign Kid', code='FA001', kind='student',
+            guardian='Foreign Parent', phone='+919876543299',
+        )
+
+    @staticmethod
+    def _wa_text(wa_url):
+        from urllib.parse import urlparse, parse_qs, unquote
+        parsed = urlparse(wa_url)
+        return unquote(parse_qs(parsed.query)['text'][0])
+
+    def test_mandatory_jan6_2027_split_and_whatsapp_drafts(self):
+        from .dues import classify_student_dues, build_standard_due_reminder_text, build_upcoming_installment_reminder_text
+
+        today_jan6 = date(2027, 1, 6)
+        Invoice.objects.create(
+            institute=self.inst, student=self.student, batch=self.batch_math,
+            description='Tuition · Jan 2027', amount=Decimal('5000.00'), due_date=date(2027, 1, 5),
+        )
+        Invoice.objects.create(
+            institute=self.inst, student=self.student, batch=self.batch_math,
+            description='Tuition · Mar 2027', amount=Decimal('5000.00'), due_date=date(2027, 3, 5),
+        )
+
+        self.client.force_login(self.owner)
+        with patch('django.utils.timezone.localdate', return_value=today_jan6):
+            dues = classify_student_dues(Invoice.objects.filter(institute=self.inst, student=self.student).prefetch_related('payments'))
+            self.assertEqual(dues['overdue_amount'], Decimal('5000.00'))
+            self.assertEqual(dues['due_today_amount'], Decimal('0.00'))
+            self.assertEqual(dues['upcoming_amount'], Decimal('5000.00'))
+            self.assertEqual(dues['payable_now_amount'], Decimal('5000.00'))
+            self.assertEqual(dues['total_outstanding'], Decimal('10000.00'))
+            self.assertEqual(dues['next_installment_date'], date(2027, 3, 5))
+            self.assertEqual(dues['next_installment_amount'], Decimal('5000.00'))
+
+            std_text = build_standard_due_reminder_text(institute=self.inst, student=self.student, dues=dues)
+            self.assertIn('5000.00', std_text)
+            self.assertNotIn('10000', std_text)
+            self.assertNotIn('10,000', std_text)
+            self.assertIn('05 Jan 2027', std_text)
+
+            upc_text = build_upcoming_installment_reminder_text(institute=self.inst, student=self.student, dues=dues)
+            self.assertIn('5000.00', upc_text)
+            self.assertIn('05 Mar 2027', upc_text)
+
+            # Dues queue UI & link
+            due_res = self.client.get(reverse('fees_due', kwargs={'slug': self.inst.slug}))
+            self.assertEqual(due_res.status_code, 200)
+            entry = due_res.context['student_due_queue'][0]
+            self.assertEqual(entry['overdue_amount'], Decimal('5000.00'))
+            self.assertEqual(entry['due_today_amount'], Decimal('0.00'))
+            self.assertEqual(entry['upcoming_amount'], Decimal('5000.00'))
+            self.assertEqual(entry['payable_now_amount'], Decimal('5000.00'))
+            self.assertEqual(entry['pending_total'], Decimal('10000.00'))
+            queue_msg = self._wa_text(entry['whatsapp_url'])
+            self.assertIn('5000.00', queue_msg)
+            self.assertNotIn('10000', queue_msg)
+            self.assertNotIn('10,000', queue_msg)
+            self.assertContains(due_res, 'Payable now ₹5,000')
+            self.assertContains(due_res, 'Total outstanding ₹10,000')
+            self.assertContains(due_res, '05 Mar 2027')
+
+            # Student fee account UI & link
+            sf_res = self.client.get(reverse('student_fees', kwargs={'slug': self.inst.slug, 'pk': self.student.pk}))
+            self.assertEqual(sf_res.status_code, 200)
+            sf_msg = self._wa_text(sf_res.context['whatsapp_reminder_url'])
+            self.assertIn('5000.00', sf_msg)
+            self.assertNotIn('10000', sf_msg)
+            self.assertContains(sf_res, 'Overdue')
+            self.assertContains(sf_res, 'Upcoming')
+            self.assertContains(sf_res, '05 Mar 2027')
+
+            # Public fee portal distinguishes payable now vs upcoming
+            pub_res = self.client.get(reverse('public_fee_profile', kwargs={'slug': self.inst.slug, 'pk': self.student.pk}))
+            self.assertEqual(pub_res.status_code, 200)
+            self.assertContains(pub_res, 'Payable now')
+            self.assertContains(pub_res, '₹5000.00')
+            self.assertContains(pub_res, 'Total pending')
+
+            # Bulk WhatsApp campaign (standard fee_due / all_due & overdue_only must request 5000.00, not 10000.00)
+            for scope in ('all_due', 'overdue_only'):
+                wa_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.inst.slug}), {
+                    'action': 'campaign',
+                    'mode': 'fee_due',
+                    'fee_scope': scope,
+                    'message': 'Hi {name}, fee due INR {amount} (due {due_date}) at {portal_url}',
+                })
+                self.assertEqual(len(wa_res.context['campaign_queue']), 1)
+                bulk_msg = wa_res.context['campaign_queue'][0]['message']
+                self.assertIn('5000.00', bulk_msg)
+                self.assertIn('05 Jan 2027', bulk_msg)
+                self.assertNotIn('10000', bulk_msg)
+
+            # Bulk upcoming campaign requests Mar 5 installment explicitly
+            upc_bulk = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.inst.slug}), {
+                'action': 'campaign',
+                'mode': 'fee_due',
+                'fee_scope': 'upcoming_only',
+                'message': 'Hi {name}, upcoming fee INR {amount} due on {due_date}',
+            })
+            self.assertEqual(len(upc_bulk.context['campaign_queue']), 1)
+            self.assertIn('5000.00', upc_bulk.context['campaign_queue'][0]['message'])
+            self.assertIn('05 Mar 2027', upc_bulk.context['campaign_queue'][0]['message'])
+
+    def test_multiple_overdue_dates_due_today_and_future_only_advance_payment(self):
+        from .dues import classify_student_dues
+
+        today_jan6 = date(2027, 1, 6)
+        # Student 1: 2 overdue invoices with different dates + 1 due today + 1 upcoming
+        Invoice.objects.create(institute=self.inst, student=self.student, description='Dec fee', amount=Decimal('3000.00'), due_date=date(2026, 12, 5))
+        Invoice.objects.create(institute=self.inst, student=self.student, description='Jan 2 fee', amount=Decimal('2000.00'), due_date=date(2027, 1, 2))
+        Invoice.objects.create(institute=self.inst, student=self.student, description='Today fee', amount=Decimal('1500.00'), due_date=date(2027, 1, 6))
+        Invoice.objects.create(institute=self.inst, student=self.student, description='Mar fee', amount=Decimal('4000.00'), due_date=date(2027, 3, 5))
+
+        # Student 2: future installments only (no overdue, no due today)
+        inv_f1 = Invoice.objects.create(institute=self.inst, student=self.future_student, description='Feb fee', amount=Decimal('2500.00'), due_date=date(2027, 2, 5))
+        inv_f2 = Invoice.objects.create(institute=self.inst, student=self.future_student, description='Mar fee', amount=Decimal('3500.00'), due_date=date(2027, 3, 5))
+
+        self.client.force_login(self.owner)
+        with patch('django.utils.timezone.localdate', return_value=today_jan6):
+            d1 = classify_student_dues(Invoice.objects.filter(institute=self.inst, student=self.student).prefetch_related('payments'))
+            self.assertEqual(d1['overdue_amount'], Decimal('5000.00'))
+            self.assertEqual(d1['due_today_amount'], Decimal('1500.00'))
+            self.assertEqual(d1['payable_now_amount'], Decimal('6500.00'))
+            self.assertEqual(d1['upcoming_amount'], Decimal('4000.00'))
+            self.assertEqual(d1['total_outstanding'], Decimal('10500.00'))
+            self.assertEqual(d1['earliest_overdue_due_date'], date(2026, 12, 5))
+            self.assertEqual(d1['next_installment_date'], date(2027, 3, 5))
+
+            d2 = classify_student_dues(Invoice.objects.filter(institute=self.inst, student=self.future_student).prefetch_related('payments'))
+            self.assertEqual(d2['overdue_amount'], Decimal('0.00'))
+            self.assertEqual(d2['due_today_amount'], Decimal('0.00'))
+            self.assertEqual(d2['payable_now_amount'], Decimal('0.00'))
+            self.assertEqual(d2['upcoming_amount'], Decimal('6000.00'))
+            self.assertEqual(d2['total_outstanding'], Decimal('6000.00'))
+            self.assertEqual(d2['next_installment_date'], date(2027, 2, 5))
+            self.assertEqual(d2['next_installment_amount'], Decimal('2500.00'))
+
+            # Future-only student has standard due reminder disabled & upcoming reminder enabled
+            sf_f = self.client.get(reverse('student_fees', kwargs={'slug': self.inst.slug, 'pk': self.future_student.pk}))
+            self.assertIsNone(sf_f.context['whatsapp_reminder_url'])
+            self.assertIsNotNone(sf_f.context['upcoming_whatsapp_url'])
+            self.assertContains(sf_f, 'No overdue due now')
+            upc_txt = self._wa_text(sf_f.context['upcoming_whatsapp_url'])
+            self.assertIn('2500.00', upc_txt)
+            self.assertIn('05 Feb 2027', upc_txt)
+
+            # Bulk due campaign excludes future-only student; upcoming campaign includes both
+            wa_due = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.inst.slug}), {
+                'action': 'campaign', 'mode': 'fee_due', 'fee_scope': 'all_due',
+                'message': 'Hi {name}, payable {amount} due {due_date}',
+            })
+            self.assertEqual([item['id'] for item in wa_due.context['campaign_queue']], [self.student.pk])
+            self.assertIn('6500.00', wa_due.context['campaign_queue'][0]['message'])
+
+            wa_upc = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.inst.slug}), {
+                'action': 'campaign', 'mode': 'fee_due', 'fee_scope': 'upcoming_only',
+                'message': 'Hi {name}, upcoming {amount} on {due_date}',
+            })
+            by_id = {item['id']: item['message'] for item in wa_upc.context['campaign_queue']}
+            self.assertEqual(set(by_id.keys()), {self.student.pk, self.future_student.pk})
+            self.assertIn('2500.00 on 05 Feb 2027', by_id[self.future_student.pk])
+            self.assertIn('4000.00 on 05 Mar 2027', by_id[self.student.pk])
+
+            # Future-only student can still pay in advance via collect_unified without being treated as overdue
+            col = self.client.post(reverse('student_fees', kwargs={'slug': self.inst.slug, 'pk': self.future_student.pk}), {
+                'action': 'collect_unified',
+                'amount': '2500.00',
+                'method': 'cash',
+                'reference': 'ADV-1',
+                'idempotency_key': str(uuid.uuid4()),
+            })
+            self.assertEqual(col.status_code, 302)
+            self.assertIn('/receipt/', col.url)
+            inv_f1.refresh_from_db(); inv_f2.refresh_from_db()
+            self.assertEqual(inv_f1.balance, Decimal('0'))
+            self.assertEqual(inv_f2.balance, Decimal('3500.00'))
+
+            # Single future invoice page must frame its WhatsApp link as upcoming due date, not overdue
+            inv_f2_page = self.client.get(reverse('invoice', kwargs={'slug': self.inst.slug, 'pk': inv_f2.pk}))
+            inv_f2_msg = self._wa_text(inv_f2_page.context['whatsapp_reminder_url'])
+            self.assertIn('upcoming fee installment', inv_f2_msg.lower())
+            self.assertIn('3500.00', inv_f2_msg)
+            self.assertIn('05 Mar 2027', inv_f2_msg)
+
+            # Student search in fees_collect displays distinct overdue, due today, and upcoming breakdown
+            search_res = self.client.get(reverse('fees_collect', kwargs={'slug': self.inst.slug}), {'student': 'Aarav'})
+            self.assertContains(search_res, 'Overdue ₹5000')
+            self.assertContains(search_res, 'Due today ₹1500')
+            self.assertContains(search_res, 'Upcoming ₹4000')
+
+    def test_payments_waivers_refunds_pending_confirmation_and_rejected(self):
+        from .dues import classify_student_dues
+
+        today_jan6 = date(2027, 1, 6)
+        inv_paid = Invoice.objects.create(institute=self.inst, student=self.student, description='Nov paid', amount=Decimal('2000.00'), due_date=date(2026, 11, 5))
+        record_payment(self.inst, self.owner, inv_paid.pk, Decimal('2000.00'), 'cash', '', uuid.uuid4())
+
+        inv_waived = Invoice.objects.create(institute=self.inst, student=self.student, description='Dec waived', amount=Decimal('2000.00'), due_date=date(2026, 12, 5), waived=True, waived_reason='Concession')
+
+        inv_part = Invoice.objects.create(institute=self.inst, student=self.student, description='Jan 5 partial', amount=Decimal('5000.00'), due_date=date(2027, 1, 5))
+        record_payment(self.inst, self.owner, inv_part.pk, Decimal('2000.00'), 'cash', '', uuid.uuid4())
+
+        inv_mixed = Invoice.objects.create(institute=self.inst, student=self.student, description='Jan 6 today mixed', amount=Decimal('3000.00'), due_date=date(2027, 1, 6))
+        p_refund = record_payment(self.inst, self.owner, inv_mixed.pk, Decimal('1000.00'), 'cash', '', uuid.uuid4())
+        from .services import refund_payment, reject_payment
+        refund_payment(self.inst, self.owner, p_refund.pk, 'Returned')
+        p_pending = record_payment(self.inst, self.owner, inv_mixed.pk, Decimal('800.00'), 'upi', 'UTR123', uuid.uuid4(), require_confirmation=True)
+        p_rej = record_payment(self.inst, self.owner, inv_mixed.pk, Decimal('500.00'), 'upi', 'UTR999', uuid.uuid4(), require_confirmation=True)
+        reject_payment(self.inst, self.owner, p_rej.pk)
+        self.assertEqual(p_pending.status, 'pending_confirmation')
+
+        inv_future = Invoice.objects.create(institute=self.inst, student=self.student, description='Mar future', amount=Decimal('4000.00'), due_date=date(2027, 3, 5))
+        Invoice.objects.create(institute=self.inst, student=self.student, description='Mar waived future', amount=Decimal('1000.00'), due_date=date(2027, 3, 5), waived=True)
+
+        with patch('django.utils.timezone.localdate', return_value=today_jan6):
+            dues = classify_student_dues(Invoice.objects.filter(institute=self.inst, student=self.student).prefetch_related('payments'))
+            # Confirmed paid = 2000 + 2000 = 4000 (refunded & rejected & pending_conf excluded)
+            self.assertEqual(dues['paid_total'], Decimal('4000.00'))
+            # Overdue = inv_part remaining (3000) ; paid & waived = 0
+            self.assertEqual(dues['overdue_amount'], Decimal('3000.00'))
+            # Due today = full inv_mixed (3000) because pending_conf (800) is NOT settled yet and refund reopened!
+            self.assertEqual(dues['due_today_amount'], Decimal('3000.00'))
+            self.assertEqual(dues['pending_confirmation_amount'], Decimal('800.00'))
+            # Available collectible due today = 3000 - 800 = 2200
+            self.assertEqual(dues['available_due_today'], Decimal('2200.00'))
+            self.assertEqual(dues['payable_now_amount'], Decimal('6000.00'))
+            self.assertEqual(dues['upcoming_amount'], Decimal('4000.00'))
+            self.assertEqual(dues['total_outstanding'], Decimal('10000.00'))
+            self.assertEqual(dues['next_installment_date'], inv_future.due_date)
+            self.assertEqual(dues['next_installment_amount'], Decimal('4000.00'))
+
+    def test_multiple_batches_no_double_counting_month_year_boundary_and_tenant_isolation(self):
+        from .dues import classify_student_dues
+
+        # Enroll same student in Physics batch too + include duplicate invoice list to prove deduplication
+        Enrollment.objects.create(institute=self.inst, batch=self.batch_phys, student=self.student)
+        b1_jan = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Math Jan', amount=Decimal('3000.00'), due_date=date(2027, 1, 5))
+        b2_jan = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_phys, description='Phys Jan', amount=Decimal('2000.00'), due_date=date(2027, 1, 5))
+        b1_mar = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Math Mar', amount=Decimal('1500.00'), due_date=date(2027, 3, 5))
+        b2_mar = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_phys, description='Phys Mar', amount=Decimal('2500.00'), due_date=date(2027, 3, 5))
+
+        # Foreign tenant invoice must remain strictly isolated
+        Invoice.objects.create(institute=self.foreign, student=self.foreign_student, description='Foreign Overdue', amount=Decimal('9999.00'), due_date=date(2026, 12, 1))
+
+        # Year boundary check: on 2026-12-31, Dec 31 is due today and Jan 5 2027 is upcoming; on 2027-01-01, Dec 31 becomes overdue
+        dec31_inv = Invoice.objects.create(institute=self.inst, student=self.student, description='Year End', amount=Decimal('1000.00'), due_date=date(2026, 12, 31))
+
+        with patch('django.utils.timezone.localdate', return_value=date(2026, 12, 31)):
+            d_dec31 = classify_student_dues([b1_jan, b1_jan, b2_jan, b1_mar, b2_mar, dec31_inv])
+            self.assertEqual(d_dec31['overdue_amount'], Decimal('0.00'))
+            self.assertEqual(d_dec31['due_today_amount'], Decimal('1000.00'))
+            self.assertEqual(d_dec31['payable_now_amount'], Decimal('1000.00'))
+            self.assertEqual(d_dec31['upcoming_amount'], Decimal('9000.00'))
+            self.assertEqual(d_dec31['next_installment_date'], date(2027, 1, 5))
+            # Earliest future date sums both batches on 2027-01-05 without double-counting duplicate b1_jan
+            self.assertEqual(d_dec31['next_installment_amount'], Decimal('5000.00'))
+
+        self.client.force_login(self.owner)
+        with patch('django.utils.timezone.localdate', return_value=date(2027, 1, 6)):
+            due_res = self.client.get(reverse('fees_due', kwargs={'slug': self.inst.slug}))
+            self.assertEqual(len(due_res.context['student_due_queue']), 1)
+            entry = due_res.context['student_due_queue'][0]
+            self.assertEqual(entry['overdue_amount'], Decimal('6000.00'))  # 1000 + 3000 + 2000
+            self.assertEqual(entry['upcoming_amount'], Decimal('4000.00'))  # 1500 + 2500
+            self.assertEqual(entry['next_installment_date'], date(2027, 3, 5))
+            self.assertEqual(entry['next_installment_amount'], Decimal('4000.00'))
+            self.assertNotContains(due_res, 'Foreign Kid')
+            self.assertNotContains(due_res, '9,999')
+
+            wa_res = self.client.post(reverse('whatsapp_center', kwargs={'slug': self.inst.slug}), {
+                'action': 'campaign', 'mode': 'fee_due', 'fee_scope': 'all_due',
+                'message': 'Pay {amount} by {due_date} or upcoming {next_installment_amount} on {next_installment_date}',
+            })
+            self.assertEqual(len(wa_res.context['campaign_queue']), 1)
+            msg = wa_res.context['campaign_queue'][0]['message']
+            self.assertIn('Pay 6000.00 by 31 Dec 2026 or upcoming 4000.00 on 05 Mar 2027', msg)
+            self.assertNotIn('Foreign Kid', msg)
+
+
+class P0P1BusinessLogicRegressionTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user('p0_owner', 'p0@example.com', 'P0Pass!2026')
+        self.inst = Institute.objects.create(name='Apex Academy', slug='apex-academy', person_code_prefix='AP')
+        Subscription.objects.create(institute=self.inst, plan='growth', status='active', valid_until=date(2028, 1, 1))
+        Membership.objects.create(institute=self.inst, user=self.owner, role='owner')
+
+        self.teacher = Person.objects.create(institute=self.inst, name='Shared Sir', code='AP001', kind='teacher', phone='+919811111111')
+        self.batch_math = Batch.objects.create(
+            institute=self.inst, name='Mathematics', course='PCM',
+            fee_cycle='monthly', default_fee=Decimal('2000.00'), due_day=5, teacher=self.teacher,
+        )
+        self.batch_science = Batch.objects.create(
+            institute=self.inst, name='Science', course='PCB',
+            fee_cycle='monthly', default_fee=Decimal('3000.00'), due_day=5, teacher=self.teacher,
+        )
+        self.student = Person.objects.create(
+            institute=self.inst, name='Kabir Das', code='AP002', kind='student',
+            guardian='Ramesh Das', phone='+919822222222', joined_on=date(2026, 12, 1),
+        )
+        Enrollment.objects.create(institute=self.inst, batch=self.batch_math, student=self.student, enrolled_on=date(2026, 12, 1))
+
+    def test_p0_1_idempotent_multi_invoice_collection_retry_does_not_double_collect(self):
+        from .models import PaymentCollection
+        from .services import collect_student_payment, collect_selected_invoices
+
+        jan = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Jan', amount=Decimal('1000.00'), due_date=date(2027, 1, 5))
+        feb = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Feb', amount=Decimal('1000.00'), due_date=date(2027, 2, 5))
+
+        key1 = uuid.uuid4()
+        first = collect_student_payment(self.inst, self.owner, self.student.pk, Decimal('1000.00'), 'cash', '', key1)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0].invoice_id, jan.pk)
+
+        # Retry exact same submission after dropped mobile response: must return Jan receipt and NEVER touch Feb!
+        retry = collect_student_payment(self.inst, self.owner, self.student.pk, Decimal('1000.00'), 'cash', '', key1)
+        self.assertEqual([p.pk for p in retry], [first[0].pk])
+        jan.refresh_from_db(); feb.refresh_from_db()
+        self.assertEqual(jan.balance, Decimal('0'))
+        self.assertEqual(feb.balance, Decimal('1000.00'))
+        self.assertEqual(PaymentCollection.objects.count(), 1)
+        self.assertEqual(Payment.objects.count(), 1)
+
+        # Different amount with the same key must fail
+        with self.assertRaises(ValidationError):
+            collect_student_payment(self.inst, self.owner, self.student.pk, Decimal('500.00'), 'cash', '', key1)
+
+        # collect_selected_invoices retry also returns exact original receipt cleanly
+        mar = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Mar', amount=Decimal('1000.00'), due_date=date(2027, 3, 5))
+        key2 = uuid.uuid4()
+        sel1 = collect_selected_invoices(self.inst, self.owner, self.student.pk, [feb.pk, mar.pk], 'cash', '', key2)
+        sel2 = collect_selected_invoices(self.inst, self.owner, self.student.pk, [feb.pk, mar.pk], 'cash', '', key2)
+        self.assertEqual([p.pk for p in sel1], [p.pk for p in sel2])
+        self.assertEqual(PaymentCollection.objects.count(), 2)
+        self.assertEqual(Payment.objects.count(), 3)
+
+    def test_p0_2_editing_selected_months_reconciles_untouched_future_bill_and_preserves_paid(self):
+        sched = BillingSchedule.objects.create(
+            institute=self.inst,
+            student=self.student,
+            batch=self.batch_math,
+            schedule_mode='selected_months',
+            selected_months_plan=[
+                {'month': '2027-01-01', 'amount': '5000.00', 'due_day': 5, 'label': ''},
+                {'month': '2027-03-01', 'amount': '5000.00', 'due_day': 5, 'label': ''},
+            ],
+            amount=Decimal('10000.00'),
+            interval_months=1,
+            starts_on=date(2027, 1, 1),
+            due_day=5,
+            active=True,
+        )
+        self.assertEqual(generate_due_invoices(self.inst, self.owner, sched.pk), 2)
+        self.client.force_login(self.owner)
+        plan_url = reverse('student_fee_plan', kwargs={'slug': self.inst.slug, 'pk': self.student.pk})
+
+        # Preview replacing March with April
+        new_json = json.dumps([
+            {'month': '2027-01', 'amount': '5000.00', 'due_day': 5, 'label': ''},
+            {'month': '2027-04', 'amount': '5000.00', 'due_day': 5, 'label': ''},
+        ])
+        prev_res = self.client.post(plan_url, {
+            'action': 'preview_schedule',
+            'schedule_id': str(sched.pk),
+            'schedule_mode': 'selected_months',
+            'selected_months_json': new_json,
+            'amount': '10000.00',
+            'starts_on': '2027-01-01',
+            'due_day': '5',
+            'active': 'on',
+        })
+        self.assertContains(prev_res, 'Preview of fee plan changes')
+        self.assertEqual(len(prev_res.context['plan_preview']['removed_reconcilable']), 1)
+
+        # Save change -> reconciles March untouched bill, creates April bill; total payable stays ₹10,000 (not ₹15,000!)
+        save_res = self.client.post(plan_url, {
+            'action': 'save_schedule',
+            'schedule_id': str(sched.pk),
+            'schedule_mode': 'selected_months',
+            'selected_months_json': new_json,
+            'reconcile_removed': '1',
+            'amount': '10000.00',
+            'starts_on': '2027-01-01',
+            'due_day': '5',
+            'active': 'on',
+        })
+        self.assertRedirects(save_res, reverse('student_fees', kwargs={'slug': self.inst.slug, 'pk': self.student.pk}))
+        mar_inv = Invoice.objects.get(billing_schedule=sched, period_start=date(2027, 3, 1))
+        apr_inv = Invoice.objects.get(billing_schedule=sched, period_start=date(2027, 4, 1))
+        self.assertTrue(mar_inv.waived)
+        self.assertEqual(mar_inv.balance, Decimal('0'))
+        self.assertFalse(apr_inv.waived)
+        self.assertEqual(apr_inv.balance, Decimal('5000.00'))
+        total_due = sum((i.balance for i in Invoice.objects.filter(student=self.student).prefetch_related('payments')), Decimal('0'))
+        self.assertEqual(total_due, Decimal('10000.00'))
+
+        # Pay Jan ₹5,000 then attempt to drop Jan -> Jan paid history must remain preserved
+        jan_inv = Invoice.objects.get(billing_schedule=sched, period_start=date(2027, 1, 1))
+        record_payment(self.inst, self.owner, jan_inv.pk, Decimal('5000.00'), 'cash', '', uuid.uuid4())
+        may_json = json.dumps([
+            {'month': '2027-04', 'amount': '5000.00', 'due_day': 5, 'label': ''},
+            {'month': '2027-05', 'amount': '5000.00', 'due_day': 5, 'label': ''},
+        ])
+        self.client.post(plan_url, {
+            'action': 'save_schedule',
+            'schedule_id': str(sched.pk),
+            'schedule_mode': 'selected_months',
+            'selected_months_json': may_json,
+            'reconcile_removed': '1',
+            'amount': '10000.00',
+            'starts_on': '2027-04-01',
+            'due_day': '5',
+            'active': 'on',
+        })
+        jan_inv.refresh_from_db()
+        self.assertFalse(jan_inv.waived)
+        self.assertEqual(jan_inv.paid, Decimal('5000.00'))
+
+    def test_p0_3_student_batch_transfer_closes_old_schedule_and_starts_new_batch_billing(self):
+        from .services import generate_all_due_invoices
+        math_sched = BillingSchedule.objects.create(
+            institute=self.inst, student=self.student, batch=self.batch_math,
+            schedule_mode='recurring', amount=Decimal('2000.00'), interval_months=1,
+            starts_on=date(2027, 1, 1), due_day=5, active=True,
+        )
+        with patch('django.utils.timezone.localdate', return_value=date(2027, 1, 10)):
+            self.assertEqual(generate_due_invoices(self.inst, self.owner, math_sched.pk), 1)
+            self.client.force_login(self.owner)
+            tr_res = self.client.post(
+                reverse('batch_detail', kwargs={'slug': self.inst.slug, 'batch_slug': self.batch_math.slug}),
+                {
+                    'action': 'transfer_people',
+                    'target_batch_id': str(self.batch_science.pk),
+                    'transfer_ids': [str(self.student.pk)],
+                    'effective_date': '2027-01-15',
+                    'billing_action': 'switch',
+                },
+            )
+            self.assertRedirects(tr_res, reverse('batch_detail', kwargs={'slug': self.inst.slug, 'batch_slug': self.batch_science.slug}))
+
+        math_sched.refresh_from_db()
+        self.assertFalse(math_sched.active)
+        self.assertEqual(math_sched.ends_on, date(2027, 1, 15))
+        sci_sched = BillingSchedule.objects.get(institute=self.inst, student=self.student, batch=self.batch_science)
+        self.assertTrue(sci_sched.active)
+        self.assertEqual(sci_sched.amount, Decimal('3000.00'))
+        # Because Jan was already billed on Maths, Science schedule starts Feb 2027 (no duplicate Jan charge!)
+        self.assertEqual(sci_sched.starts_on, date(2027, 2, 1))
+        # Old Jan Maths ₹2,000 invoice remains payable
+        jan_math = Invoice.objects.get(student=self.student, batch=self.batch_math, period_start=date(2027, 1, 1))
+        self.assertEqual(jan_math.balance, Decimal('2000.00'))
+
+        # On Feb 10, generating all due bills generates ONLY Science Feb ₹3,000, NOT Maths Feb ₹2,000
+        with patch('django.utils.timezone.localdate', return_value=date(2027, 2, 10)):
+            created_cnt, _ = generate_all_due_invoices(self.inst, self.owner)
+        self.assertEqual(created_cnt, 1)
+        self.assertFalse(Invoice.objects.filter(student=self.student, batch=self.batch_math, period_start=date(2027, 2, 1)).exists())
+        self.assertTrue(Invoice.objects.filter(student=self.student, batch=self.batch_science, period_start=date(2027, 2, 1), amount=Decimal('3000.00')).exists())
+
+    def test_p0_4_split_payment_upfront_validation_and_online_failure_recovery(self):
+        from .models import OnlinePaymentAttempt
+        from .online_gateway import encrypt_secret
+        from .services import collect_split_payment
+
+        inv = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Term Fee', amount=Decimal('5000.00'), due_date=date(2027, 1, 5))
+
+        # 1. Pre-validation failure (no gateway configured): zero partial cash committed!
+        with self.assertRaises(ValidationError):
+            collect_split_payment(self.inst, self.owner, inv.pk, Decimal('2000.00'), Decimal('3000.00'), 'cash', '', uuid.uuid4())
+        self.assertEqual(Payment.objects.count(), 0)
+
+        # 2. Configure Razorpay test gateway, simulate external API failure after cash commits:
+        with patch.dict(os.environ, {'GATEWAY_ENCRYPTION_KEY': Fernet.generate_key().decode()}), override_settings(SANDBOX_ENABLED=True):
+            PaymentGatewayConnection.objects.create(
+                institute=self.inst, provider='razorpay', key_id='rzp_test_1',
+                encrypted_key_secret=encrypt_secret('sec_1'),
+                encrypted_webhook_secret=encrypt_secret('wh_1'),
+                enabled=True, is_default=True, test_mode=True,
+            )
+            self.client.force_login(self.owner)
+            with patch('core.services.create_payment_link', side_effect=ValidationError('Gateway timeout')):
+                res = self.client.post(
+                    reverse('invoice', kwargs={'slug': self.inst.slug, 'pk': inv.pk}),
+                    {
+                        'amount': '2000.00',
+                        'online_amount': '3000.00',
+                        'method': 'cash',
+                        'reference': '',
+                        'idempotency_key': str(uuid.uuid4()),
+                    },
+                    follow=True,
+                )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Offline portion ₹2000.00')
+        self.assertContains(res, 'Online portion ₹3000.00 could not start')
+        inv.refresh_from_db()
+        self.assertEqual(inv.paid, Decimal('2000.00'))
+        self.assertEqual(inv.balance, Decimal('3000.00'))
+        attempt = OnlinePaymentAttempt.objects.get(invoice=inv)
+        self.assertEqual(attempt.status, 'reconcile')
+        self.assertEqual(attempt.amount, Decimal('3000.00'))
+
+    def test_p0_5_closed_batch_stops_future_recurring_generation_and_keeps_valid_dues(self):
+        from .services import discontinue_batch, generate_all_due_invoices
+
+        sched = BillingSchedule.objects.create(
+            institute=self.inst, student=self.student, batch=self.batch_math,
+            schedule_mode='recurring', amount=Decimal('2500.00'), interval_months=1,
+            starts_on=date(2026, 6, 1), due_day=5, active=True,
+        )
+        with patch('django.utils.timezone.localdate', return_value=date(2026, 6, 10)):
+            self.assertEqual(generate_due_invoices(self.inst, self.owner, sched.pk), 1)
+            discontinue_batch(self.inst, self.owner, self.batch_math.pk, closed_on=date(2026, 6, 30))
+
+        self.batch_math.refresh_from_db()
+        sched.refresh_from_db()
+        self.assertFalse(self.batch_math.active)
+        self.assertEqual(self.batch_math.closed_on, date(2026, 6, 30))
+        self.assertFalse(sched.active)
+        self.assertEqual(sched.ends_on, date(2026, 6, 30))
+
+        # Student stays active; July billing run creates 0 July bills, while June ₹2,500 due remains intact
+        with patch('django.utils.timezone.localdate', return_value=date(2026, 7, 10)):
+            created_cnt, _ = generate_all_due_invoices(self.inst, self.owner)
+        self.assertEqual(created_cnt, 0)
+        self.assertFalse(Invoice.objects.filter(student=self.student, period_start=date(2026, 7, 1)).exists())
+        jun_inv = Invoice.objects.get(student=self.student, period_start=date(2026, 6, 1))
+        self.assertEqual(jun_inv.balance, Decimal('2500.00'))
+
+    def test_p1_6_and_p1_7_no_batch_double_counting_and_partial_waiver_accuracy(self):
+        from .dues import summarize_invoices
+        from .services import waive_invoice
+
+        # Student enrolled in BOTH Maths & Science
+        Enrollment.objects.create(institute=self.inst, batch=self.batch_science, student=self.student, enrolled_on=date(2026, 12, 1))
+        # One unattributed invoice (₹2,000), one Maths invoice (₹5,000 with ₹2,000 paid + ₹3,000 waived), one Science invoice (₹1,500)
+        Invoice.objects.create(institute=self.inst, student=self.student, batch=None, description='Uniform & Kit', amount=Decimal('2000.00'), due_date=timezone.localdate())
+        inv_math = Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_math, description='Maths Dec', amount=Decimal('5000.00'), due_date=timezone.localdate())
+        record_payment(self.inst, self.owner, inv_math.pk, Decimal('2000.00'), 'cash', '', uuid.uuid4())
+        waive_invoice(self.inst, self.owner, inv_math.pk, 'Scholarship discount')
+        Invoice.objects.create(institute=self.inst, student=self.student, batch=self.batch_science, description='Science Dec', amount=Decimal('1500.00'), due_date=timezone.localdate())
+
+        # Partial waiver math
+        inv_math.refresh_from_db()
+        s_math = summarize_invoices([inv_math])
+        self.assertEqual(s_math['gross_billed'], Decimal('5000.00'))
+        self.assertEqual(s_math['waived_amount'], Decimal('3000.00'))
+        self.assertEqual(s_math['net_collectible'], Decimal('2000.00'))
+        self.assertEqual(s_math['collected'], Decimal('2000.00'))
+        self.assertEqual(s_math['pending'], Decimal('0.00'))
+        self.assertEqual(s_math['collection_pct'], 100)
+
+        self.client.force_login(self.owner)
+        fees_b = self.client.get(reverse('fees_batches', kwargs={'slug': self.inst.slug}))
+        by_b = {e['batch'].pk: e for e in fees_b.context['batch_overview']}
+        # Neither batch includes the unattributed ₹2,000!
+        self.assertEqual(by_b[self.batch_math.pk]['billed'], Decimal('5000.00'))
+        self.assertEqual(by_b[self.batch_math.pk]['waived'], Decimal('3000.00'))
+        self.assertEqual(by_b[self.batch_math.pk]['net_billed'], Decimal('2000.00'))
+        self.assertEqual(by_b[self.batch_math.pk]['collection_pct'], 100)
+        self.assertEqual(by_b[self.batch_science.pk]['billed'], Decimal('1500.00'))
+        self.assertEqual(fees_b.context['unassigned_summary']['gross_billed'], Decimal('2000.00'))
+
+        # Monthly reports also keeps unattributed fees separate and computes rate on net collectible (2000 + 2000 + 1500 = 5500 -> 2000/5500 = 36%)
+        today = timezone.localdate()
+        rep = self.client.get(reverse('reports', kwargs={'slug': self.inst.slug}), {'year': today.year, 'month': today.month})
+        self.assertEqual(rep.context['billed'], Decimal('8500.00'))
+        self.assertEqual(rep.context['waived_total'], Decimal('3000.00'))
+        self.assertEqual(rep.context['net_billed'], Decimal('5500.00'))
+        self.assertEqual(rep.context['collected'], Decimal('2000.00'))
+        self.assertEqual(rep.context['collection_pct'], 36)
+        self.assertEqual(rep.context['unallocated_summary']['gross_billed'], Decimal('2000.00'))
+
+    def test_p1_8_and_p1_10_batch_wise_attendance_and_historical_leavers(self):
+        from .services import discontinue_person
+
+        Enrollment.objects.create(institute=self.inst, batch=self.batch_science, student=self.student, enrolled_on=date(2026, 12, 1))
+        dec10 = date(2026, 12, 10)
+        self.client.force_login(self.owner)
+
+        # Mark Maths = Present AND Science = Absent on the SAME day (2026-12-10)
+        with patch('django.utils.timezone.localdate', return_value=date(2026, 12, 10)):
+            r1 = self.client.post(reverse('attendance', kwargs={'slug': self.inst.slug}), {
+                'date': '2026-12-10', 'kind': 'student', 'batch': str(self.batch_math.pk),
+                f'status_{self.student.pk}': 'present',
+            })
+            self.assertEqual(r1.status_code, 200)
+            r2 = self.client.post(reverse('attendance', kwargs={'slug': self.inst.slug}), {
+                'date': '2026-12-10', 'kind': 'student', 'batch': str(self.batch_science.pk),
+                f'status_{self.student.pk}': 'absent',
+            })
+            self.assertEqual(r2.status_code, 200)
+
+        self.assertEqual(Attendance.objects.get(person=self.student, batch=self.batch_math, date=dec10).status, 'present')
+        self.assertEqual(Attendance.objects.get(person=self.student, batch=self.batch_science, date=dec10).status, 'absent')
+
+        # Discontinue the student in Jan 2027
+        with patch('django.utils.timezone.now', return_value=timezone.make_aware(datetime(2027, 1, 5, 10, 0), timezone.get_current_timezone())):
+            discontinue_person(self.inst, self.owner, self.student.pk, reason='Completed term')
+
+        # Viewing December 2026 history STILL shows the discontinued student & both batch counts accurately
+        hist = self.client.get(reverse('attendance_history', kwargs={'slug': self.inst.slug}), {
+            'day': '2026-12-15', 'period': 'month', 'kind': 'student', 'show': '1',
+        })
+        self.assertEqual(hist.status_code, 200)
+        self.assertContains(hist, self.student.name)
+        self.assertContains(hist, 'Discontinued')
+        by_b = {row['batch'].pk: row['counts'] for row in hist.context['batches']}
+        self.assertEqual(by_b[self.batch_math.pk]['present'], 1)
+        self.assertEqual(by_b[self.batch_science.pk]['absent'], 1)
+
+        # Overview analytics for Dec 2026 also preserves the historical attendance marks
+        dash = self.client.get(reverse('dashboard', kwargs={'slug': self.inst.slug}), {
+            'range': 'custom', 'start': '2026-12-01', 'end': '2026-12-31',
+        })
+        self.assertEqual(dash.context['marked'], 2)
+        self.assertEqual(dash.context['present'], 1)
+        self.assertEqual(dash.context['absent_count'], 1)
+
+    def test_p1_9_recurring_timetable_enforces_shared_conflict_validator(self):
+        from datetime import time
+        from .services import generate_weekly_sessions
+
+        start_d = date(2027, 2, 1)  # Monday
+        created, skipped = generate_weekly_sessions(
+            self.inst, self.owner,
+            batch=self.batch_math, room='Room 101', weekdays=[0, 2],
+            start_time=time(10, 0), end_time=time(11, 0), start_date=start_d, weeks=2,
+        )
+        self.assertEqual((created, skipped), (4, 0))
+
+        # Batch Science shares the same teacher and overlaps Mon 10:30-11:30 -> must fail atomically!
+        with self.assertRaises(ValidationError):
+            generate_weekly_sessions(
+                self.inst, self.owner,
+                batch=self.batch_science, room='Room 202', weekdays=[0],
+                start_time=time(10, 30), end_time=time(11, 30), start_date=start_d, weeks=2,
+            )
+        self.assertEqual(ClassSession.objects.filter(batch=self.batch_science).count(), 0)
+
+        # Even with a different teacher, same room overlap must fail atomically!
+        other_teacher = Person.objects.create(institute=self.inst, name='Lab Teacher', code='AP009', kind='teacher')
+        self.batch_science.teacher = other_teacher
+        self.batch_science.save(update_fields=['teacher'])
+        with self.assertRaises(ValidationError):
+            generate_weekly_sessions(
+                self.inst, self.owner,
+                batch=self.batch_science, room='Room 101', weekdays=[0],
+                start_time=time(10, 30), end_time=time(11, 30), start_date=start_d, weeks=2,
+            )
+        self.assertEqual(ClassSession.objects.filter(batch=self.batch_science).count(), 0)

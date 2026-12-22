@@ -144,6 +144,17 @@
           {% for ob in other_batches %}<option value="{{ ob.pk }}">{{ ob.name }} ({{ ob.course }})</option>{% endfor %}
         </select>
       </div>
+      <div class="field">
+        <label for="transfer-effective-date">Effective date</label>
+        <input id="transfer-effective-date" type="date" name="effective_date" value="{% now 'Y-m-d' %}">
+      </div>
+      <div class="field">
+        <label for="transfer-billing-action">Fee plan handling</label>
+        <select id="transfer-billing-action" name="billing_action">
+          <option value="switch">Close old batch plan &amp; apply new batch fee (keep earlier dues)</option>
+          <option value="manual">Transfer enrollment only (manage fees manually)</option>
+        </select>
+      </div>
       <button class="button secondary">Move selected</button>
     </form>
     {% endif %}
@@ -256,17 +267,26 @@
             <span class="fee-chip neutral">{{ entry.person.code }}</span>
             <span class="fee-chip tone-paid">{{ entry.account.periods_paid }} paid</span>
             {% for m in entry.account.months_preview %}<span class="fee-chip tone-period">{{ m }} due</span>{% endfor %}
-            {% if entry.account.periods_pending %}
-              <span class="fee-chip {% if entry.account.overdue_count %}danger{% else %}warning{% endif %}">{{ entry.account.periods_pending }} pending</span>
+            {% if entry.account.overdue_amount > 0 %}
+              <span class="fee-chip danger">Overdue ₹{{ entry.account.overdue_amount|floatformat:0 }}</span>
+            {% elif entry.account.due_today_amount > 0 %}
+              <span class="fee-chip warning">Due today ₹{{ entry.account.due_today_amount|floatformat:0 }}</span>
+            {% elif entry.account.upcoming_amount > 0 %}
+              <span class="fee-chip info">Upcoming ₹{{ entry.account.upcoming_display }}{% if entry.account.next_installment_date %} · {{ entry.account.next_installment_date|date:'d M' }}{% endif %}</span>
             {% endif %}
           </div>
         </div>
       </div>
       <div class="actions">
-        {% if entry.account.pending > 0 %}
-          <span class="fee-chip {% if entry.account.overdue_count %}danger{% else %}warning{% endif %}">₹{{ entry.account.pending_display }} due</span>
+        {% if entry.account.payable_now_amount > 0 %}
+          <span class="fee-chip {% if entry.account.overdue_count %}danger{% else %}warning{% endif %}">₹{{ entry.account.payable_now_display }} due now</span>
           {% if entry.account.next_unpaid_id %}
             <a class="button" href="{% url 'invoice' tenant.slug entry.account.next_unpaid_id %}">Collect</a>
+          {% endif %}
+        {% elif entry.account.upcoming_amount > 0 %}
+          <span class="fee-chip info">₹{{ entry.account.upcoming_display }} upcoming</span>
+          {% if entry.account.next_unpaid_id %}
+            <a class="button secondary" href="{% url 'invoice' tenant.slug entry.account.next_unpaid_id %}">Collect advance</a>
           {% endif %}
         {% else %}
           <span class="fee-chip success">Paid</span>
@@ -307,6 +327,11 @@
       <h3>Mark batch Discontinued</h3>
       <p class="muted">Stops new attendance and hides this batch from active lists while keeping batch fee and roster history viewable.</p>
       <div class="lifecycle-checks">
+        <div class="field" style="margin-bottom:8px;">
+          <label for="batch-closed-on">Effective billing end date</label>
+          <input id="batch-closed-on" type="date" name="closed_on" value="{% now 'Y-m-d' %}">
+        </div>
+        <label class="multi-collect-hold"><input type="checkbox" name="stop_future_billing" value="1" checked> Stop future recurring charges from this date (keep valid dues)</label>
         {% if future_sessions_count %}
         <label class="multi-collect-hold"><input type="checkbox" name="remove_future_sessions" value="1" checked> Clear {{ future_sessions_count }} upcoming scheduled session(s)</label>
         {% endif %}

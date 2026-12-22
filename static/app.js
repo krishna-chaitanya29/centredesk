@@ -484,7 +484,8 @@ if (waBuilder) {
   const msgInput = form?.querySelector('textarea[name="message"]');
   const previewEl = document.getElementById('wa-live-preview');
   const defaultAnnounce = `Hi {name}, update from ${instituteName}: `;
-  const defaultFee = `Hi {name} ({code}), gentle reminder from ${instituteName}: your pending fee balance is INR {amount} (due {due_date}). View & pay here: {portal_url}`;
+  const defaultFee = `Hi {name} ({code}), gentle reminder from ${instituteName}: fee payable now is INR {amount} (due {due_date}). View & pay here: {portal_url}`;
+  const defaultUpcoming = `Hi {name} ({code}), upcoming fee installment notice from ${instituteName}: INR {next_installment_amount} is due on {next_installment_date}. View & pay here: {portal_url}`;
 
   const updatePreview = () => {
     if (!previewEl || !msgInput) return;
@@ -493,10 +494,31 @@ if (waBuilder) {
       .replace(/\{name\}/g, 'Aarav Sharma')
       .replace(/\{code\}/g, 'CD001')
       .replace(/\{institute\}/g, instituteName)
-      .replace(/\{amount\}/g, '2,500.00')
-      .replace(/\{due_date\}/g, '15 Dec 2026')
+      .replace(/\{amount\}/g, '5000.00')
+      .replace(/\{due_date\}/g, '05 Jan 2027')
+      .replace(/\{payable_now\}/g, '5000.00')
+      .replace(/\{overdue_amount\}/g, '5000.00')
+      .replace(/\{due_today_amount\}/g, '0.00')
+      .replace(/\{upcoming_amount\}/g, '5000.00')
+      .replace(/\{total_outstanding\}/g, '10000.00')
+      .replace(/\{next_installment_amount\}/g, '5000.00')
+      .replace(/\{next_installment_date\}/g, '05 Mar 2027')
       .replace(/\{portal_url\}/g, 'https://centerdeskapp.duckdns.org/pay/...');
     previewEl.textContent = sample;
+  };
+
+  const syncFeeDefaultMessage = () => {
+    if (!msgInput) return;
+    const mode = form?.querySelector('input[name="mode"]:checked')?.value || 'all';
+    const scope = form?.querySelector('select[name="fee_scope"]')?.value || 'all_due';
+    const val = msgInput.value.trim();
+    const isBuiltIn = !val || val === defaultAnnounce.trim() || val === defaultFee.trim() || val === defaultUpcoming.trim();
+    if (!isBuiltIn) return;
+    if (mode === 'fee_due') {
+      msgInput.value = scope === 'upcoming_only' ? defaultUpcoming : defaultFee;
+    } else {
+      msgInput.value = defaultAnnounce;
+    }
   };
 
   const syncSections = () => {
@@ -515,16 +537,13 @@ if (waBuilder) {
   form?.querySelectorAll('input[name="mode"]').forEach(radio => {
     radio.addEventListener('change', () => {
       syncSections();
-      if (msgInput) {
-        const val = msgInput.value.trim();
-        if (radio.value === 'fee_due' && (!val || val === defaultAnnounce.trim())) {
-          msgInput.value = defaultFee;
-        } else if (radio.value !== 'fee_due' && (!val || val === defaultFee.trim())) {
-          msgInput.value = defaultAnnounce;
-        }
-        updatePreview();
-      }
+      syncFeeDefaultMessage();
+      updatePreview();
     });
+  });
+  form?.querySelector('select[name="fee_scope"]')?.addEventListener('change', () => {
+    syncFeeDefaultMessage();
+    updatePreview();
   });
   msgInput?.addEventListener('input', updatePreview);
   waBuilder.querySelectorAll('.wa-token-btn').forEach(btn => {
@@ -759,8 +778,10 @@ if (qcModal) {
       if (qcInvoiceId) qcInvoiceId.value = '';
       if (qcIdemKey) qcIdemKey.value = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
       if (qcSubtitle) qcSubtitle.textContent = `${stuBtn.dataset.studentName || ''} · ${stuBtn.dataset.monthsSummary || 'Auto-applied oldest dues first'}`;
-      qcModal.dataset.fullBalance = stuBtn.dataset.balance || '';
-      if (qcAmount) qcAmount.max = stuBtn.dataset.balance || '';
+      const maxBal = stuBtn.dataset.balance || '';
+      const payableNowVal = parseFloat(stuBtn.dataset.payableNow || '0');
+      qcModal.dataset.fullBalance = payableNowVal > 0 ? stuBtn.dataset.payableNow : maxBal;
+      if (qcAmount) qcAmount.max = maxBal;
       setQcMode('full-cash', false);
       if (qcFullLink) qcFullLink.href = stuBtn.dataset.fullUrl || '#';
       if (typeof qcModal.showModal === 'function') qcModal.showModal();
@@ -812,6 +833,13 @@ if (unifiedForm) {
     }
   };
   uChecks.forEach(c => c.addEventListener('change', syncSelectedAmount));
+  unifiedForm.querySelectorAll('[data-fill-unified-amount]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      uChecks.forEach(c => { c.checked = false; });
+      if (uAmount) uAmount.value = btn.dataset.fillUnifiedAmount || fullTotal;
+      if (uHint) uHint.textContent = 'Automatically applied to oldest unpaid bills first.';
+    });
+  });
 }
 
 const wfModal = document.getElementById('waive-fee-modal');

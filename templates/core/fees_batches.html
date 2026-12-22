@@ -20,13 +20,26 @@
       </div>
       <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:{{ entry.collection_pct }}%"></div></div>
       <div class="batch-strip-meta">
-        <span>Collected <strong>₹{{ entry.collected|floatformat:0 }}</strong> / ₹{{ entry.billed|floatformat:0 }}</span>
+        <span>Collected <strong>₹{{ entry.collected|floatformat:0 }}</strong> / Net ₹{{ entry.net_billed|floatformat:0 }}{% if entry.waived > 0 %} (Gross ₹{{ entry.billed|floatformat:0 }} · Waived ₹{{ entry.waived|floatformat:0 }}){% endif %}</span>
         <span>{{ entry.enrolled_count }} students · Pending <strong>₹{{ entry.pending|floatformat:0 }}</strong></span>
       </div>
     </a>
     {% empty %}
     <div class="empty"><h3>No batches yet</h3><p>Create a batch and enroll students to track batch-wise fee collection.</p>{% if 'records' in permissions %}<a class="button secondary" href="{% url 'add' tenant.slug 'batch' %}">Create first batch</a>{% endif %}</div>
     {% endfor %}
+    {% if unassigned_summary and unassigned_summary.count %}
+    <a class="batch-strip-card" href="{% url 'fees_ledger' tenant.slug %}?batch=unassigned">
+      <div class="batch-strip-top">
+        <strong>General / Unassigned fees <span class="fee-chip neutral" style="margin-left:4px;">{{ unassigned_summary.count }} bill{{ unassigned_summary.count|pluralize }}</span></strong>
+        <span class="badge {% if unassigned_summary.pending > 0 %}warning{% elif unassigned_summary.net_collectible > 0 %}success{% else %}neutral{% endif %}">{{ unassigned_summary.collection_pct }}%</span>
+      </div>
+      <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:{{ unassigned_summary.collection_pct }}%"></div></div>
+      <div class="batch-strip-meta">
+        <span>Collected <strong>₹{{ unassigned_summary.collected|floatformat:0 }}</strong> / Net ₹{{ unassigned_summary.net_collectible|floatformat:0 }}</span>
+        <span>Pending <strong>₹{{ unassigned_summary.pending|floatformat:0 }}</strong></span>
+      </div>
+    </a>
+    {% endif %}
   </div>
 </section>
 {% endblock %}

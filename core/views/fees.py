@@ -32,10 +32,11 @@ from ..models import Institute, Membership, Subscription, Person, Batch, Enrollm
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
-from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, sync_batch_fee_to_enrolled_students, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
+from ..services import add_months, setup_admission_billing, save_record, sync_person_batches, sync_batch_students, apply_batch_fee_to_student, sync_batch_fee_to_enrolled_students, preview_selected_months_reconciliation, reconcile_selected_months_schedule, delete_empty_batch, record_payment, confirm_payment, reject_payment, refund_payment, collect_split_payment, SplitPaymentOnlineError, collect_selected_invoices, collect_student_payment, waive_invoice, record_prebilling_waiver, generate_due_invoices, generate_all_due_invoices, generate_weekly_sessions, import_students_csv, convert_enquiry_to_student, rollover_academic_year, submit_subscription_order, approve_subscription_order, create_online_attempt, settle_online_attempt, close_inactive_online_attempt, cancel_online_attempt, provision_institute_for_owner, lock_writable, audit
 from ..online_gateway import PROVIDER_SPECS, build_payu_form_payload, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, verify_cashfree_webhook, verify_payu_response_hash, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from ..dues import build_standard_due_reminder_text, build_upcoming_installment_reminder_text, build_wa_link, classify_student_dues, institute_local_date, summarize_invoices
 from ..storage import read_person_photo
 
 
@@ -130,27 +131,35 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
         raise Http404
     active_schedule_count = BillingSchedule.objects.filter(institute=request.tenant, active=True, student__active=True).count()
     all_invoices = list(Invoice.objects.filter(institute=request.tenant).select_related('student', 'batch', 'waived_by').defer('student__photo_jpeg').prefetch_related('payments'))
-    total_billed = sum((i.amount for i in all_invoices if not i.waived), Decimal('0'))
-    total_collected = sum((i.paid for i in all_invoices), Decimal('0'))
-    total_pending = sum((i.balance for i in all_invoices), Decimal('0'))
+    overall_summary = summarize_invoices(all_invoices)
+    total_billed = overall_summary['gross_billed']
+    total_waived = overall_summary['waived_amount']
+    total_net_billed = overall_summary['net_collectible']
+    total_collected = overall_summary['collected']
+    total_pending = overall_summary['pending']
+    overall_collection_pct = overall_summary['collection_pct']
     overdue_invoices = [i for i in all_invoices if i.state == 'Overdue']
     overdue_amount = sum((i.balance for i in overdue_invoices), Decimal('0'))
     cash_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method == 'cash'), Decimal('0'))
     online_collected = sum((p.amount for i in all_invoices for p in i.payments.all() if p.status == 'confirmed' and p.method in ('gateway_live', 'gateway_test', 'sandbox')), Decimal('0'))
     other_collected = total_collected - cash_collected - online_collected
 
-    student_totals = {}
+    today = institute_local_date(request.tenant)
+    today_year = today.year
+    invoices_by_student = {}
+    student_objs = {}
     for inv in all_invoices:
-        st = student_totals.setdefault(inv.student_id, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None, 'next_unpaid_number': ''})
-        if not inv.waived:
-            st['billed'] += inv.amount
-        st['paid'] += inv.paid
-        st['pending'] += inv.balance
-        if inv.state == 'Overdue':
-            st['overdue'] += 1
-        if inv.available_balance > 0:
-            st['next_unpaid_id'] = inv.pk
-            st['next_unpaid_number'] = inv.number
+        invoices_by_student.setdefault(inv.student_id, []).append(inv)
+        student_objs[inv.student_id] = inv.student
+    dues_by_student = {
+        sid: classify_student_dues(invs, today=today)
+        for sid, invs in invoices_by_student.items()
+    }
+    payable_now_total = sum((d['payable_now_amount'] for d in dues_by_student.values()), Decimal('0'))
+    due_today_total = sum((d['due_today_amount'] for d in dues_by_student.values()), Decimal('0'))
+    upcoming_total = sum((d['upcoming_amount'] for d in dues_by_student.values()), Decimal('0'))
+    due_now_student_count = sum(1 for d in dues_by_student.values() if d['payable_now_amount'] > 0)
+    upcoming_student_count = sum(1 for d in dues_by_student.values() if d['upcoming_amount'] > 0)
 
     batch_overview = []
     batches_list = list(
@@ -166,29 +175,35 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
         for sid in s_ids:
             student_batch_names.setdefault(sid, []).append(batch.name)
         batch_student_ids[str(batch.pk)] = s_set
-        batch_invs = [inv for inv in all_invoices if inv.batch_id == batch.pk or (inv.batch_id is None and inv.student_id in s_set)]
-        billed = sum((inv.amount for inv in batch_invs if not inv.waived), Decimal('0'))
-        collected = sum((inv.paid for inv in batch_invs), Decimal('0'))
-        pending = sum((inv.balance for inv in batch_invs), Decimal('0'))
+        batch_invs = [inv for inv in all_invoices if inv.batch_id == batch.pk]
+        b_sum = summarize_invoices(batch_invs)
+        billed = b_sum['gross_billed']
+        waived = b_sum['waived_amount']
+        net_billed = b_sum['net_collectible']
+        collected = b_sum['collected']
+        pending = b_sum['pending']
         per_st_b = {}
         for inv in batch_invs:
-            e = per_st_b.setdefault(inv.student_id, {'billed': Decimal('0'), 'pending': Decimal('0')})
-            if not inv.waived:
-                e['billed'] += inv.amount
-            e['pending'] += inv.balance
-        pending_students = sum(1 for sid in s_ids if per_st_b.get(sid, {}).get('pending', Decimal('0')) > 0)
-        paid_students = sum(1 for sid in s_ids if per_st_b.get(sid, {}).get('billed', Decimal('0')) > 0 and per_st_b.get(sid, {}).get('pending', Decimal('0')) == 0)
-        pct = round(collected * 100 / billed) if billed > 0 else 0
+            e = per_st_b.setdefault(inv.student_id, {'invs': []})
+            e['invs'].append(inv)
+        pending_students = sum(1 for sid in s_ids if any(i.balance > 0 for i in per_st_b.get(sid, {}).get('invs', [])))
+        paid_students = sum(1 for sid in s_ids if per_st_b.get(sid, {}).get('invs') and all(i.balance == 0 for i in per_st_b[sid]['invs']))
+        pct = b_sum['collection_pct']
         batch_overview.append({
             'batch': batch,
             'enrolled_count': len(s_ids),
             'paid_students': paid_students,
             'pending_students': pending_students,
             'billed': billed,
+            'waived': waived,
+            'net_billed': net_billed,
             'collected': collected,
             'pending': pending,
             'collection_pct': pct,
         })
+    unassigned_invs = [inv for inv in all_invoices if inv.batch_id is None]
+    unassigned_summary = summarize_invoices(unassigned_invs)
+    unassigned_summary['count'] = len(unassigned_invs)
 
     pending_confirmations = list(Payment.objects.filter(institute=request.tenant, status='pending_confirmation').select_related('invoice__student', 'recorded_by').order_by('-created_at'))
     pending_conf_total = sum((p.amount for p in pending_confirmations), Decimal('0'))
@@ -198,19 +213,6 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
     due_invoices = sorted(all_due, key=lambda i: (0 if i.state == 'Overdue' else 1, i.due_date, i.pk))[:25]
     portal_base = request.build_absolute_uri('/').rstrip('/')
 
-    def _fee_wa_link(student_obj, amount_val, due_dt=None):
-        if not student_obj.phone:
-            return ''
-        try:
-            pay_url = f'{portal_base}/pay/{request.tenant.slug}/student/{student_obj.pk}/'
-            due_str = f' (due {due_dt.strftime("%d %b %Y")})' if due_dt else ''
-            msg = f'Hi {student_obj.name}, gentle fee reminder from {request.tenant.name}: ₹{amount_val:.2f} pending{due_str}. View & pay here: {pay_url}'
-            return click_to_chat(student_obj.phone, msg)
-        except ValidationError:
-            return ''
-
-    today = timezone.localdate()
-    today_year = today.year
     student_pending_months = {}
     for inv in all_invoices:
         inv.batch_names = student_batch_names.get(inv.student_id, [])
@@ -233,46 +235,69 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
                     plist.append(tag)
 
     for inv in due_invoices:
-        inv.whatsapp_url = _fee_wa_link(inv.student, inv.balance, inv.due_date)
+        inv.whatsapp_url = _fee_reminder_url(request, inv.student, invoice=inv, today=today) or ''
 
-    # Group due bills by student so each student appears once with combined pending total
-    student_due_map = {}
-    for inv in sorted(all_due, key=lambda i: (i.due_date, i.pk)):
-        entry = student_due_map.get(inv.student_id)
-        if not entry:
-            entry = {
-                'student': inv.student,
-                'pending_total': Decimal('0'),
-                'available_total': Decimal('0'),
-                'overdue_count': 0,
-                'earliest_due': inv.due_date,
-                'months': [],
-                'batch_names': inv.batch_names,
-                'next_unpaid_id': None,
-                'next_unpaid_number': '',
-                'bill_count': 0,
-            }
-            student_due_map[inv.student_id] = entry
-        entry['pending_total'] += inv.balance
-        entry['available_total'] += inv.available_balance
-        entry['bill_count'] += 1
-        if inv.state == 'Overdue':
-            entry['overdue_count'] += 1
-        for tag in inv.due_month_tags:
-            if tag not in entry['months']:
-                entry['months'].append(tag)
-        if inv.available_balance > 0 and entry['next_unpaid_id'] is None:
-            entry['next_unpaid_id'] = inv.pk
-            entry['next_unpaid_number'] = inv.number
+    # Group due bills by student using unified dues classification (never conflate future installments with payable now)
+    student_due_queue = []
+    for sid, dues in dues_by_student.items():
+        if dues['total_outstanding'] <= 0:
+            continue
+        student_obj = student_objs[sid]
+        months = []
+        for inv in dues['unpaid_invoices']:
+            for tag in _invoice_due_month_tags(inv, today_year):
+                if tag not in months:
+                    months.append(tag)
+        pay_url = f'{portal_base}/pay/{request.tenant.slug}/student/{student_obj.pk}/'
+        std_msg = build_standard_due_reminder_text(
+            institute=request.tenant, student=student_obj, dues=dues, portal_url=pay_url,
+        )
+        upc_msg = build_upcoming_installment_reminder_text(
+            institute=request.tenant, student=student_obj, dues=dues, portal_url=pay_url,
+        )
+        student_due_queue.append({
+            'student': student_obj,
+            'dues': dues,
+            'batch_names': student_batch_names.get(sid, []),
+            'months': months,
+            'months_preview': months[:3],
+            'extra_months': max(0, len(months) - 3),
+            'bill_count': dues['unpaid_count'],
+            'pending_total': dues['total_outstanding'],
+            'pending_display': _fmt_inr(dues['total_outstanding']),
+            'available_total': dues['available_total_outstanding'],
+            'available_payable_now': dues['available_payable_now'],
+            'pending_confirmation_amount': dues['pending_confirmation_amount'],
+            'overdue_amount': dues['overdue_amount'],
+            'overdue_display': _fmt_inr(dues['overdue_amount']),
+            'due_today_amount': dues['due_today_amount'],
+            'due_today_display': _fmt_inr(dues['due_today_amount']),
+            'upcoming_amount': dues['upcoming_amount'],
+            'upcoming_display': _fmt_inr(dues['upcoming_amount']),
+            'payable_now_amount': dues['payable_now_amount'],
+            'payable_now_display': _fmt_inr(dues['payable_now_amount']),
+            'overdue_count': dues['overdue_count'],
+            'due_today_count': dues['due_today_count'],
+            'upcoming_count': dues['upcoming_count'],
+            'earliest_due': dues['earliest_unpaid_due_date'],
+            'earliest_payable_due': dues['earliest_payable_due_date'],
+            'earliest_overdue_due': dues['earliest_overdue_due_date'],
+            'next_installment_date': dues['next_installment_date'],
+            'next_installment_amount': dues['next_installment_amount'],
+            'next_installment_display': _fmt_inr(dues['next_installment_amount']),
+            'next_unpaid_id': dues['next_collectible_id'],
+            'next_unpaid_number': dues['next_collectible_number'],
+            'whatsapp_url': build_wa_link(student_obj.phone, std_msg),
+            'upcoming_whatsapp_url': build_wa_link(student_obj.phone, upc_msg),
+        })
     student_due_queue = sorted(
-        student_due_map.values(),
-        key=lambda e: (0 if e['overdue_count'] else 1, e['earliest_due'], e['student'].name),
+        student_due_queue,
+        key=lambda e: (
+            0 if e['overdue_count'] else (1 if e['due_today_count'] else 2),
+            e['earliest_payable_due'] or e['next_installment_date'] or today,
+            e['student'].name,
+        ),
     )[:30]
-    for entry in student_due_queue:
-        entry['whatsapp_url'] = _fee_wa_link(entry['student'], entry['pending_total'], entry['earliest_due'])
-        entry['pending_display'] = _fmt_inr(entry['pending_total'])
-        entry['months_preview'] = entry['months'][:3]
-        entry['extra_months'] = max(0, len(entry['months']) - 3)
 
     state = request.GET.get('state', '')
     batch_id = request.GET.get('batch', '')
@@ -287,7 +312,9 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
             invoices = [i for i in invoices if not i.waived and i.paid > 0 and i.balance > 0]
         elif state:
             invoices = [i for i in invoices if i.state == state]
-        if batch_id in batch_student_ids:
+        if batch_id == 'unassigned':
+            invoices = [i for i in invoices if i.batch_id is None]
+        elif batch_id in batch_student_ids:
             allowed_students = batch_student_ids[batch_id]
             b_pk = int(batch_id)
             invoices = [i for i in invoices if i.batch_id == b_pk or (i.batch_id is None and i.student_id in allowed_students)]
@@ -303,24 +330,41 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
         students = list(Person.objects.filter(institute=request.tenant, kind='student').filter(Q(name__icontains=student_query) | Q(code__iexact=student_query) | Q(school_roll_number__iexact=student_query) | Q(guardian__icontains=student_query) | Q(father_name__icontains=student_query) | Q(phone__icontains=student_query)).prefetch_related('enrollments__batch').defer('photo_jpeg').annotate(has_photo_flag=_person_has_photo_annotation()).order_by('name')[:30])
         for person in students:
             person.batch_names = [e.batch.name for e in person.enrollments.all()]
-            st = student_totals.get(person.pk, {'billed': Decimal('0'), 'paid': Decimal('0'), 'pending': Decimal('0'), 'overdue': 0, 'next_unpaid_id': None, 'next_unpaid_number': ''})
-            person.fee_billed = st['billed']
-            person.fee_paid = st['paid']
-            person.fee_pending = st['pending']
-            person.next_unpaid_id = st['next_unpaid_id']
-            person.next_unpaid_number = st.get('next_unpaid_number', '')
+            dues = dues_by_student.get(person.pk) or classify_student_dues([], today=today)
+            person.dues = dues
+            person.fee_billed = dues['billed_total']
+            person.fee_paid = dues['paid_total']
+            person.fee_pending = dues['total_outstanding']
+            person.fee_available = dues['available_total_outstanding']
+            person.fee_overdue = dues['overdue_amount']
+            person.fee_due_today = dues['due_today_amount']
+            person.fee_upcoming = dues['upcoming_amount']
+            person.fee_payable_now = dues['payable_now_amount']
+            person.fee_available_payable_now = dues['available_payable_now']
+            person.next_installment_date = dues['next_installment_date']
+            person.next_installment_amount = dues['next_installment_amount']
+            person.next_unpaid_id = dues['next_collectible_id']
+            person.next_unpaid_number = dues['next_collectible_number']
             person.pending_months = student_pending_months.get(person.pk, [])[:3]
-            person.whatsapp_url = _fee_wa_link(person, st['pending']) if st['pending'] > 0 else ''
-            if st['billed'] == 0:
+            pay_url = f'{portal_base}/pay/{request.tenant.slug}/student/{person.pk}/'
+            person.whatsapp_url = build_wa_link(
+                person.phone,
+                build_standard_due_reminder_text(institute=request.tenant, student=person, dues=dues, portal_url=pay_url),
+            )
+            person.upcoming_whatsapp_url = build_wa_link(
+                person.phone,
+                build_upcoming_installment_reminder_text(institute=request.tenant, student=person, dues=dues, portal_url=pay_url),
+            )
+            if dues['billed_total'] == 0:
                 person.fee_status = 'No bills'
-            elif st['pending'] == 0:
+            elif dues['total_outstanding'] == 0:
                 person.fee_status = 'Paid'
-            elif st['overdue'] > 0:
+            elif dues['overdue_amount'] > 0:
                 person.fee_status = 'Overdue'
-            elif st['paid'] > 0:
-                person.fee_status = 'Part paid'
+            elif dues['due_today_amount'] > 0:
+                person.fee_status = 'Due today'
             else:
-                person.fee_status = 'Pending'
+                person.fee_status = 'Upcoming'
     active_tab = request.GET.get('tab', '')
     if q or state or batch_id or request.GET.get('page'):
         active_tab = 'ledger'
@@ -334,9 +378,15 @@ def _fees_impl(request, template_name, page_title, *, back_url=None, back_label=
         'due_invoices': due_invoices, 'due_total_count': due_total_count, 'student_due_queue': student_due_queue, 'show_due': True,
         'active_tab': active_tab,
         'show_ledger': show_ledger, 'ledger_page': ledger_page, 'total_invoice_count': len(all_invoices),
-        'total_billed': total_billed, 'total_collected': total_collected, 'total_pending': total_pending,
+        'total_billed': total_billed, 'total_waived': total_waived, 'total_net_billed': total_net_billed,
+        'total_collected': total_collected, 'total_pending': total_pending, 'overall_collection_pct': overall_collection_pct,
         'total_collected_display': _fmt_inr(total_collected), 'total_pending_display': _fmt_inr(total_pending),
-        'overdue_count': len(overdue_invoices), 'overdue_amount': overdue_amount,
+        'unassigned_summary': unassigned_summary,
+        'payable_now_total': payable_now_total, 'payable_now_display': _fmt_inr(payable_now_total),
+        'due_today_total': due_today_total, 'due_today_display': _fmt_inr(due_today_total),
+        'upcoming_total': upcoming_total, 'upcoming_display': _fmt_inr(upcoming_total),
+        'due_now_student_count': due_now_student_count, 'upcoming_student_count': upcoming_student_count,
+        'overdue_count': len(overdue_invoices), 'overdue_amount': overdue_amount, 'overdue_amount_display': _fmt_inr(overdue_amount),
         'cash_collected': cash_collected, 'online_collected': online_collected, 'other_collected': other_collected,
         'batch_overview': batch_overview,
         'pending_confirmations': pending_confirmations, 'pending_conf_total': pending_conf_total,
@@ -403,28 +453,33 @@ def batch_fees(request, pk):
             if s.student_id not in schedules:
                 schedules[s.student_id] = s
     invoices = list(
-        Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids)
-        .filter(Q(batch=batch) | Q(batch__isnull=True))
+        Invoice.objects.filter(institute=request.tenant, batch=batch)
         .select_related('student', 'batch').defer('student__photo_jpeg').prefetch_related('payments')
+    )
+    general_invoices = (
+        list(
+            Invoice.objects.filter(institute=request.tenant, student_id__in=student_ids, batch__isnull=True)
+            .select_related('student').defer('student__photo_jpeg').prefetch_related('payments')
+        )
+        if student_ids else []
     )
     by_student = {}
     for inv in invoices:
         by_student.setdefault(inv.student_id, []).append(inv)
     student_rows = []
-    batch_billed = Decimal('0')
-    batch_collected = Decimal('0')
-    batch_pending = Decimal('0')
     for e in enrollments:
         s = e.student
         s_invs = by_student.get(s.pk, [])
-        billed = sum((i.amount for i in s_invs if not i.waived), Decimal('0'))
-        paid = sum((i.paid for i in s_invs), Decimal('0'))
-        pending = sum((i.balance for i in s_invs), Decimal('0'))
-        pending_conf = sum((i.pending_confirmation_amount for i in s_invs), Decimal('0'))
+        s_sum = summarize_invoices(s_invs)
+        billed = s_sum['gross_billed']
+        waived_amt = s_sum['waived_amount']
+        paid = s_sum['collected']
+        pending = s_sum['pending']
+        pending_conf = sum((i.pending_confirmation_amount for i in s_invs if not i.waived), Decimal('0'))
         overdue_cnt = sum(1 for i in s_invs if i.state == 'Overdue')
         if not s_invs:
             status = 'No bills'
-        elif billed == 0 and pending == 0 and any(i.waived for i in s_invs):
+        elif s_sum['net_collectible'] == 0 and pending == 0 and any(i.waived for i in s_invs):
             status = 'Waived'
         elif pending == 0:
             status = 'Paid'
@@ -436,25 +491,33 @@ def batch_fees(request, pk):
             status = 'Part paid'
         else:
             status = 'Open'
-        batch_billed += billed
-        batch_collected += paid
-        batch_pending += pending
         next_unpaid = next((i for i in reversed(s_invs) if i.available_balance > 0), None)
         student_rows.append({
             'student': s,
             'schedule': schedules.get(s.pk),
-            'billed': billed, 'paid': paid, 'pending': pending,
+            'billed': billed, 'waived': waived_amt, 'paid': paid, 'pending': pending,
             'pending_conf': pending_conf, 'status': status,
             'invoice_count': len(s_invs), 'next_unpaid': next_unpaid,
         })
-    collection_pct = round(batch_collected * 100 / batch_billed) if batch_billed > 0 else 0
+    batch_sum = summarize_invoices(invoices)
+    batch_gross_billed = batch_sum['gross_billed']
+    batch_waived = batch_sum['waived_amount']
+    batch_net_billed = batch_sum['net_collectible']
+    batch_billed = batch_net_billed
+    batch_collected = batch_sum['collected']
+    batch_pending = batch_sum['pending']
+    collection_pct = batch_sum['collection_pct']
     return render(request, 'core/batch_fees.html', {
         'title': f'Fees · {batch.name}',
         'batch': batch,
         'batch_installments': list(batch.fee_installments.all()),
         'student_rows': student_rows,
         'invoices': invoices,
+        'general_invoices': general_invoices,
+        'batch_gross_billed': batch_gross_billed,
         'batch_billed': batch_billed,
+        'batch_waived': batch_waived,
+        'batch_net_billed': batch_net_billed,
         'batch_collected': batch_collected,
         'batch_pending': batch_pending,
         'collection_pct': collection_pct,
@@ -539,11 +602,18 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
     first_month = student.joined_on.replace(day=1)
     if default_due_day < student.joined_on.day:
         first_month = add_months(first_month, 1)
-    form = BillingScheduleForm(request.POST if action == 'save_schedule' else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': first_month, 'due_day': default_due_day})
+    form = BillingScheduleForm(request.POST if action in ('save_schedule', 'preview_schedule') else None, instance=schedule, initial=None if schedule else {'amount': student.standard_fee, 'starts_on': first_month, 'due_day': default_due_day})
     waiver = BillingWaiver.objects.filter(institute=request.tenant, schedule=schedule).first() if schedule else None
     waiver_form = BillingWaiverForm(request.POST if action == 'record_waiver' else None, prefix='waiver', initial={'starts_on': student.joined_on, 'ends_on': schedule.starts_on - timedelta(days=1) if schedule else None})
+    plan_preview = None
     if request.method == 'POST':
-        if action == 'save_schedule' and form.is_valid():
+        if action == 'preview_schedule' and form.is_valid():
+            mode = form.cleaned_data.get('schedule_mode') or 'recurring'
+            if mode == 'selected_months':
+                plan_preview = preview_selected_months_reconciliation(
+                    request.tenant, schedule, form.cleaned_data.get('parsed_selected_months', []),
+                )
+        elif action == 'save_schedule' and form.is_valid():
             try:
                 with transaction.atomic():
                     lock_writable(request.tenant)
@@ -555,8 +625,10 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
                     obj = form.save(commit=False)
                     obj.institute, obj.student = request.tenant, student
                     obj.schedule_mode = mode
+                    new_plan = []
                     if mode == 'selected_months':
-                        obj.selected_months_plan = form.cleaned_data.get('parsed_selected_months', [])
+                        new_plan = form.cleaned_data.get('parsed_selected_months', [])
+                        obj.selected_months_plan = new_plan
                         obj.amount = form.cleaned_data['amount']
                         obj.interval_months = 1
                         obj.starts_on = form.cleaned_data['starts_on']
@@ -567,11 +639,27 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
                     obj.full_clean()
                     obj.save()
                     audit(request.tenant, request.user, 'billing schedule saved', obj)
+                    diff = None
+                    if mode == 'selected_months':
+                        reconcile_removed = request.POST.get('reconcile_removed', '1') != '0'
+                        diff = reconcile_selected_months_schedule(
+                            request.tenant, request.user, obj, new_plan,
+                            reconcile_removed=reconcile_removed,
+                        )
                     created_now = 0
                     if (form.cleaned_data.get('generate_current_month') or mode == 'selected_months') and obj.active:
                         created_now = generate_due_invoices(request.tenant, request.user, obj.pk)
+                parts = []
                 if created_now:
-                    messages.success(request, f'Billing schedule saved and {created_now} due invoice(s) generated.')
+                    parts.append(f'{created_now} new bill(s) generated')
+                if diff and diff['removed_reconcilable'] and request.POST.get('reconcile_removed', '1') != '0':
+                    parts.append(f"{len(diff['removed_reconcilable'])} untouched old bill(s) reconciled")
+                if diff and diff['updated_untouched']:
+                    parts.append(f"{len(diff['updated_untouched'])} untouched bill(s) updated")
+                if diff and diff['removed_preserved']:
+                    parts.append(f"{len(diff['removed_preserved'])} paid/active bill(s) preserved")
+                if parts:
+                    messages.success(request, f'Billing schedule saved ({"; ".join(parts)}).')
                 else:
                     messages.success(request, 'Billing schedule saved.')
                 return redirect('student_fees', slug=request.tenant.slug, pk=student.pk)
@@ -646,23 +734,29 @@ def _student_fees_impl(request, pk, template_name, *, is_plan_page=False):
                 messages.error(request, msg)
         elif action not in ('save_schedule', 'generate_due', 'record_waiver', 'collect_selected', 'collect_unified', 'waive_invoice'):
             raise Http404
-    invoices = list(Invoice.objects.filter(institute=request.tenant, student=student).select_related('batch').prefetch_related('payments'))
+    invoices = list(Invoice.objects.filter(institute=request.tenant, student=student).select_related('batch').prefetch_related('payments').order_by('due_date', 'pk'))
     batches = list(Batch.objects.filter(institute=request.tenant, enrollments__student=student).distinct().order_by('name'))
-    outstanding = sum((item.balance for item in invoices), Decimal('0'))
-    collectible_invoices = sorted([item for item in invoices if item.available_balance > 0], key=lambda i: (i.due_date, i.pk))
-    available_total = sum((item.available_balance for item in collectible_invoices), Decimal('0'))
+    today = institute_local_date(request.tenant)
+    dues = classify_student_dues(invoices, today=today)
+    outstanding = dues['total_outstanding']
+    collectible_invoices = dues['collectible_invoices']
+    available_total = dues['available_total_outstanding']
+    default_collect_amount = dues['available_payable_now'] if dues['available_payable_now'] > 0 else available_total
     is_owner = request.membership.role == 'owner'
     require_admin_conf = request.tenant.require_admin_payment_confirmation and not is_owner
     return render(request, template_name, {
         'title': f'Fee plan · {student.name}' if is_plan_page else f'Fees for {student.name}',
-        'student': student, 'schedule': schedule, 'schedules': schedules, 'waiver': waiver,
+        'student': student, 'schedule': schedule, 'schedules': schedules, 'waiver': waiver, 'plan_preview': plan_preview,
         'waiver_form': waiver_form, 'batches': batches, 'form': form, 'invoices': invoices,
         'collectible_invoices': collectible_invoices,
         'offline_methods': [('cash', 'Cash'), ('upi', 'UPI · manually verified'), ('bank', 'Bank transfer'), ('cheque', 'Cheque · cleared')],
         'collect_key': uuid.uuid4(),
         'is_owner': is_owner, 'require_admin_conf': require_admin_conf,
-        'outstanding': outstanding, 'available_total': available_total, 'paid': sum((item.paid for item in invoices), Decimal('0')),
-        'whatsapp_reminder_url': _fee_reminder_url(request, student, outstanding),
+        'dues': dues,
+        'outstanding': outstanding, 'available_total': available_total, 'default_collect_amount': default_collect_amount,
+        'paid': dues['paid_total'],
+        'whatsapp_reminder_url': _fee_reminder_url(request, student, dues=dues, kind='standard', today=today),
+        'upcoming_whatsapp_url': _fee_reminder_url(request, student, dues=dues, kind='upcoming', today=today),
         'back_url': reverse('student_fees', kwargs={'slug': request.tenant.slug, 'pk': student.pk}) if is_plan_page else reverse('fees', kwargs={'slug': request.tenant.slug}),
         'back_label': 'Back to fee account' if is_plan_page else 'Back to fees',
     })
@@ -987,6 +1081,11 @@ def invoice(request, pk):
                 form.cleaned_data['method'], form.cleaned_data['reference'],
                 form.cleaned_data['idempotency_key'], require_confirmation=hold,
             )
+        except SplitPaymentOnlineError as split_err:
+            if split_err.payment:
+                messages.success(request, f'Offline portion ₹{split_err.payment.amount:.2f} ({split_err.payment.number}) was recorded.')
+            messages.warning(request, f'Online portion ₹{split_err.attempt.amount:.2f} could not start ({" ".join(split_err.messages)}). Retry or cancel only the online checkout below.')
+            return redirect('invoice', slug=request.tenant.slug, pk=obj.pk)
         except ValidationError as e:
             form.add_error(None, '; '.join(e.messages))
         else:
@@ -1017,7 +1116,7 @@ def invoice(request, pk):
         'pending_confirmations': pending_confirmations,
         'is_owner': is_owner,
         'require_admin_conf': require_admin_conf,
-        'whatsapp_reminder_url': _fee_reminder_url(request, obj.student, obj.balance, label=f'{obj.number} ({obj.description})'),
+        'whatsapp_reminder_url': _fee_reminder_url(request, obj.student, invoice=obj),
         'back_url': reverse('student_fees', kwargs={'slug': request.tenant.slug, 'pk': obj.student.pk}),
         'back_label': 'Back to student fees',
     })

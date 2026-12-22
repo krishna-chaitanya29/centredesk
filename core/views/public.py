@@ -36,6 +36,7 @@ from ..services import add_months, setup_admission_billing, save_record, sync_pe
 from ..online_gateway import PROVIDER_SPECS, build_payu_form_payload, build_upi_uri, connection_usable_in_runtime, decrypt_config, encrypt_config, encrypt_secret, get_active_connection, is_connection_ready, normalize_gateway_webhook_event, verify_cashfree_webhook, verify_payu_response_hash, verify_phonepe_webhook, verify_webhook, gateway_ready
 from ..gateways import SandboxGateway
 from ..whatsapp import click_to_chat, build_whatsapp_queue, send_official_whatsapp_message, PACING_PRESETS
+from ..dues import classify_student_dues, institute_local_date
 from ..storage import read_person_photo
 
 
@@ -444,9 +445,10 @@ def public_fee_profile(request, slug, pk):
             return redirect('public_fee_profile', slug=slug, pk=student.pk)
         except ValidationError as err:
             messages.error(request, '; '.join(err.messages))
-    invoices = list(Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments'))
-    outstanding = sum((item.balance for item in invoices), Decimal('0'))
-    paid = sum((item.paid for item in invoices), Decimal('0'))
+    invoices = list(Invoice.objects.filter(institute=institute, student=student).prefetch_related('payments').order_by('due_date', 'pk'))
+    dues = classify_student_dues(invoices, today=institute_local_date(institute))
+    outstanding = dues['total_outstanding']
+    paid = dues['paid_total']
     connection = get_active_connection(institute)
     conn_spec = PROVIDER_SPECS.get(connection.provider, {}) if connection else {}
     conn_cfg = decrypt_config(connection) if connection and connection.provider in ('upi_direct', 'custom_link') else {}
@@ -464,7 +466,7 @@ def public_fee_profile(request, slug, pk):
             item.upi_intent_url = ''
     return _private_portal_response(request, 'core/public_fee_profile.html', {
         'title': f'Fees for {student.name}', 'institute': institute, 'student': student,
-        'invoices': invoices, 'outstanding': outstanding, 'paid': paid,
+        'invoices': invoices, 'dues': dues, 'outstanding': outstanding, 'paid': paid,
         'gateway_available': api_ready,
         'active_gateway': connection,
         'active_gateway_kind': conn_spec.get('kind', '') if is_connection_ready(connection) else '',

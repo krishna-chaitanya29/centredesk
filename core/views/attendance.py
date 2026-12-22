@@ -28,7 +28,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
-from ..models import Institute, Membership, Subscription, Person, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
+from ..models import Institute, Membership, Subscription, Person, PersonStatusEvent, Batch, Enrollment, ClassSession, Attendance, AttendanceDisplayPreference, Invoice, Payment, AuditEvent, WhatsAppConnection, BillingSchedule, BillingWaiver, PaymentGatewayConnection, OnlinePaymentAttempt, PlatformPage, OfficialSiteConfig, PlatformAlert, Enquiry, AcademicYear, SubscriptionOrder, PlatformPlanConfig
 from ..spreadsheet import build_xlsx_bytes
 from ..forms import InstituteForm, SignupForm, PersonForm, TeacherForm, BatchForm, BatchQuickPersonForm, EnrollmentForm, SessionForm, InvoiceForm, PaymentForm, BillingScheduleForm, BillingWaiverForm, GatewaySetupForm, OnlineAmountForm, MemberForm, PlanForm, AttendanceFilter, AttendanceHistoryFilter, AttendanceDisplayForm, PublicFeeSearchForm, PublicFeeVerifyForm, WhatsAppConnectionForm, WhatsAppConsentForm, AnnouncementDraftForm, WhatsAppCampaignForm, InstituteSettingsForm, EnquiryForm, EnquiryUpdateForm, StudentImportForm, WeeklyScheduleForm, AcademicYearForm, SessionRolloverForm, SubscriptionCheckoutForm, PlatformProvisionForm, PlatformSubscriptionForm, PlatformPasswordResetForm, PlatformPageForm, OfficialSiteConfigForm, PlatformAlertForm, PlatformPlanConfigForm
 from ..access import tenant_view
@@ -159,7 +159,15 @@ def attendance(request):
                 batch = form.cleaned_data['batch']
                 roster = roster.filter(Q(kind='student', enrollments__batch=batch) | Q(kind='teacher', teaching_batches=batch) | Q(kind='teacher', additional_teaching_batches=batch) | Q(kind='staff', staff_batches=batch)).distinct()
             roster = list(roster.defer('photo_jpeg').annotate(has_photo_flag=_person_has_photo_annotation()))
-            saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
+            selected_att_batch = form.cleaned_data.get('batch')
+            att_qs = Attendance.objects.filter(institute=request.tenant, date=day)
+            if selected_att_batch is not None:
+                saved = {a.person_id: a.status for a in att_qs.filter(batch=selected_att_batch)}
+            else:
+                saved = {}
+                for a in att_qs.order_by('pk'):
+                    if a.batch_id is None or a.person_id not in saved:
+                        saved[a.person_id] = a.status
             if request.method == 'POST':
                 try:
                     with transaction.atomic():
@@ -173,8 +181,27 @@ def attendance(request):
                             status = request.POST.get(f'status_{p.pk}', '')
                             if not status: continue
                             if status not in dict(Attendance.STATUSES): raise ValidationError('Invalid attendance status.')
-                            if status == saved.get(p.pk): continue
-                            obj, _ = Attendance.objects.update_or_create(institute=request.tenant, person=p, date=day, defaults={'status': status, 'recorded_by': request.user, 'batch': form.cleaned_data.get('batch')})
+                            if selected_att_batch is not None:
+                                current_for_scope = saved.get(p.pk)
+                            else:
+                                current_for_scope = Attendance.objects.filter(institute=request.tenant, person=p, date=day, batch__isnull=True).values_list('status', flat=True).first()
+                            if status == current_for_scope: continue
+                            if selected_att_batch is not None:
+                                obj, _ = Attendance.objects.update_or_create(
+                                    institute=request.tenant, person=p, date=day, batch=selected_att_batch,
+                                    defaults={'status': status, 'recorded_by': request.user},
+                                )
+                            else:
+                                obj = Attendance.objects.filter(institute=request.tenant, person=p, date=day, batch__isnull=True).first()
+                                if obj:
+                                    obj.status = status
+                                    obj.recorded_by = request.user
+                                    obj.save(update_fields=['status', 'recorded_by', 'updated_at'])
+                                else:
+                                    obj = Attendance.objects.create(
+                                        institute=request.tenant, person=p, date=day, batch=None,
+                                        status=status, recorded_by=request.user,
+                                    )
                             audit(request.tenant, request.user, 'attendance marked', obj)
                             saved[p.pk] = status
                             changed += 1
@@ -187,7 +214,10 @@ def attendance(request):
                     messages.success(request, msg)
                 except ValidationError as e:
                     form.add_error(None, '; '.join(e.messages))
-                    saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day)}
+                    if selected_att_batch is not None:
+                        saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day, batch=selected_att_batch)}
+                    else:
+                        saved = {a.person_id: a.status for a in Attendance.objects.filter(institute=request.tenant, date=day, batch__isnull=True)}
             rows = [{'person': p, 'status': saved.get(p.pk, ''), 'has_photo': p.has_photo} for p in roster]
     marked_count = sum(bool(row['status']) for row in rows)
     complete = bool(rows) and marked_count == len(rows)
@@ -264,17 +294,54 @@ def attendance_history(request):
     days = [start + timedelta(days=offset) for offset in range(length)]
     end = days[-1]
     kind = form.cleaned_data['kind']
-    people_qs = Person.objects.filter(institute=request.tenant, active=True)
-    people = list(people_qs.filter(kind=kind) if kind else people_qs)
+    people_qs = Person.objects.filter(institute=request.tenant)
+    if kind:
+        people_qs = people_qs.filter(kind=kind)
+    all_people = list(people_qs)
+    all_person_ids = {person.pk for person in all_people}
+    records = list(Attendance.objects.filter(institute=request.tenant, date__range=(start, end), person_id__in=all_person_ids).select_related('batch').order_by('date', 'pk'))
+    recorded_ids = {record.person_id for record in records}
+
+    # Historical roster includes anyone with saved marks in [start, end] OR active during [start, end].
+    events_by_person = {}
+    for ev in PersonStatusEvent.objects.filter(institute=request.tenant, person_id__in=all_person_ids).order_by('changed_at', 'pk'):
+        events_by_person.setdefault(ev.person_id, []).append(ev)
+
+    def _active_during_period(person):
+        if person.pk in recorded_ids:
+            return True
+        if person.joined_on and person.joined_on > end:
+            return False
+        evs = events_by_person.get(person.pk)
+        if not evs:
+            return bool(person.active)
+        # Reconstruct active status across [start, end]
+        prior = [e for e in evs if timezone.localtime(e.changed_at).date() < start]
+        in_win = [e for e in evs if start <= timezone.localtime(e.changed_at).date() <= end]
+        if any(e.active for e in in_win):
+            return True
+        if prior:
+            return bool(prior[-1].active)
+        # Only inactive transition during [start, end] -> was active before transitioning
+        return any(not e.active for e in in_win) or bool(person.active)
+
+    people = [person for person in all_people if _active_during_period(person)]
     people_ids = {person.pk for person in people}
-    records = list(Attendance.objects.filter(institute=request.tenant, date__range=(start, end), person_id__in=people_ids))
-    lookup = {(record.person_id, record.date): record.status for record in records}
+    records_by_pd = {}
+    records_by_person = {}
+    for record in records:
+        records_by_pd.setdefault((record.person_id, record.date), []).append(record)
+        records_by_person.setdefault(record.person_id, []).append(record)
+
     batches_qs = list(Batch.objects.filter(institute=request.tenant).select_related('teacher').prefetch_related('additional_teachers', 'staff_members', 'enrollments').order_by('pk'))
     legacy_primary_batch = {}
     batch_member_ids = {}
     for batch in batches_qs:
-        ids = ({batch.teacher_id} if batch.teacher_id else set()) | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | {row.student_id for row in batch.enrollments.all()}
+        enrolled_in_period = {row.student_id for row in batch.enrollments.all() if not row.enrolled_on or row.enrolled_on <= end}
+        ids = ({batch.teacher_id} if batch.teacher_id else set()) | {person.pk for person in batch.additional_teachers.all()} | {person.pk for person in batch.staff_members.all()} | enrolled_in_period
         ids &= people_ids
+        # Also include anyone whose saved attendance in [start, end] is tagged with this batch (e.g. transferred/discontinued)
+        ids |= {record.person_id for record in records if record.batch_id == batch.pk and record.person_id in people_ids}
         batch_member_ids[batch.pk] = ids
         for pid in ids:
             legacy_primary_batch.setdefault(pid, batch.pk)
@@ -303,14 +370,36 @@ def attendance_history(request):
     detail = []
     for person in people:
         if detail_ids is not None and person.pk not in detail_ids: continue
-        active_lookup = batch_lookup if selected else lookup
-        cells = [{'day': day, 'status': active_lookup.get((person.pk, day), '')} for day in days]
-        present_count = sum(cell['status'] == 'present' for cell in cells)
-        late_count = sum(cell['status'] == 'late' for cell in cells)
-        absent_count = sum(cell['status'] == 'absent' for cell in cells)
-        excused_count = sum(cell['status'] == 'excused' for cell in cells)
+        if selected:
+            cells = [{'day': day, 'status': batch_lookup.get((person.pk, day), '')} for day in days]
+            p_records = [r for r in records_by_person.get(person.pk, []) if r.batch_id == selected.pk or (r.batch_id is None and legacy_primary_batch.get(person.pk) == selected.pk)]
+        else:
+            cells = []
+            for day in days:
+                day_recs = records_by_pd.get((person.pk, day), [])
+                if not day_recs:
+                    cells.append({'day': day, 'status': ''})
+                elif len(day_recs) == 1:
+                    cells.append({'day': day, 'status': day_recs[0].status})
+                else:
+                    # Multi-batch marks on the same date: preserve visibility by surfacing worst mark if mixed
+                    statuses = [r.status for r in day_recs]
+                    if 'absent' in statuses:
+                        pick = 'absent'
+                    elif 'late' in statuses:
+                        pick = 'late'
+                    elif 'excused' in statuses:
+                        pick = 'excused'
+                    else:
+                        pick = 'present'
+                    cells.append({'day': day, 'status': pick})
+            p_records = records_by_person.get(person.pk, [])
+        present_count = sum(r.status == 'present' for r in p_records)
+        late_count = sum(r.status == 'late' for r in p_records)
+        absent_count = sum(r.status == 'absent' for r in p_records)
+        excused_count = sum(r.status == 'excused' for r in p_records)
         attended_count = present_count + late_count
-        marked_count = attended_count + absent_count + excused_count
+        marked_count = len(p_records)
         rate = round(100 * attended_count / marked_count) if marked_count else None
         tone = 'neutral' if rate is None else ('success' if rate >= 75 else ('warning' if rate >= 50 else 'danger'))
         detail.append({

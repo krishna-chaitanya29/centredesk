@@ -7021,4 +7021,82 @@ body.cd-menu-open {
   }
 }
 
+/* Dues breakdown cards & queue alignment (mobile-first clarity) */
+.fee-totals.fee-totals-breakdown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.fee-totals-breakdown > div.tone-cell {
+  background: var(--surface-subtle);
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+.fee-totals-breakdown > div.tone-cell strong {
+  font-size: 1.15rem;
+  color: var(--ink);
+}
+.fee-totals-breakdown > div.tone-cell small {
+  font-size: 0.74rem;
+  line-height: 1.3;
+}
+.fee-totals-breakdown > div.tone-danger {
+  background: #fee2e2;
+  border-color: rgba(220, 38, 38, 0.25);
+}
+.fee-totals-breakdown > div.tone-danger strong { color: #991b1b; }
+.fee-totals-breakdown > div.tone-warning {
+  background: var(--warning-bg);
+  border-color: rgba(217, 119, 6, 0.25);
+}
+.fee-totals-breakdown > div.tone-warning strong { color: var(--warning-ink); }
+.fee-totals-breakdown > div.tone-info {
+  background: #e0e7ff;
+  border-color: rgba(79, 70, 229, 0.22);
+}
+.fee-totals-breakdown > div.tone-info strong { color: #3730a3; }
+.fee-totals-breakdown > div.tone-paid {
+  background: var(--success-bg);
+  border-color: rgba(22, 163, 74, 0.22);
+}
+.fee-totals-breakdown > div.tone-paid strong { color: var(--success-ink); }
+.fee-totals-breakdown > div.tone-neutral strong { color: var(--ink); }
+[data-theme="dark"] .fee-totals-breakdown > div.tone-danger { background: rgba(239, 68, 68, 0.16); }
+[data-theme="dark"] .fee-totals-breakdown > div.tone-danger strong { color: #fecaca; }
+[data-theme="dark"] .fee-totals-breakdown > div.tone-info { background: rgba(99, 102, 241, 0.18); }
+[data-theme="dark"] .fee-totals-breakdown > div.tone-info strong { color: #c7d2fe; }
+.due-queue-amounts {
+  display: grid;
+  gap: 1px;
+  text-align: right;
+  margin-right: 4px;
+}
+.due-queue-amounts strong {
+  font-variant-numeric: tabular-nums;
+}
+.fee-chip.tone-info, .fee-chip.info {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+[data-theme="dark"] .fee-chip.tone-info, [data-theme="dark"] .fee-chip.info {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+@media (max-width: 760px) {
+  .fee-totals.fee-totals-breakdown {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .due-queue-amounts {
+    width: 100%;
+    text-align: left;
+    margin-right: 0;
+  }
+}
+
+
 

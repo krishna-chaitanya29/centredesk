@@ -7,16 +7,31 @@
       {% for bname in entry.batch_names %}<span class="fee-chip tone-batch">{{ bname }}</span>{% endfor %}
       {% for m in entry.months_preview %}<span class="fee-chip tone-period">{{ m }} due</span>{% endfor %}
       {% if entry.extra_months %}<span class="fee-chip neutral">+{{ entry.extra_months }} more</span>{% endif %}
-      <span class="fee-chip {% if entry.overdue_count %}danger{% else %}warning{% endif %}">{% if entry.overdue_count %}{{ entry.overdue_count }} overdue · Due {{ entry.earliest_due|date:'d M' }}{% else %}Due {{ entry.earliest_due|date:'d M Y' }}{% endif %}</span>
+      {% if entry.overdue_amount > 0 %}<span class="fee-chip danger">Overdue ₹{{ entry.overdue_display }} · {{ entry.earliest_overdue_due|date:'d M' }}</span>{% endif %}
+      {% if entry.due_today_amount > 0 %}<span class="fee-chip warning">Due today ₹{{ entry.due_today_display }}</span>{% endif %}
+      {% if entry.upcoming_amount > 0 %}<span class="fee-chip info">Upcoming ₹{{ entry.upcoming_display }} · Next ₹{{ entry.next_installment_display }} on {{ entry.next_installment_date|date:'d M Y' }}</span>{% endif %}
+      {% if entry.pending_confirmation_amount > 0 %}<span class="fee-chip neutral">₹{{ entry.pending_confirmation_amount|floatformat:0 }} awaiting approval</span>{% endif %}
     </div>
   </div>
   <div class="actions">
-    <strong>₹{{ entry.pending_display }}</strong>
+    <div class="due-queue-amounts">
+      {% if entry.payable_now_amount > 0 %}
+        <strong>Payable now ₹{{ entry.payable_now_display }}</strong>
+        {% if entry.upcoming_amount > 0 %}<small class="muted">Total outstanding ₹{{ entry.pending_display }}</small>{% endif %}
+      {% else %}
+        <strong>Upcoming ₹{{ entry.upcoming_display }}</strong>
+        <small class="muted">No dues today · Next {{ entry.next_installment_date|date:'d M Y' }}</small>
+      {% endif %}
+    </div>
     {% if entry.available_total > 0 %}
-    <button type="button" class="button sm" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{{ entry.bill_count }} bill(s) · Oldest first" data-balance="{{ entry.available_total|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">Collect</button>
+    <button type="button" class="button sm" data-student-collect data-student-id="{{ entry.student.pk }}" data-student-name="{{ entry.student.name }}" data-months-summary="{% if entry.available_payable_now > 0 %}Due now ₹{{ entry.available_payable_now|floatformat:2 }} · Total collectible ₹{{ entry.available_total|floatformat:2 }}{% else %}Advance for upcoming installment · Total ₹{{ entry.available_total|floatformat:2 }}{% endif %}" data-balance="{{ entry.available_total|floatformat:2 }}" data-payable-now="{{ entry.available_payable_now|floatformat:2 }}" data-full-url="{% url 'student_fees' tenant.slug entry.student.pk %}">{% if entry.available_payable_now > 0 %}Collect{% else %}Collect advance{% endif %}</button>
     {% endif %}
-    {% if show_whatsapp and entry.whatsapp_url %}
-    <a class="button wa-btn-green sm" href="{{ entry.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+    {% if show_whatsapp %}
+      {% if entry.whatsapp_url %}
+      <a class="button wa-btn-green sm" href="{{ entry.whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp due</a>
+      {% elif entry.upcoming_whatsapp_url %}
+      <a class="button secondary sm" href="{{ entry.upcoming_whatsapp_url }}" target="_blank" rel="noopener noreferrer">WhatsApp upcoming</a>
+      {% endif %}
     {% endif %}
     <a class="button secondary sm" href="{% url 'student_fees' tenant.slug entry.student.pk %}">Account</a>
   </div>

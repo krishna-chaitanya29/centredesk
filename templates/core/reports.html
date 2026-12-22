@@ -40,12 +40,12 @@
   <div class="stat">
     <span>Billed &amp; pending</span>
     <strong><em>₹</em>{{ billed|floatformat:0 }}</strong>
-    <small>Pending ₹{{ pending|floatformat:0 }}{% if waived_total %} · Waived ₹{{ waived_total|floatformat:0 }}{% endif %}</small>
+    <small>{% if waived_total %}Net ₹{{ net_billed|floatformat:0 }} · Waived ₹{{ waived_total|floatformat:0 }} · {% endif %}Pending ₹{{ pending|floatformat:0 }}</small>
   </div>
   <div class="stat">
     <span>Collection rate</span>
     <strong>{{ collection_pct }}<em>%</em></strong>
-    <small>Against {{ month_label }} dues</small>
+    <small>Against {{ month_label }} net fees</small>
   </div>
   <div class="stat {% if att_pct == 0 and att_total == 0 %}warning{% endif %}">
     <span>Attendance rate</span>
@@ -273,15 +273,15 @@
         {% empty %}
         <tr><td colspan="7" class="empty">No active batches found.</td></tr>
         {% endfor %}
-        {% if unallocated_collected > 0 %}
+        {% if unallocated_summary.gross_billed > 0 or unallocated_collected > 0 %}
         <tr>
-          <td><strong>Shared / unattributed</strong><small>Multi-batch or unlinked invoices</small></td>
+          <td><strong>General / unattributed</strong><small>Invoices without a batch</small></td>
           <td>—</td>
-          <td class="num">—</td>
+          <td class="num">₹{{ unallocated_summary.gross_billed|floatformat:0 }}</td>
           <td class="num"><strong>₹{{ unallocated_collected|floatformat:0 }}</strong></td>
-          <td class="num">—</td>
+          <td class="num">{% if unallocated_summary.pending > 0 %}<span class="fee-chip danger">₹{{ unallocated_summary.pending|floatformat:0 }}</span>{% else %}<span class="fee-chip success">₹0</span>{% endif %}</td>
           <td class="num"><span class="fee-chip neutral">—</span></td>
-          <td></td>
+          <td><a class="button secondary sm" href="{% url 'fees_ledger' tenant.slug %}?batch=unassigned">Open</a></td>
         </tr>
         {% endif %}
       </tbody>
@@ -306,11 +306,15 @@
     {% empty %}
     <p class="muted">No active batches found.</p>
     {% endfor %}
-    {% if unallocated_collected > 0 %}
+    {% if unallocated_summary.gross_billed > 0 or unallocated_collected > 0 %}
     <article class="platform-institute-card">
       <div class="platform-institute-head">
-        <div><strong>Shared / unattributed</strong><small>Multi-batch or unlinked invoices</small></div>
-        <span class="fee-chip info">₹{{ unallocated_collected|floatformat:0 }}</span>
+        <div><strong>General / unattributed</strong><small>Invoices without a batch</small></div>
+        <span class="fee-chip info">Collected ₹{{ unallocated_collected|floatformat:0 }}</span>
+      </div>
+      <div class="fee-chip-row">
+        <span class="fee-chip neutral">Billed ₹{{ unallocated_summary.gross_billed|floatformat:0 }}</span>
+        {% if unallocated_summary.pending > 0 %}<span class="fee-chip danger">Due ₹{{ unallocated_summary.pending|floatformat:0 }}</span>{% endif %}
       </div>
     </article>
     {% endif %}

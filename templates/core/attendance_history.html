@@ -95,7 +95,7 @@
       <tbody>
         {% for row in student_detail %}
         <tr class="{% if row.tone == 'danger' %}history-row-danger{% elif row.tone == 'warning' %}history-row-warning{% endif %}">
-          <th scope="row" class="history-sticky-col">{{ row.person.name }}<small>{{ row.person.code }}</small></th>
+          <th scope="row" class="history-sticky-col">{{ row.person.name }}{% if not row.person.active %} <span class="fee-chip danger">Discontinued</span>{% endif %}<small>{{ row.person.code }}</small></th>
           {% for cell in row.cells %}<td title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}" aria-label="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">{% if cell.status == 'present' %}<span class="history-mark present">P</span>{% elif cell.status == 'late' %}<span class="history-mark late">L</span>{% elif cell.status == 'absent' %}<span class="history-mark absent">A</span>{% elif cell.status == 'excused' %}<span class="history-mark excused">E</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
           <td class="num history-total-col" title="{{ row.present }} present, {{ row.late }} late, {{ row.absent }} absent, {{ row.excused }} excused">
             <strong>{{ row.attended }} / {{ row.marked }}</strong>
@@ -113,7 +113,7 @@
     <article class="history-mobile-card tone-border-{{ row.tone }}">
       <div class="history-mobile-head">
         <div>
-          <strong>{{ row.person.name }}</strong>
+          <strong>{{ row.person.name }}{% if not row.person.active %} <span class="fee-chip danger">Discontinued</span>{% endif %}</strong>
           <small class="muted">{{ row.person.code }}</small>
         </div>
         <span class="history-rate-pill {{ row.tone }}">{% if row.marked %}{{ row.attended }} / {{ row.marked }} · {{ row.rate }}%{% else %}Not marked{% endif %}</span>
@@ -157,7 +157,7 @@
       <tbody>
         {% for row in staff_detail %}
         <tr class="{% if row.tone == 'danger' %}history-row-danger{% elif row.tone == 'warning' %}history-row-warning{% endif %}">
-          <th scope="row" class="history-sticky-col">{{ row.person.name }}<small>{{ row.person.code }}</small></th>
+          <th scope="row" class="history-sticky-col">{{ row.person.name }}{% if not row.person.active %} <span class="fee-chip danger">Discontinued</span>{% endif %}<small>{{ row.person.code }}</small></th>
           <td><span class="fee-chip neutral">{{ row.person.get_kind_display }}</span></td>
           {% for cell in row.cells %}<td title="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}" aria-label="{{ cell.day|date:'d M Y' }}: {{ cell.status|default:'Not marked' }}">{% if cell.status == 'present' %}<span class="history-mark present">P</span>{% elif cell.status == 'late' %}<span class="history-mark late">L</span>{% elif cell.status == 'absent' %}<span class="history-mark absent">A</span>{% elif cell.status == 'excused' %}<span class="history-mark excused">E</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
           <td class="num history-total-col" title="{{ row.present }} present, {{ row.late }} late, {{ row.absent }} absent, {{ row.excused }} excused">
@@ -176,7 +176,7 @@
     <article class="history-mobile-card tone-border-{{ row.tone }}">
       <div class="history-mobile-head">
         <div>
-          <strong>{{ row.person.name }}</strong>
+          <strong>{{ row.person.name }}{% if not row.person.active %} <span class="fee-chip danger">Discontinued</span>{% endif %}</strong>
           <small class="muted">{{ row.person.code }} · {{ row.person.get_kind_display }}</small>
         </div>
         <span class="history-rate-pill {{ row.tone }}">{% if row.marked %}{{ row.attended }} / {{ row.marked }} · {{ row.rate }}%{% else %}Not marked{% endif %}</span>

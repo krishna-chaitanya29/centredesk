@@ -5,7 +5,8 @@
     <p class="muted">{{ student.code }} · {{ student.guardian|default:student.father_name|default:'Guardian not recorded' }}</p>
   </div>
   <div class="actions">
-    {% if whatsapp_reminder_url %}<a class="button wa-btn-green" href="{{ whatsapp_reminder_url }}" target="_blank" rel="noopener">WhatsApp remind</a>{% endif %}
+    {% if whatsapp_reminder_url %}<a class="button wa-btn-green" href="{{ whatsapp_reminder_url }}" target="_blank" rel="noopener">WhatsApp due</a>{% elif upcoming_whatsapp_url %}<span class="fee-chip neutral" aria-disabled="true">No overdue due now</span>{% endif %}
+    {% if upcoming_whatsapp_url %}<a class="button {% if whatsapp_reminder_url %}secondary{% else %}wa-btn-green{% endif %}" href="{{ upcoming_whatsapp_url }}" target="_blank" rel="noopener">WhatsApp upcoming</a>{% endif %}
     <a class="button secondary" href="{% url 'add' tenant.slug 'invoice' %}">+ Extra charge</a>
     <a class="button secondary" href="{% url 'fees' tenant.slug %}">← Back to fees</a>
   </div>
@@ -25,11 +26,18 @@
       <p class="muted">Guardian: {{ student.guardian|default:student.father_name|default:'Not recorded' }} · Joined {{ student.joined_on|date:'d M Y' }}</p>
     </div>
   </div>
-  <div class="fee-totals">
-    <div><span>Pending</span><strong>₹{{ outstanding|floatformat:2 }}</strong></div>
-    <div><span>Paid</span><strong>₹{{ paid|floatformat:2 }}</strong></div>
+  <div class="fee-totals fee-totals-breakdown">
+    <div class="tone-cell {% if dues.overdue_amount > 0 %}tone-danger{% else %}tone-neutral{% endif %}"><span>Overdue</span><strong>₹{{ dues.overdue_amount|floatformat:2 }}</strong></div>
+    <div class="tone-cell {% if dues.due_today_amount > 0 %}tone-warning{% else %}tone-neutral{% endif %}"><span>Due today</span><strong>₹{{ dues.due_today_amount|floatformat:2 }}</strong></div>
+    <div class="tone-cell {% if dues.payable_now_amount > 0 %}tone-warning{% else %}tone-neutral{% endif %}"><span>Payable now</span><strong>₹{{ dues.payable_now_amount|floatformat:2 }}</strong></div>
+    <div class="tone-cell {% if dues.upcoming_amount > 0 %}tone-info{% else %}tone-neutral{% endif %}"><span>Upcoming</span><strong>₹{{ dues.upcoming_amount|floatformat:2 }}</strong>{% if dues.next_installment_date %}<small class="muted">Next ₹{{ dues.next_installment_amount|floatformat:0 }} · {{ dues.next_installment_date|date:'d M Y' }}</small>{% endif %}</div>
+    <div class="tone-cell tone-neutral"><span>Total outstanding</span><strong>₹{{ outstanding|floatformat:2 }}</strong></div>
+    <div class="tone-cell tone-paid"><span>Paid</span><strong>₹{{ paid|floatformat:2 }}</strong></div>
   </div>
 </section>
+{% if dues.pending_confirmation_amount > 0 %}
+<div class="notice warning spaced">₹{{ dues.pending_confirmation_amount|floatformat:2 }} awaiting admin confirmation (not counted as settled yet).</div>
+{% endif %}
 
 {% if collectible_invoices %}
 <section class="panel spaced" aria-labelledby="unified-collect-heading">
@@ -38,15 +46,25 @@
       <h2 id="unified-collect-heading">Collect payment</h2>
       <p class="muted" id="unified-alloc-hint">Automatically applied to oldest unpaid bills first.</p>
     </div>
-    <span class="fee-chip warning">Due ₹{{ available_total|floatformat:2 }}</span>
+    <div class="fee-chip-row">
+      {% if dues.available_payable_now > 0 %}<span class="fee-chip warning">Payable now ₹{{ dues.available_payable_now|floatformat:2 }}</span>{% endif %}
+      {% if dues.available_upcoming > 0 %}<span class="fee-chip info">Upcoming ₹{{ dues.available_upcoming|floatformat:2 }}</span>{% endif %}
+      <span class="fee-chip neutral">Collectible ₹{{ available_total|floatformat:2 }}</span>
+    </div>
   </div>
-  <form method="post" id="unified-collect-form" data-full-total="{{ available_total|floatformat:2 }}" class="stack-form">
+  <form method="post" id="unified-collect-form" data-full-total="{{ default_collect_amount|floatformat:2 }}" class="stack-form">
     {% csrf_token %}
     <input type="hidden" name="idempotency_key" value="{{ collect_key }}">
+    {% if dues.available_payable_now > 0 and dues.available_upcoming > 0 %}
+    <div class="actions" style="margin-bottom:8px;">
+      <button type="button" class="button secondary sm" data-fill-unified-amount="{{ dues.available_payable_now|floatformat:2 }}">Due now (₹{{ dues.available_payable_now|floatformat:2 }})</button>
+      <button type="button" class="button secondary sm" data-fill-unified-amount="{{ available_total|floatformat:2 }}">All + advance (₹{{ available_total|floatformat:2 }})</button>
+    </div>
+    {% endif %}
     <div class="dashboard-grid">
       <div class="field">
         <label for="unified-amount">Amount received (INR)</label>
-        <input id="unified-amount" name="amount" type="number" step="0.01" min="0.01" max="{{ available_total|floatformat:2 }}" value="{{ available_total|floatformat:2 }}" required>
+        <input id="unified-amount" name="amount" type="number" step="0.01" min="0.01" max="{{ available_total|floatformat:2 }}" value="{{ default_collect_amount|floatformat:2 }}" required>
       </div>
       <div class="field">
         <label for="unified-method">Payment method</label>
@@ -72,7 +90,7 @@
         <label class="multi-collect-row">
           <input type="checkbox" class="multi-collect-check" name="invoice_ids" value="{{ item.pk }}" data-amount="{{ item.available_balance }}">
           <span class="multi-collect-info"><strong>{{ item.description }}</strong><small>{{ item.number }} · Due {{ item.due_date|date:'d M Y' }}</small></span>
-          <span class="fee-chip {% if item.state == 'Overdue' %}danger{% else %}warning{% endif %}">{{ item.state }}</span>
+          <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.due_date == dues.today %}warning{% else %}info{% endif %}">{% if item.state == 'Overdue' %}Overdue{% elif item.due_date == dues.today %}Due today{% else %}Upcoming{% endif %}</span>
           <strong class="multi-collect-amount">₹{{ item.available_balance|floatformat:2 }}</strong>
         </label>
         {% endfor %}
@@ -93,7 +111,7 @@
     <span class="fee-chip neutral">{{ invoices|length }} bill{{ invoices|length|pluralize }}</span>
   </div>
   {% for item in invoices %}
-  <article class="fee-history-item tone-border-{% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">
+  <article class="fee-history-item tone-border-{% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% elif item.due_date > dues.today and item.balance > 0 %}info{% else %}warning{% endif %}">
     <div class="fee-history-head">
       <div>
         <strong><a href="{% url 'invoice' tenant.slug item.pk %}">{{ item.description }}</a></strong>
@@ -101,10 +119,10 @@
           <span class="fee-chip tone-muted">{{ item.number }}</span>
           {% if item.batch %}<span class="fee-chip tone-batch">{{ item.batch.name }}</span>{% endif %}
           {% if item.period_start %}<span class="fee-chip tone-period">{{ item.period_start|date:'d M Y' }}–{{ item.period_end|date:'d M Y' }}</span>{% else %}<span class="fee-chip tone-muted">Extra charge</span>{% endif %}
-          <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">Due {{ item.due_date|date:'d M Y' }}</span>
+          <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% elif item.due_date > dues.today and item.balance > 0 %}info{% else %}warning{% endif %}">Due {{ item.due_date|date:'d M Y' }}</span>
         </div>
       </div>
-      <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% else %}warning{% endif %}">{{ item.state }}</span>
+      <span class="fee-chip {% if item.state == 'Overdue' %}danger{% elif item.state == 'Paid' %}success{% elif item.state == 'Waived' %}neutral{% elif item.due_date > dues.today and item.balance > 0 %}info{% else %}warning{% endif %}">{% if item.balance > 0 and item.due_date > dues.today and not item.waived %}{% if item.pending_confirmation_amount > 0 %}Pending confirmation{% else %}Upcoming{% endif %}{% else %}{{ item.state }}{% endif %}</span>
     </div>
     {% if item.waived %}
       <p class="muted"><strong>Waived</strong>{% if item.waived_by %} by {{ item.waived_by.get_full_name|default:item.waived_by.username }}{% endif %}{% if item.waived_at %} on {{ item.waived_at|date:'d M Y' }}{% endif %}{% if item.waived_reason %} · {{ item.waived_reason }}{% endif %}</p>

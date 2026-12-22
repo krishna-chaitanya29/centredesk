@@ -41,7 +41,7 @@
   <div class="panel-heading">
     <div>
       <h2>Broadcasts &amp; fee reminders</h2>
-      <p class="muted"><strong>{{ eligible_count }}</strong> active people with phone numbers · <strong>{{ fee_due_count }}</strong> students with pending fees.</p>
+      <p class="muted"><strong>{{ eligible_count }}</strong> active people with phone numbers · <strong>{{ fee_due_count }}</strong> payable now{% if upcoming_due_count %} · <strong>{{ upcoming_due_count }}</strong> upcoming{% endif %}.</p>
     </div>
   </div>
   <form method="post" id="wa-campaign-form">
@@ -94,6 +94,8 @@
               <button type="button" class="button secondary wa-token-btn" data-token="{name}">+ Name</button>
               <button type="button" class="button secondary wa-token-btn" data-token="{amount}">+ Amount</button>
               <button type="button" class="button secondary wa-token-btn" data-token="{due_date}">+ Due date</button>
+              <button type="button" class="button secondary wa-token-btn" data-token="{next_installment_amount}">+ Next installment</button>
+              <button type="button" class="button secondary wa-token-btn" data-token="{next_installment_date}">+ Next date</button>
               <button type="button" class="button secondary wa-token-btn" data-token="{portal_url}">+ Pay link</button>
             </div>
           </div>
